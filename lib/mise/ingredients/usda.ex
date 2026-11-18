@@ -1,0 +1,105 @@
+defmodule Mise.Ingredients.Usda do
+  @moduledoc """
+  USDA FoodData Central fallback lookup.
+
+  Requires `USDA_FDC_API_KEY`. Searches branded foods by GTIN and normalizes the
+  nutrient list to per-100g values. When the key is absent the lookup is a
+  no-op (`{:error, :not_configured}`), so the chain ends at manual entry.
+  """
+
+  def lookup(barcode, opts \\ []) when is_binary(barcode) do
+    case Keyword.get(opts, :api_key) || config(:usda_api_key) do
+      key when key not in [nil, ""] -> do_lookup(barcode, key, opts)
+      _ -> {:error, :not_configured}
+    end
+  end
+
+  defp do_lookup(barcode, key, opts) do
+    base =
+      Keyword.get(opts, :base_url) || config(:usda_base_url) || "https://api.nal.usda.gov"
+
+    url = String.trim_trailing(base, "/") <> "/fdc/v1/foods/search"
+
+    params = [
+      query: barcode,
+      dataType: "Branded",
+      pageSize: 1,
+      api_key: key
+    ]
+
+    case request(url, params, opts) do
+      {:ok, %{status: 200, body: %{"foods" => [food | _]}}} when is_map(food) ->
+        {:ok, normalize(food)}
+
+      {:ok, %{status: 200, body: %{"foods" => []}}} ->
+        {:error, :not_found}
+
+      {:ok, %{status: 200}} ->
+        {:error, :not_found}
+
+      {:ok, %{status: _status}} ->
+        {:error, :upstream_error}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  def normalize(food) do
+    nutrients = food["foodNutrients"] || []
+
+    %{
+      name: food["description"] |> blank_to_nil(),
+      brand: food["brandOwner"] |> blank_to_nil(),
+      quantity: nil,
+      per_100g: %{
+        kcal: nutrient(nutrients, ["energy"], "KCAL"),
+        protein_g: nutrient(nutrients, ["protein"], nil),
+        carbs_g: nutrient(nutrients, ["carbohydrate, by difference"], nil),
+        fat_g: nutrient(nutrients, ["total lipid (fat)"], nil)
+      },
+      source: :usda
+    }
+  end
+
+  defp request(url, params, opts) do
+    req_options =
+      [params: params, receive_timeout: 5_000, retry: false] ++
+        Keyword.get(opts, :req_options, [])
+
+    Req.get(url, req_options)
+  end
+
+  defp nutrient(nutrients, names, unit) do
+    nutrients
+    |> Enum.find(fn nutrient ->
+      name = nutrient["nutrientName"] |> to_string() |> String.downcase()
+
+      name in names and
+        (is_nil(unit) or String.downcase(to_string(nutrient["unitName"])) == String.downcase(unit))
+    end)
+    |> case do
+      nil -> nil
+      %{"value" => value} -> to_decimal(value)
+      _ -> nil
+    end
+  end
+
+  defp to_decimal(value) when is_number(value), do: Decimal.from_float(value * 1.0)
+
+  defp to_decimal(value) when is_binary(value) do
+    case Decimal.parse(value) do
+      {decimal, _rest} -> decimal
+      :error -> nil
+    end
+  end
+
+  defp to_decimal(_), do: nil
+
+  defp blank_to_nil(nil), do: nil
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value) when is_binary(value), do: String.trim(value)
+  defp blank_to_nil(_), do: nil
+
+  defp config(key), do: :mise |> Application.get_env(:barcode, []) |> Keyword.get(key)
+end

@@ -15,6 +15,7 @@ defmodule Mise.Application do
       {DNSCluster, query: Application.get_env(:mise, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Mise.PubSub},
       {Oban, Application.fetch_env!(:mise, Oban)},
+      Mise.RateLimiter,
       # Start a worker by calling: Mise.Worker.start_link(arg)
       # {Mise.Worker, arg},
       # Start to serve requests, typically the last entry

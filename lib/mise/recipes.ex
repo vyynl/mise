@@ -1,0 +1,428 @@
+defmodule Mise.Recipes do
+  @moduledoc """
+  Recipe catalog, composition graph, import commits, and public JSON-LD.
+
+  This context is the only writer of `recipes`, `recipe_ingredients` and
+  `recipe_links`. Ingredient rows are created through
+  `Mise.Ingredients.InternalApi` — never written here.
+
+  Imports are proposals until `commit_import/3` is called after user
+  confirmation. Decomposition creates child recipes linked `component_of`;
+  pairings are links, never ingredient rows, so they stay out of core
+  ingredients and public `recipeIngredient`.
+  """
+
+  import Ecto.Query
+
+  alias Mise.Ingredients.InternalApi, as: IngredientsApi
+
+  alias Mise.Recipes.{
+    IngredientParser,
+    JsonLd,
+    Recipe,
+    RecipeIngredient,
+    RecipeLink,
+    Slug
+  }
+
+  alias Mise.Repo
+
+  # ---------------------------------------------------------------------------
+  # Reads
+  # ---------------------------------------------------------------------------
+
+  def list_recipes(opts \\ []) do
+    Recipe
+    |> filter_query(opts[:query])
+    |> filter_role(opts[:role])
+    |> filter_cuisine(opts[:cuisine])
+    |> filter_public(opts[:public])
+    |> order_by([r], desc: r.inserted_at)
+    |> Repo.all()
+  end
+
+  def list_public_recipes(opts \\ []) do
+    list_recipes(Keyword.put(opts, :public, true))
+  end
+
+  def list_cuisines do
+    Repo.all(
+      from r in Recipe,
+        where: not is_nil(r.cuisine) and r.cuisine != "",
+        distinct: true,
+        select: r.cuisine,
+        order_by: [asc: r.cuisine]
+    )
+  end
+
+  def get_recipe(id) when is_integer(id), do: Repo.get(Recipe, id)
+  def get_recipe(_), do: nil
+
+  def get_recipe_by_slug(slug) when is_binary(slug), do: Repo.get_by(Recipe, slug: slug)
+  def get_recipe_by_slug(_), do: nil
+
+  @doc "Loads a recipe with the associations needed by detail/public pages."
+  def get_recipe_by_slug!(slug) do
+    Recipe
+    |> Repo.get_by!(slug: slug)
+    |> preload_recipe()
+  end
+
+  def preload_recipe(%Recipe{} = recipe) do
+    Repo.preload(recipe, [:recipe_ingredients, :parent_recipe])
+  end
+
+  @doc "Core ingredient lines (pairings are links, so they are absent here)."
+  def core_ingredients(%Recipe{id: id}) do
+    Repo.all(
+      from ri in RecipeIngredient,
+        where: ri.recipe_id == ^id,
+        order_by: [asc: ri.display_order],
+        preload: [:ingredient]
+    )
+  end
+
+  # ---------------------------------------------------------------------------
+  # Writes
+  # ---------------------------------------------------------------------------
+
+  def create_recipe(attrs, %Mise.Accounts.User{} = user) do
+    Repo.transaction(fn ->
+      case do_create_recipe(attrs, user) do
+        {:ok, recipe} -> recipe
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  def update_recipe(%Recipe{} = recipe, attrs) do
+    {raw_ingredients, attrs} = Map.pop(attrs, :raw_ingredients)
+
+    Repo.transaction(fn ->
+      with {:ok, updated} <-
+             recipe |> Recipe.changeset(attrs) |> Repo.update(),
+           {:ok, updated} <- maybe_replace_ingredients(updated, raw_ingredients) do
+        updated
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  def delete_recipe(%Recipe{} = recipe) do
+    Repo.transaction(fn ->
+      Repo.delete_all(
+        from l in RecipeLink,
+          where:
+            l.from_recipe_id == ^recipe.id or
+              (l.to_type == :recipe and l.to_id == ^recipe.id)
+      )
+
+      Repo.delete!(recipe)
+    end)
+  end
+
+  def add_link(%Recipe{} = recipe, attrs) do
+    attrs = Map.merge(%{from_recipe_id: recipe.id}, Map.new(attrs))
+
+    if attrs[:to_type] == :recipe and attrs[:to_id] == recipe.id do
+      {:error, :self_link}
+    else
+      %RecipeLink{}
+      |> RecipeLink.changeset(attrs)
+      |> Repo.insert()
+    end
+  end
+
+  def delete_link(%Recipe{id: recipe_id}, link_id) do
+    Repo.delete_all(
+      from l in RecipeLink,
+        where: l.id == ^link_id and l.from_recipe_id == ^recipe_id
+    )
+  end
+
+  # ---------------------------------------------------------------------------
+  # Composition graph
+  # ---------------------------------------------------------------------------
+
+  @doc "Recommendation links out of this recipe (pairing / served_with / substitute)."
+  def recommendations(%Recipe{id: id}) do
+    Repo.all(
+      from l in RecipeLink,
+        where:
+          l.from_recipe_id == ^id and
+            l.link_type in ^RecipeLink.recommendation_types(),
+        order_by: [asc: l.display_order]
+    )
+    |> Enum.map(&%{link: &1, target: fetch_target(&1)})
+    |> Enum.reject(&is_nil(&1.target))
+  end
+
+  @doc "Component recipes that are genuine parts of this recipe."
+  def components(%Recipe{id: id}) do
+    Repo.all(
+      from l in RecipeLink,
+        where:
+          l.to_type == :recipe and l.to_id == ^id and
+            l.link_type == :component_of,
+        order_by: [asc: l.display_order]
+    )
+    |> Enum.map(&%{link: &1, recipe: get_recipe(&1.from_recipe_id)})
+    |> Enum.reject(&is_nil(&1.recipe))
+  end
+
+  def component_titles(%Recipe{} = recipe) do
+    recipe |> components() |> Enum.map(& &1.recipe.title)
+  end
+
+  @doc "The composite this recipe belongs to, if any."
+  def parent(%Recipe{parent_recipe_id: nil}), do: nil
+  def parent(%Recipe{parent_recipe_id: id}), do: get_recipe(id)
+
+  @doc "Builds the public JSON-LD map for a recipe."
+  def json_ld(%Recipe{} = recipe, base_url) do
+    JsonLd.for_recipe(recipe, base_url, component_titles(recipe))
+  end
+
+  # ---------------------------------------------------------------------------
+  # Import commit
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Commits a reviewed import proposal. `opts[:components]` defaults to the
+  proposal's proposed split; pass `[]` to reject the split.
+  """
+  def commit_import(%{} = proposal, %Mise.Accounts.User{} = user, opts \\ []) do
+    components = Keyword.get(opts, :components, Map.get(proposal, :components, []))
+    public = Keyword.get(opts, :public, false)
+
+    attrs = %{
+      title: proposal[:title],
+      role: proposal[:role] || :entree,
+      cuisine: proposal[:cuisine],
+      chef_or_origin: proposal[:chef_or_origin],
+      servings: proposal[:servings] || 2,
+      prep_minutes: proposal[:prep_minutes],
+      cook_minutes: proposal[:cook_minutes],
+      instructions: proposal[:instructions],
+      image_url: proposal[:image_url],
+      source_url: proposal[:source_url],
+      raw_ingredients: proposal[:raw_ingredients] || [],
+      public: public
+    }
+
+    Repo.transaction(fn ->
+      with {:ok, recipe} <- do_create_recipe(attrs, user),
+           {:ok, recipe} <- do_attach_components(recipe, components, user) do
+        recipe
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  # ---------------------------------------------------------------------------
+  # Weight model (planner input)
+  # ---------------------------------------------------------------------------
+
+  @doc "Portion weight: cooked override → raw × yield → `:unknown`."
+  def portion_weight(%Recipe{} = recipe), do: Recipe.cooked_weight_per_serving(recipe)
+
+  def slot_compatible?(%Recipe{role: role}, slot_type),
+    do: Recipe.slot_compatible?(role, slot_type)
+
+  # ---------------------------------------------------------------------------
+  # Internals
+  # ---------------------------------------------------------------------------
+
+  defp do_create_recipe(attrs, user) do
+    raw_ingredients = normalize_raw_ingredients(Map.get(attrs, :raw_ingredients))
+
+    attrs =
+      attrs
+      |> Map.put(:raw_ingredients, raw_ingredients)
+      |> Map.put(:created_by, user.id)
+
+    with {:ok, recipe} <- insert_with_unique_slug(attrs) do
+      replace_ingredients(recipe, raw_ingredients)
+    end
+  end
+
+  defp insert_with_unique_slug(attrs, attempt \\ 0) do
+    slug = attrs[:slug] || attrs[:title] || "recipe"
+    attrs = Map.put(attrs, :slug, unique_slug(slug))
+
+    case %Recipe{} |> Recipe.changeset(attrs) |> Repo.insert() do
+      {:error, %Ecto.Changeset{errors: errors} = changeset} when attempt < 3 ->
+        if Keyword.has_key?(errors, :slug) do
+          insert_with_unique_slug(attrs, attempt + 1)
+        else
+          {:error, changeset}
+        end
+
+      result ->
+        result
+    end
+  end
+
+  defp unique_slug(value) do
+    base = Slug.slugify(to_string(value))
+
+    if Repo.exists?(from r in Recipe, where: r.slug == ^base) do
+      unique_slug(Slug.with_suffix(base))
+    else
+      base
+    end
+  end
+
+  defp maybe_replace_ingredients(recipe, nil), do: {:ok, recipe}
+
+  defp maybe_replace_ingredients(recipe, raw_ingredients) do
+    replace_ingredients(recipe, normalize_raw_ingredients(raw_ingredients))
+  end
+
+  defp normalize_raw_ingredients(nil), do: []
+
+  defp normalize_raw_ingredients(text) when is_binary(text) do
+    text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+  end
+
+  defp normalize_raw_ingredients(list) when is_list(list), do: list
+
+  defp replace_ingredients(recipe, raw_ingredients) do
+    Repo.delete_all(from ri in RecipeIngredient, where: ri.recipe_id == ^recipe.id)
+
+    raw_ingredients
+    |> Enum.reject(&(to_string(&1) |> String.trim() == ""))
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, recipe}, fn {raw_text, index}, {:ok, recipe} ->
+      case insert_ingredient_line(recipe, to_string(raw_text), index) do
+        {:ok, _line} -> {:cont, {:ok, recipe}}
+        {:error, changeset} -> {:halt, {:error, changeset}}
+      end
+    end)
+  end
+
+  defp insert_ingredient_line(recipe, raw_text, index) do
+    parsed = IngredientParser.parse(raw_text)
+    {ingredient_id, grams} = resolve_ingredient(parsed)
+
+    %RecipeIngredient{recipe_id: recipe.id}
+    |> RecipeIngredient.changeset(%{
+      ingredient_id: ingredient_id,
+      raw_text: parsed.raw,
+      quantity: parsed.quantity,
+      unit: parsed.unit,
+      grams: grams,
+      display_order: index
+    })
+    |> Repo.insert()
+  end
+
+  defp resolve_ingredient(%{name: ""}), do: {nil, nil}
+
+  defp resolve_ingredient(%{name: name} = parsed) do
+    case IngredientsApi.find_or_create_stub(name) do
+      {:ok, ingredient} -> {ingredient.id, grams_for(parsed, ingredient)}
+      {:error, _changeset} -> {nil, nil}
+    end
+  end
+
+  defp grams_for(%{quantity: nil}, _ingredient), do: nil
+
+  defp grams_for(%{quantity: quantity, unit: unit}, ingredient) do
+    cond do
+      unit == "g" ->
+        quantity
+
+      unit == "kg" ->
+        Decimal.mult(quantity, Decimal.new(1000))
+
+      unit == "ml" and ingredient.density_g_per_ml ->
+        Decimal.mult(quantity, ingredient.density_g_per_ml)
+
+      unit == ingredient.default_unit and ingredient.default_grams_per_unit ->
+        Decimal.mult(quantity, ingredient.default_grams_per_unit)
+
+      true ->
+        nil
+    end
+  end
+
+  defp do_attach_components(recipe, [], _user), do: {:ok, recipe}
+
+  defp do_attach_components(recipe, components, user) do
+    components
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, recipe}, fn {component, index}, {:ok, recipe} ->
+      attrs = %{
+        title: component[:title] || component["title"] || "Component",
+        role: :component,
+        instructions: component[:instructions] || component["instructions"],
+        raw_ingredients: component[:raw_ingredients] || component["raw_ingredients"] || [],
+        parent_recipe_id: recipe.id,
+        public: recipe.public
+      }
+
+      with {:ok, child} <- do_create_recipe(attrs, user),
+           {:ok, _link} <-
+             add_link(child, %{
+               to_type: :recipe,
+               to_id: recipe.id,
+               link_type: :component_of,
+               display_order: index
+             }) do
+        {:cont, {:ok, recipe}}
+      else
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp fetch_target(%RecipeLink{to_type: :recipe, to_id: id}), do: get_recipe(id)
+
+  defp fetch_target(%RecipeLink{to_type: :ingredient, to_id: id}),
+    do: IngredientsApi.get_ingredient(id)
+
+  defp filter_query(query, nil), do: query
+  defp filter_query(query, ""), do: query
+
+  defp filter_query(query, term) do
+    key = term |> String.trim() |> String.downcase()
+    where(query, [r], fragment("instr(lower(?), ?) > 0", r.title, ^key))
+  end
+
+  defp filter_role(query, nil), do: query
+  defp filter_role(query, ""), do: query
+
+  defp filter_role(query, role) do
+    case role_atom(role) do
+      nil -> query
+      atom -> where(query, [r], r.role == ^atom)
+    end
+  end
+
+  defp filter_cuisine(query, nil), do: query
+  defp filter_cuisine(query, ""), do: query
+
+  defp filter_cuisine(query, cuisine) do
+    where(query, [r], fragment("lower(?) = ?", r.cuisine, ^String.downcase(cuisine)))
+  end
+
+  defp filter_public(query, nil), do: query
+  defp filter_public(query, true), do: where(query, [r], r.public == true)
+  defp filter_public(query, false), do: where(query, [r], r.public == false)
+
+  defp role_atom(role) when is_atom(role) do
+    if role in Recipe.roles(), do: role
+  end
+
+  defp role_atom(role) when is_binary(role) do
+    Enum.find(Recipe.roles(), &(Atom.to_string(&1) == role))
+  end
+
+  defp role_atom(_), do: nil
+
+  @doc false
+  def parse_ingredient(raw), do: IngredientParser.parse(raw)
+end

@@ -1,0 +1,135 @@
+defmodule Mise.Ingredients.Ingredient do
+  @moduledoc """
+  A canonical pantry ingredient.
+
+  Per-100g values are the single source of nutrition math. Spices are real
+  ingredients with real rows, but they are **zeroed for planner math** — see
+  `planner_macros/1`. Ingredients created on demand by the recipe importer are
+  marked `:generic_pending_review` until a human confirms them.
+  """
+
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  alias Mise.Ingredients.AliasList
+
+  @categories [
+    :produce,
+    :meat,
+    :cold,
+    :freezer,
+    :dry_goods,
+    :health_beauty,
+    :drinks,
+    :snacks,
+    :spices,
+    :baking,
+    :misc
+  ]
+  @sources [:off, :usda, :manual, :generic_pending_review, :manual_over_off]
+
+  schema "ingredients" do
+    field :canonical_name, :string
+    field :name_key, :string
+    field :aliases, AliasList, default: []
+    field :category, Ecto.Enum, values: @categories
+    field :is_perishable, :boolean, default: false
+    field :kcal, :decimal
+    field :protein_g, :decimal
+    field :carbs_g, :decimal
+    field :fat_g, :decimal
+    field :density_g_per_ml, :decimal
+    field :source, Ecto.Enum, values: @sources, default: :manual
+    field :default_unit, :string
+    field :default_grams_per_unit, :decimal
+    field :barcode, :string
+
+    timestamps(type: :utc_datetime)
+  end
+
+  def changeset(ingredient, attrs) do
+    ingredient
+    |> cast(attrs, [
+      :canonical_name,
+      :aliases,
+      :category,
+      :is_perishable,
+      :kcal,
+      :protein_g,
+      :carbs_g,
+      :fat_g,
+      :density_g_per_ml,
+      :source,
+      :default_unit,
+      :default_grams_per_unit,
+      :barcode
+    ])
+    |> put_name_key()
+    |> trim_name()
+    |> validate_required([:canonical_name, :name_key, :category])
+    |> validate_length(:canonical_name, min: 1, max: 120)
+    |> validate_length(:default_unit, max: 40)
+    |> validate_number(:kcal, greater_than_or_equal_to: 0)
+    |> validate_number(:protein_g, greater_than_or_equal_to: 0)
+    |> validate_number(:carbs_g, greater_than_or_equal_to: 0)
+    |> validate_number(:fat_g, greater_than_or_equal_to: 0)
+    |> validate_number(:density_g_per_ml, greater_than: 0)
+    |> validate_number(:default_grams_per_unit, greater_than: 0)
+    |> validate_format(:barcode, ~r/^\d{8,14}$/, message: "must be an 8–14 digit GTIN/EAN")
+    |> unique_constraint(:name_key)
+    |> unique_constraint(:barcode)
+  end
+
+  @doc """
+  Macros used by the planner. Spices always return zeros, regardless of any
+  stored values (spec §3: "spices zeroed from macro math").
+  """
+  def planner_macros(%__MODULE__{category: :spices}) do
+    {:ok,
+     %{
+       kcal: Decimal.new(0),
+       protein_g: Decimal.new(0),
+       carbs_g: Decimal.new(0),
+       fat_g: Decimal.new(0)
+     }}
+  end
+
+  def planner_macros(%__MODULE__{} = ingredient) do
+    if Enum.all?(
+         [ingredient.kcal, ingredient.protein_g, ingredient.carbs_g, ingredient.fat_g],
+         &is_nil/1
+       ) do
+      :unknown
+    else
+      {:ok,
+       %{
+         kcal: ingredient.kcal || Decimal.new(0),
+         protein_g: ingredient.protein_g || Decimal.new(0),
+         carbs_g: ingredient.carbs_g || Decimal.new(0),
+         fat_g: ingredient.fat_g || Decimal.new(0)
+       }}
+    end
+  end
+
+  def categories, do: @categories
+  def sources, do: @sources
+
+  def normalize_name(name) when is_binary(name) do
+    name |> String.trim() |> String.replace(~r/\s+/, " ") |> String.downcase()
+  end
+
+  def normalize_name(_), do: ""
+
+  defp trim_name(changeset) do
+    update_change(changeset, :canonical_name, fn name ->
+      name |> String.trim() |> String.replace(~r/\s+/, " ")
+    end)
+  end
+
+  defp put_name_key(changeset) do
+    case get_change(changeset, :canonical_name) do
+      nil -> changeset
+      name -> put_change(changeset, :name_key, normalize_name(name))
+    end
+  end
+end

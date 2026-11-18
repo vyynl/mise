@@ -1,0 +1,94 @@
+defmodule Mise.Ingredients.OpenFoodFacts do
+  @moduledoc """
+  Open Food Facts barcode lookup.
+
+  Reads the product's per-100g nutriments and name. Any network or parse
+  failure is returned as `{:error, reason}` and the caller falls through to
+  USDA. No retries: a household scan should feel fast, and the fallback chain
+  already exists.
+  """
+
+  @fields "product_name,brands,quantity,serving_size,nutriments,categories_tags"
+
+  def lookup(barcode, opts \\ []) when is_binary(barcode) do
+    base =
+      Keyword.get(opts, :base_url) || config(:off_base_url) || "https://world.openfoodfacts.org"
+
+    url = String.trim_trailing(base, "/") <> "/api/v2/product/#{barcode}.json"
+
+    case request(url, opts) do
+      {:ok, %{status: 200, body: %{"status" => 1, "product" => product}}} when is_map(product) ->
+        {:ok, normalize(product)}
+
+      {:ok, %{status: 200}} ->
+        {:error, :not_found}
+
+      {:ok, %{status: status}} when status in [404, 400] ->
+        {:error, :not_found}
+
+      {:ok, %{status: _status}} ->
+        {:error, :upstream_error}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  def normalize(product) do
+    nutriments = product["nutriments"] || %{}
+
+    %{
+      name: product["product_name"] |> blank_to_nil(),
+      brand: product["brands"] |> blank_to_nil(),
+      quantity: product["quantity"] |> blank_to_nil(),
+      per_100g: %{
+        kcal: kcal(nutriments),
+        protein_g: number(nutriments["proteins_100g"]),
+        carbs_g: number(nutriments["carbohydrates_100g"]),
+        fat_g: number(nutriments["fat_100g"])
+      },
+      source: :off
+    }
+  end
+
+  defp request(url, opts) do
+    req_options =
+      [params: [fields: @fields], receive_timeout: 5_000, retry: false] ++
+        Keyword.get(opts, :req_options, [])
+
+    Req.get(url, req_options)
+  end
+
+  defp kcal(nutriments) do
+    case number(nutriments["energy-kcal_100g"]) do
+      nil ->
+        case number(nutriments["energy_100g"]) do
+          nil -> nil
+          kilojoules -> Decimal.div(kilojoules, Decimal.new("4.184")) |> Decimal.round(1)
+        end
+
+      value ->
+        value
+    end
+  end
+
+  defp number(nil), do: nil
+  defp number(""), do: nil
+  defp number(value) when is_number(value), do: Decimal.from_float(value * 1.0)
+
+  defp number(value) when is_binary(value) do
+    case Decimal.parse(value) do
+      {decimal, _rest} -> decimal
+      :error -> nil
+    end
+  end
+
+  defp number(_), do: nil
+
+  defp blank_to_nil(nil), do: nil
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value) when is_binary(value), do: String.trim(value)
+  defp blank_to_nil(_), do: nil
+
+  defp config(key), do: :mise |> Application.get_env(:barcode, []) |> Keyword.get(key)
+end

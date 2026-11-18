@@ -11,6 +11,9 @@ config :mise,
   ecto_repos: [Mise.Repo],
   generators: [timestamp_type: :utc_datetime]
 
+# Cookies are marked Secure in production builds (TLS terminates at the tunnel).
+config :mise, session_secure: config_env() == :prod
+
 # Configure the endpoint
 config :mise, MiseWeb.Endpoint,
   url: [host: "localhost"],
@@ -35,6 +38,26 @@ config :phoenix_live_view,
 # For production it's recommended to configure a different adapter
 # at the `config/runtime.exs`.
 config :mise, Mise.Mailer, adapter: Swoosh.Adapters.Local
+
+# Authentication (see docs/ADRs/0001-auth-stack.md).
+#
+# Sessions are opaque, hashed tokens in the Plug session cookie. Passkeys use
+# WebAuthn discoverable credentials; TOTP is the alternate second factor.
+config :mise, :auth,
+  session_ttl_days: 60,
+  setup_ttl_hours: 24,
+  webauthn_user_verification: "required"
+
+config :wax_,
+  origin: "http://localhost:4000",
+  rp_id: :auto,
+  user_verification: "required"
+
+# Barcode providers (Open Food Facts → USDA FDC → manual entry).
+config :mise, :barcode,
+  off_base_url: "https://world.openfoodfacts.org",
+  usda_base_url: "https://api.nal.usda.gov",
+  usda_api_key: nil
 
 # Configure esbuild (the version is required)
 config :esbuild,

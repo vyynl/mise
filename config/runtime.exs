@@ -22,6 +22,32 @@ end
 
 config :mise, MiseWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+if config_env() != :test do
+  config :mise, :barcode,
+    off_base_url: System.get_env("OPEN_FOOD_FACTS_BASE_URL") || "https://world.openfoodfacts.org",
+    usda_base_url: System.get_env("USDA_FDC_BASE_URL") || "https://api.nal.usda.gov",
+    usda_api_key: System.get_env("USDA_FDC_API_KEY")
+end
+
+if config_env() != :prod do
+  config :wax_,
+    origin: System.get_env("WEBAUTHN_ORIGIN") || "http://localhost:4000",
+    rp_id: :auto,
+    user_verification: "required"
+
+  config :mise, :oauth,
+    github: [
+      client_id: System.get_env("GITHUB_CLIENT_ID"),
+      client_secret: System.get_env("GITHUB_CLIENT_SECRET"),
+      redirect_uri: "http://localhost:4000/auth/github/callback"
+    ],
+    google: [
+      client_id: System.get_env("GOOGLE_CLIENT_ID"),
+      client_secret: System.get_env("GOOGLE_CLIENT_SECRET"),
+      redirect_uri: "http://localhost:4000/auth/google/callback"
+    ]
+end
+
 if config_env() == :prod do
   database_path =
     System.get_env("DATABASE_PATH") ||
@@ -51,6 +77,26 @@ if config_env() == :prod do
   host = System.get_env("PHX_HOST") || "example.com"
 
   config :mise, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
+
+  # WebAuthn binds credentials to the public origin. Cloudflare Tunnel terminates
+  # TLS, so the app's canonical origin is https://PHX_HOST unless overridden.
+  config :wax_,
+    origin: System.get_env("WEBAUTHN_ORIGIN") || "https://#{host}",
+    rp_id: System.get_env("WEBAUTHN_RP_ID") || :auto,
+    user_verification: "required"
+
+  # Optional OAuth providers. Unconfigured providers are hidden in the UI.
+  config :mise, :oauth,
+    github: [
+      client_id: System.get_env("GITHUB_CLIENT_ID"),
+      client_secret: System.get_env("GITHUB_CLIENT_SECRET"),
+      redirect_uri: "https://#{host}/auth/github/callback"
+    ],
+    google: [
+      client_id: System.get_env("GOOGLE_CLIENT_ID"),
+      client_secret: System.get_env("GOOGLE_CLIENT_SECRET"),
+      redirect_uri: "https://#{host}/auth/google/callback"
+    ]
 
   config :mise, MiseWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],

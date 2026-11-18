@@ -1,0 +1,100 @@
+defmodule MiseWeb.PublicRecipesTest do
+  use MiseWeb.ConnCase, async: false
+
+  import Mise.AccountsFixtures
+
+  alias Mise.Recipes
+
+  setup %{conn: conn} do
+    user = user_fixture()
+
+    {:ok, public} =
+      Recipes.create_recipe(
+        %{
+          title: "Masala Dosa",
+          cuisine: "Indian",
+          role: "entree",
+          servings: 4,
+          raw_ingredients: "2 cups rice\n1 tsp salt",
+          instructions: "Soak the rice.\n\nFerment overnight.",
+          public: true
+        },
+        user
+      )
+
+    {:ok, private} =
+      Recipes.create_recipe(%{title: "Secret Dinner", raw_ingredients: "1 onion"}, user)
+
+    %{conn: conn, user: user, public: public, private: private}
+  end
+
+  test "serves a public recipe page with schema.org JSON-LD", %{
+    conn: conn,
+    public: recipe
+  } do
+    conn = get(conn, ~p"/r/#{recipe.slug}")
+
+    html = html_response(conn, 200)
+    assert html =~ "Masala Dosa"
+    assert html =~ "application/ld+json"
+    assert html =~ "https://schema.org"
+    assert html =~ "2 cups rice"
+    assert html =~ "Soak the rice."
+  end
+
+  test "every recipe has a public URL, even when unlisted", %{
+    conn: conn,
+    private: recipe
+  } do
+    conn = get(conn, ~p"/r/#{recipe.slug}")
+    assert html_response(conn, 200) =~ "Secret Dinner"
+  end
+
+  test "unknown slugs are 404", %{conn: conn} do
+    conn = get(conn, "/r/does-not-exist")
+    assert response(conn, 404)
+  end
+
+  test "browse lists only public recipes and filters by query", %{
+    conn: conn
+  } do
+    conn = get(conn, ~p"/browse")
+    html = html_response(conn, 200)
+
+    assert html =~ "Masala Dosa"
+    refute html =~ "Secret Dinner"
+
+    conn = get(conn, ~p"/browse" <> "?q=dosa")
+    assert html_response(conn, 200) =~ "Masala Dosa"
+
+    conn = get(conn, ~p"/browse" <> "?role=dessert")
+    refute html_response(conn, 200) =~ "Masala Dosa"
+  end
+
+  test "the public surface is read-only", %{conn: conn, public: recipe} do
+    conn = post(conn, ~p"/r/#{recipe.slug}", %{title: "Hacked"})
+    assert response(conn, 404)
+    assert Recipes.get_recipe_by_slug(recipe.slug).title == "Masala Dosa"
+  end
+
+  test "pairings stay out of the public JSON-LD", %{conn: conn, user: user, public: parent} do
+    {:ok, rice} = Recipes.create_recipe(%{title: "Steamed Basmati", role: "side"}, user)
+
+    Recipes.add_link(parent, %{to_type: :recipe, to_id: rice.id, link_type: :pairing})
+
+    json_ld =
+      conn
+      |> get(~p"/r/#{parent.slug}")
+      |> html_response(200)
+      |> json_ld_from_html()
+
+    assert "Steamed Basmati" not in json_ld["recipeIngredient"]
+    assert json_ld["@type"] == "Recipe"
+    assert json_ld["name"] == "Masala Dosa"
+  end
+
+  defp json_ld_from_html(html) do
+    [_, json] = Regex.run(~r/<script type="application\/ld\+json">(.*?)<\/script>/s, html)
+    Jason.decode!(json)
+  end
+end

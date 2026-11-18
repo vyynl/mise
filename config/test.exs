@@ -31,6 +31,25 @@ config :swoosh, :api_client, false
 # Print only warnings and errors during test
 config :logger, level: :warning
 
+# No OAuth provider is configured in the test suite; identity linking is
+# tested at the context boundary. WebAuthn ceremonies are exercised through
+# `Mise.Accounts.WebAuthn` option builders plus synthetic verified credentials.
+config :mise, :oauth, github: nil, google: nil
+
+# Rate limiting is exercised explicitly by its own test so the suite does not
+# trip over shared buckets.
+config :mise, rate_limit_enabled: false
+
+# Barcode lookups must never reach the network in tests; the closed local port
+# fails fast and exercises the manual-entry fallback.
+config :mise, :barcode,
+  off_base_url: "http://127.0.0.1:9",
+  usda_base_url: "http://127.0.0.1:9",
+  usda_api_key: nil
+
+# Recipe imports run against `Req.Test` stubs in tests.
+config :mise, recipe_importer_req_options: [plug: {Req.Test, :recipe_import}]
+
 # Initialize plugs at runtime for faster test compilation
 config :phoenix, :plug_init_mode, :runtime
 

@@ -1,0 +1,275 @@
+defmodule Mise.RecipesTest do
+  use Mise.DataCase, async: false
+
+  import Mise.AccountsFixtures
+
+  alias Mise.Ingredients
+  alias Mise.Ingredients.Ingredient
+  alias Mise.Recipes
+  alias Mise.Recipes.Recipe
+
+  setup do
+    Ingredients.seed_defaults()
+    user = user_fixture()
+    %{user: user}
+  end
+
+  describe "manual recipes" do
+    test "creates structured ingredient lines and resolves catalog stubs", %{user: user} do
+      assert {:ok, recipe} =
+               Recipes.create_recipe(
+                 %{
+                   title: "Onion Soup",
+                   role: "entree",
+                   servings: 2,
+                   raw_ingredients: "2 each onion\n1 tsp salt",
+                   instructions: "Cook the onions.\n\nAdd salt."
+                 },
+                 user
+               )
+
+      assert recipe.slug == "onion-soup"
+      assert recipe.created_by == user.id
+      assert recipe.raw_ingredients == ["2 each onion", "1 tsp salt"]
+
+      lines = Recipes.core_ingredients(recipe)
+      assert length(lines) == 2
+
+      onion_line = Enum.find(lines, &(&1.raw_text == "2 each onion"))
+      assert Decimal.equal?(onion_line.quantity, Decimal.new(2))
+      assert onion_line.unit == "each"
+      assert onion_line.ingredient.canonical_name == "onion"
+      assert Decimal.equal?(onion_line.grams, Decimal.new(300))
+
+      salt_line = Enum.find(lines, &(&1.raw_text == "1 tsp salt"))
+      assert salt_line.ingredient.category == :spices
+      assert {:ok, macros} = Ingredient.planner_macros(salt_line.ingredient)
+      assert Decimal.equal?(macros.kcal, Decimal.new(0))
+    end
+
+    test "generates unique slugs for duplicate titles", %{user: user} do
+      assert {:ok, first} = Recipes.create_recipe(%{title: "Flatbread"}, user)
+      assert {:ok, second} = Recipes.create_recipe(%{title: "Flatbread"}, user)
+
+      refute first.slug == second.slug
+      assert second.slug =~ "flatbread-"
+    end
+
+    test "validates role, servings and title", %{user: user} do
+      assert {:error, changeset} = Recipes.create_recipe(%{title: "", role: "entree"}, user)
+      assert errors_on(changeset).title
+
+      assert {:error, changeset} = Recipes.create_recipe(%{title: "X", role: "nonsense"}, user)
+      assert errors_on(changeset).role
+
+      assert {:error, changeset} = Recipes.create_recipe(%{title: "X", servings: 0}, user)
+      assert errors_on(changeset).servings
+    end
+
+    test "updates fields and replaces ingredient lines when provided", %{user: user} do
+      {:ok, recipe} = Recipes.create_recipe(%{title: "Soup", raw_ingredients: "1 onion"}, user)
+
+      assert {:ok, updated} =
+               Recipes.update_recipe(recipe, %{
+                 title: "Better Soup",
+                 raw_ingredients: "2 carrots\n1 onion"
+               })
+
+      assert updated.title == "Better Soup"
+      assert length(Recipes.core_ingredients(updated)) == 2
+    end
+  end
+
+  describe "weight model" do
+    test "cooked override wins over raw × yield", %{user: user} do
+      {:ok, recipe} =
+        Recipes.create_recipe(
+          %{
+            title: "Rice",
+            servings: 2,
+            raw_weight_per_serving_g: 100,
+            yield_multiplier_cooked: "2.5",
+            cooked_weight_per_serving_g: 220
+          },
+          user
+        )
+
+      assert {:ok, grams} = Recipes.portion_weight(recipe)
+      assert Decimal.equal?(grams, Decimal.new(220))
+    end
+
+    test "raw × yield is the fallback", %{user: user} do
+      {:ok, recipe} =
+        Recipes.create_recipe(
+          %{
+            title: "Rice",
+            servings: 2,
+            raw_weight_per_serving_g: 100,
+            yield_multiplier_cooked: "2.5"
+          },
+          user
+        )
+
+      assert {:ok, grams} = Recipes.portion_weight(recipe)
+      assert Decimal.equal?(grams, Decimal.new(250))
+    end
+
+    test "unknown weights are never guessed", %{user: user} do
+      {:ok, recipe} = Recipes.create_recipe(%{title: "Mystery"}, user)
+      assert Recipes.portion_weight(recipe) == :unknown
+    end
+  end
+
+  describe "composition graph" do
+    test "components are included by title and pairings are excluded from JSON-LD", %{user: user} do
+      {:ok, parent} =
+        Recipes.create_recipe(
+          %{title: "Koftas", raw_ingredients: "500 g lamb mince", servings: 4},
+          user
+        )
+
+      {:ok, slaw} = Recipes.create_recipe(%{title: "Cabbage Slaw", role: "component"}, user)
+      {:ok, rice} = Recipes.create_recipe(%{title: "Basmati Rice", role: "side"}, user)
+
+      assert {:ok, _} =
+               Recipes.add_link(slaw, %{
+                 to_type: :recipe,
+                 to_id: parent.id,
+                 link_type: :component_of
+               })
+
+      assert {:ok, _} =
+               Recipes.add_link(parent, %{
+                 to_type: :recipe,
+                 to_id: rice.id,
+                 link_type: :pairing
+               })
+
+      assert [%{recipe: component}] = Recipes.components(parent)
+      assert component.id == slaw.id
+
+      assert [%{target: %Recipe{} = pairing}] = Recipes.recommendations(parent)
+      assert pairing.id == rice.id
+
+      json_ld = Recipes.json_ld(parent, "https://mise.test")
+      assert "Cabbage Slaw" in json_ld["recipeIngredient"]
+      refute "Basmati Rice" in json_ld["recipeIngredient"]
+      assert json_ld["url"] == "https://mise.test/r/#{parent.slug}"
+    end
+
+    test "self-links are rejected", %{user: user} do
+      {:ok, recipe} = Recipes.create_recipe(%{title: "Solo"}, user)
+
+      assert {:error, :self_link} =
+               Recipes.add_link(recipe, %{
+                 to_type: :recipe,
+                 to_id: recipe.id,
+                 link_type: :pairing
+               })
+    end
+
+    test "pairings can target ingredients", %{user: user} do
+      {:ok, recipe} = Recipes.create_recipe(%{title: "Curry"}, user)
+      {:ok, rice_ingredient} = Ingredients.find_or_create_stub("Basmati Rice")
+
+      assert {:ok, _} =
+               Recipes.add_link(recipe, %{
+                 to_type: :ingredient,
+                 to_id: rice_ingredient.id,
+                 link_type: :served_with
+               })
+
+      assert [%{target: %Ingredient{}}] = Recipes.recommendations(recipe)
+    end
+  end
+
+  describe "slot compatibility" do
+    test "breads and sauces cannot fill a dinner slot alone" do
+      assert Recipes.slot_compatible?(%Recipe{role: :entree}, :dinner)
+      assert Recipes.slot_compatible?(%Recipe{role: :side}, :dinner)
+      refute Recipes.slot_compatible?(%Recipe{role: :bread}, :dinner)
+      refute Recipes.slot_compatible?(%Recipe{role: :dessert}, :dinner)
+    end
+  end
+
+  describe "import commit" do
+    test "creates the parent and opt-in component recipes", %{user: user} do
+      proposal = %{
+        title: "Koftas with Slaw",
+        role: :entree,
+        servings: 4,
+        instructions: "Make the koftas.\n\nMake the slaw.",
+        raw_ingredients: ["500 g lamb mince", "1 head cabbage"],
+        source_url: "https://example.com/koftas",
+        components: [
+          %{
+            title: "Koftas",
+            role: :component,
+            instructions: "Roll and grill.",
+            raw_ingredients: []
+          },
+          %{
+            title: "Slaw",
+            role: :component,
+            instructions: "Shred and dress.",
+            raw_ingredients: []
+          }
+        ]
+      }
+
+      assert {:ok, recipe} =
+               Recipes.commit_import(proposal, user, public: true)
+
+      assert recipe.public
+      assert recipe.source_url == "https://example.com/koftas"
+      assert length(Recipes.core_ingredients(recipe)) == 2
+
+      components = Recipes.components(recipe)
+      assert Enum.map(components, & &1.recipe.title) |> Enum.sort() == ["Koftas", "Slaw"]
+      assert Enum.all?(components, &(&1.link.link_type == :component_of))
+      assert Enum.all?(components, &(&1.recipe.parent_recipe_id == recipe.id))
+    end
+
+    test "rejecting the split commits only the parent", %{user: user} do
+      proposal = %{
+        title: "Composite",
+        raw_ingredients: ["1 onion"],
+        components: [%{title: "Part", role: :component}]
+      }
+
+      assert {:ok, recipe} = Recipes.commit_import(proposal, user, components: [])
+      assert Recipes.components(recipe) == []
+    end
+  end
+
+  describe "public catalog" do
+    test "only public recipes are listed", %{user: user} do
+      {:ok, _private} = Recipes.create_recipe(%{title: "Secret Soup"}, user)
+      {:ok, public} = Recipes.create_recipe(%{title: "Public Soup", public: true}, user)
+
+      assert Enum.map(Recipes.list_public_recipes(), & &1.id) == [public.id]
+      assert length(Recipes.list_recipes()) == 2
+    end
+
+    test "cuisines are distinct and sorted", %{user: user} do
+      Recipes.create_recipe(%{title: "A", cuisine: "Thai"}, user)
+      Recipes.create_recipe(%{title: "B", cuisine: "Thai"}, user)
+      Recipes.create_recipe(%{title: "C", cuisine: "Italian"}, user)
+
+      assert Recipes.list_cuisines() == ["Italian", "Thai"]
+    end
+  end
+
+  describe "deletion" do
+    test "removes ingredient lines and links", %{user: user} do
+      {:ok, parent} = Recipes.create_recipe(%{title: "Parent", raw_ingredients: "1 onion"}, user)
+      {:ok, child} = Recipes.create_recipe(%{title: "Child", role: "component"}, user)
+
+      Recipes.add_link(child, %{to_type: :recipe, to_id: parent.id, link_type: :component_of})
+
+      assert {:ok, _} = Recipes.delete_recipe(parent)
+      assert Recipes.get_recipe(parent.id) == nil
+      assert Recipes.components(parent) == []
+    end
+  end
+end

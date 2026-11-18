@@ -1,0 +1,167 @@
+defmodule MiseWeb.IngredientsLiveTest do
+  use MiseWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+
+  alias Mise.Ingredients
+
+  test "requires authentication", %{conn: conn} do
+    assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/ingredients")
+    assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/ingredients/scan")
+  end
+
+  test "creates an ingredient with a purchase unit", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    html =
+      view
+      |> form(
+        "form[phx-submit=create]",
+        %{
+          "ingredient[canonical_name]" => "Red Onion",
+          "ingredient[category]" => "produce",
+          "ingredient[default_unit]" => "each",
+          "ingredient[default_grams_per_unit]" => "150",
+          "ingredient[is_perishable]" => "true"
+        }
+      )
+      |> render_submit()
+
+    assert html =~ "Red Onion"
+    ingredient = Ingredients.get_by_name("red onion")
+    assert ingredient.default_unit == "each"
+    assert ingredient.is_perishable
+    assert ingredient.source == :manual
+  end
+
+  test "shows validation errors without crashing", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    html =
+      view
+      |> form(
+        "form[phx-submit=create]",
+        %{"ingredient[canonical_name]" => "", "ingredient[category]" => "misc"}
+      )
+      |> render_submit()
+
+    assert html =~ "canonical_name"
+    assert Ingredients.list_ingredients() == []
+  end
+
+  test "filters by search and category", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, _onion} = Ingredients.create_ingredient(%{canonical_name: "Onion", category: :produce})
+
+    {:ok, _rice} =
+      Ingredients.create_ingredient(%{canonical_name: "Basmati Rice", category: :dry_goods})
+
+    {:ok, view, html} = live(conn, ~p"/ingredients")
+    assert html =~ "Onion"
+    assert html =~ "Basmati Rice"
+
+    html =
+      view
+      |> form("form[phx-change=search]", %{"query" => "onion", "category" => ""})
+      |> render_change()
+
+    assert html =~ "Onion"
+    refute html =~ "Basmati Rice"
+  end
+
+  test "reviews a generic stub and promotes it", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, stub} = Ingredients.find_or_create_stub("Cabbage")
+
+    {:ok, view, html} = live(conn, ~p"/ingredients")
+    assert html =~ "need review"
+
+    view |> render_click("edit", %{"id" => stub.id})
+
+    html =
+      view
+      |> form(
+        "form[phx-submit=update]",
+        %{
+          "ingredient[canonical_name]" => "Cabbage",
+          "ingredient[category]" => "produce",
+          "ingredient[default_unit]" => "head",
+          "ingredient[default_grams_per_unit]" => "900"
+        }
+      )
+      |> render_submit()
+
+    assert html =~ "Updated Cabbage"
+    assert Ingredients.get_ingredient!(stub.id).source == :manual
+  end
+
+  test "marks spices as zeroed for opted-in users", %{conn: conn} do
+    conn = log_in(conn, user_fixture(%{show_nutrition: true}))
+    {:ok, _spice} = Ingredients.create_ingredient(%{canonical_name: "Cumin", category: :spices})
+
+    {:ok, _view, html} = live(conn, ~p"/ingredients")
+
+    assert html =~ "zeroed"
+    assert html =~ "macros zeroed for planning"
+  end
+
+  test "hides nutrition from users who have not opted in", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, _rice} =
+      Ingredients.create_ingredient(%{canonical_name: "Rice", category: :dry_goods, kcal: 130})
+
+    {:ok, _view, html} = live(conn, ~p"/ingredients")
+
+    assert html =~ "nutrition hidden"
+    refute html =~ "130 kcal"
+    refute html =~ "kcal / 100g"
+  end
+
+  test "barcode fallback leads to manual entry and saves the confirmed record", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/ingredients/scan")
+
+    html =
+      view
+      |> form("form[phx-submit=lookup]", %{"barcode" => "1234567890123"})
+      |> render_submit()
+
+    assert html =~ "No match found"
+    assert html =~ "Manual entry"
+
+    assert {:error, {:live_redirect, %{to: "/ingredients"}}} =
+             view
+             |> form(
+               "form[phx-submit=save]",
+               %{
+                 "ingredient[canonical_name]" => "Mystery Oat Milk",
+                 "ingredient[category]" => "drinks",
+                 "ingredient[default_unit]" => "carton",
+                 "ingredient[default_grams_per_unit]" => "1000",
+                 "ingredient[kcal]" => "45"
+               }
+             )
+             |> render_submit()
+
+    ingredient = Ingredients.get_by_barcode("1234567890123")
+    assert ingredient.canonical_name == "Mystery Oat Milk"
+    assert ingredient.source == :manual
+    assert ingredient.barcode == "1234567890123"
+  end
+
+  test "rejects malformed barcodes before lookup", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/ingredients/scan")
+
+    html =
+      view
+      |> form("form[phx-submit=lookup]", %{"barcode" => "123"})
+      |> render_submit()
+
+    assert html =~ "Barcodes are 8–14 digits"
+  end
+end

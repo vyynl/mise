@@ -6,7 +6,10 @@ Mise is a self-hosted recipe, pantry, and shopping-list manager for a small hous
 
 It is also a portfolio artifact: typed action boundaries, deterministic optimization under real constraints, a probabilistic front end with guarded writes, and an offline-first mobile experience.
 
-**Status.** Foundation. The Phoenix application, SQLite persistence, Oban job runtime, Docker release, and CI scaffolding are in place. Domain subsystems are being built; see [`mise-spec.md`](mise-spec.md) for the full design and phase plan.
+**Status.** Authentication, ingredients, and recipes are implemented. The
+planner, shopping list, chat router, offline shell, and nutrition filter are
+next (see [`mise-spec.md`](mise-spec.md) §7 for the phase plan and
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what exists today).
 
 ## Stack
 
@@ -14,21 +17,40 @@ It is also a portfolio artifact: typed action boundaries, deterministic optimiza
 |---|---|
 | Application | Elixir 1.20 / Phoenix 1.8 / LiveView 1.2 |
 | Persistence | Ecto + SQLite3 (WAL mode) |
+| Passkeys / TOTP | `wax_` (WebAuthn) + `nimble_totp` |
+| OAuth | `assent` (GitHub, Google) |
 | Background jobs | Oban 2.24 (`Oban.Engines.Lite`) |
 | HTTP client | Req |
 | Scraping | Floki |
 | Deployment | Single Docker image, persistent `/data` volume |
 
+Auth is plain Ecto, not Ash or Pow; the reasoning and dependency evidence are
+in [`docs/ADRs/0001-auth-stack.md`](docs/ADRs/0001-auth-stack.md).
+
 ## Quickstart
 
 ```bash
-mix setup
+MISE_ADMIN_EMAIL=you@example.com MISE_ADMIN_NAME="Your Name" mix setup
 mix phx.server
 ```
 
-Visit [`localhost:4000`](http://localhost:4000).
+`mix setup` installs dependencies, creates and migrates the SQLite database,
+seeds purchase-unit defaults, and prints a **single-use setup link** for the
+first administrator. Open it at
+[`localhost:4000`](http://localhost:4000): it signs you in for onboarding, where
+you register a passkey (and optionally an authenticator app).
 
-`mix setup` installs dependencies, creates and migrates the SQLite database, and builds assets. Tests run with `mix test`; CI also enforces formatting, warnings-as-errors, Credo, and secret scanning.
+There is no self-registration. Additional users are provisioned from
+`/admin/users`; each gets their own one-time setup link.
+
+```bash
+mix mise.admin --email you@example.com --name "Your Name"
+```
+
+re-issues a setup link for an existing administrator.
+
+Tests run with `mix test`; CI also enforces formatting, warnings-as-errors,
+Credo, and secret scanning.
 
 ### Docker
 
@@ -38,9 +60,13 @@ docker build -t mise .
 docker run --rm -p 4000:4000 \
   -e SECRET_KEY_BASE="$(mix phx.gen.secret)" \
   -e PHX_HOST=localhost \
+  -e WEBAUTHN_ORIGIN=http://localhost:4000 \
   -v mise_data:/data \
   mise
 ```
+
+WebAuthn binds credentials to `WEBAUTHN_ORIGIN` (default
+`https://$PHX_HOST`); a mismatch makes every passkey ceremony fail.
 
 ## Design at a glance
 
@@ -55,10 +81,16 @@ The full specification — domain model, planner pipeline, router contracts, sub
 ## Repository layout
 
 ```
-lib/mise/          domain contexts (Accounts, Recipes, ShoppingList, ...)
+lib/mise/          domain contexts (Accounts, Ingredients, Recipes, ...)
 lib/mise_web/      Phoenix endpoint, router, LiveViews, components
 priv/repo/         Ecto migrations and seeds
 assets/            esbuild + Tailwind sources
 rel/               release overlays (server, migrate)
 config/            compile-time and runtime configuration
+docs/              ARCHITECTURE, DATA_MODEL, API, ADRs
 ```
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — context map and data flow.
+- [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md) — tables and invariants.
+- [`docs/API.md`](docs/API.md) — public JSON-LD contract and auth boundaries.
+- [`docs/ADRs/`](docs/ADRs/) — design decisions, starting with the auth stack.

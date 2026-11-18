@@ -28,11 +28,23 @@ defmodule MiseWeb.ConnCase do
       import Plug.Conn
       import Phoenix.ConnTest
       import MiseWeb.ConnCase
+      import Mise.AccountsFixtures
     end
   end
 
   setup tags do
     Mise.DataCase.setup_sandbox(tags)
     {:ok, conn: Phoenix.ConnTest.build_conn()}
+  end
+
+  @doc """
+  Puts a valid session token for `user` on the connection.
+
+  Works for dead views and LiveViews (the LiveView test helpers copy the
+  connection's session into the socket).
+  """
+  def log_in(conn, user) do
+    token = Mise.AccountsFixtures.session_token_fixture(user)
+    Phoenix.ConnTest.init_test_session(conn, %{user_token: token})
   end
 end

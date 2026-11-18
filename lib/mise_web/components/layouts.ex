@@ -27,6 +27,10 @@ defmodule MiseWeb.Layouts do
   """
   attr :flash, :map, required: true, doc: "the map of flash messages"
 
+  attr :current_user, :any,
+    default: nil,
+    doc: "the authenticated user, or nil for public pages"
+
   attr :current_scope, :map,
     default: nil,
     doc: "the current [scope](https://phoenix.hexdocs.pm/scopes.html)"
@@ -35,35 +39,40 @@ defmodule MiseWeb.Layouts do
 
   def app(assigns) do
     ~H"""
-    <header class="navbar px-4 sm:px-6 lg:px-8">
+    <header class="navbar px-4 sm:px-6 lg:px-8 border-b border-base-300">
       <div class="flex-1">
-        <a href="/" class="flex-1 flex w-fit items-center gap-2">
-          <img src={~p"/images/logo.svg"} width="36" />
-          <span class="text-sm font-semibold">v{Application.spec(:phoenix, :vsn)}</span>
-        </a>
+        <.link navigate="/" class="flex w-fit items-center gap-2">
+          <img src={~p"/images/logo.svg"} width="32" />
+          <span class="text-sm font-semibold">Mise</span>
+        </.link>
       </div>
-      <div class="flex-none">
-        <ul class="flex flex-column px-1 space-x-4 items-center">
-          <li>
-            <a href="https://phoenixframework.org/" class="btn btn-ghost">Website</a>
-          </li>
-          <li>
-            <a href="https://github.com/phoenixframework/phoenix" class="btn btn-ghost">GitHub</a>
-          </li>
-          <li>
-            <.theme_toggle />
-          </li>
-          <li>
-            <a href="https://phoenix.hexdocs.pm/overview.html" class="btn btn-primary">
-              Get Started <span aria-hidden="true">&rarr;</span>
-            </a>
-          </li>
-        </ul>
-      </div>
+      <nav class="flex flex-none items-center gap-1">
+        <%= if @current_user do %>
+          <.link navigate={~p"/recipes"} class="btn btn-ghost btn-sm">Recipes</.link>
+          <.link navigate={~p"/browse"} class="btn btn-ghost btn-sm">Browse</.link>
+          <.link navigate={~p"/ingredients"} class="btn btn-ghost btn-sm">Ingredients</.link>
+          <.link navigate={~p"/settings/security"} class="btn btn-ghost btn-sm">Security</.link>
+          <.link
+            :if={Mise.Accounts.admin?(@current_user)}
+            navigate={~p"/admin/users"}
+            class="btn btn-ghost btn-sm"
+          >
+            Household
+          </.link>
+          <form action={~p"/logout"} method="post">
+            <input type="hidden" name="_method" value="delete" />
+            <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
+            <button type="submit" class="btn btn-ghost btn-sm">Sign out</button>
+          </form>
+        <% else %>
+          <.link navigate={~p"/login"} class="btn btn-ghost btn-sm">Sign in</.link>
+        <% end %>
+        <.theme_toggle />
+      </nav>
     </header>
 
-    <main class="px-4 py-20 sm:px-6 lg:px-8">
-      <div class="mx-auto max-w-2xl space-y-4">
+    <main class="px-4 py-10 sm:px-6 lg:px-8">
+      <div class="mx-auto max-w-3xl space-y-6">
         {render_slot(@inner_block)}
       </div>
     </main>

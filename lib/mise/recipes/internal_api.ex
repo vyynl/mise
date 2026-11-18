@@ -1,0 +1,26 @@
+defmodule Mise.Recipes.InternalApi do
+  @moduledoc """
+  Typed boundary used by the planner, shopping list and router.
+
+  Reads are cheap and side-effect free; imports and edits stay inside
+  `Mise.Recipes`.
+  """
+
+  alias Mise.Recipes
+
+  def get_recipe(id), do: Recipes.get_recipe(id)
+  def get_recipe_by_slug(slug), do: Recipes.get_recipe_by_slug(slug)
+
+  @doc "Core ingredient lines, preloaded with their catalog ingredient."
+  def core_ingredients(recipe), do: Recipes.core_ingredients(recipe)
+
+  @doc "Cooked portion weight per serving, or `:unknown`."
+  def portion_weight(recipe), do: Recipes.portion_weight(recipe)
+
+  @doc "Whether a recipe's role may fill the given slot type."
+  def slot_compatible?(recipe, slot_type), do: Recipes.slot_compatible?(recipe, slot_type)
+
+  @doc "Component recipes (genuine parts) and recommendation links."
+  def components(recipe), do: Recipes.components(recipe)
+  def recommendations(recipe), do: Recipes.recommendations(recipe)
+end
