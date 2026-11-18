@@ -59,6 +59,27 @@ config :mise, :barcode,
   usda_base_url: "https://api.nal.usda.gov",
   usda_api_key: nil
 
+# LLM boundary (see docs/ADRs/0003-llm-boundary.md).
+#
+# Only `Mise.Llm` calls this configuration. The adapter is swapped by config:
+# DeepSeek in dev/prod, the offline Fixture adapter in tests. Pricing is per
+# million tokens in integer micro-USD, so cost telemetry never uses float money.
+config :mise, :llm,
+  adapter: Mise.Llm.DeepSeek,
+  api_key: nil,
+  base_url: "https://api.deepseek.com",
+  model: "deepseek-chat",
+  timeout_ms: 30_000,
+  temperature: 0.2,
+  max_tokens: 900,
+  cache_ttl_days: 14,
+  pricing: %{
+    "deepseek-chat" => %{
+      input_per_million_micro_usd: 270_000,
+      output_per_million_micro_usd: 1_100_000
+    }
+  }
+
 # Configure esbuild (the version is required)
 config :esbuild,
   version: "0.25.4",
@@ -80,6 +101,12 @@ config :tailwind,
     cd: Path.expand("..", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ]
+
+# Router confidence and observability. A low-confidence action clarifies rather
+# than committing, and the turn log is pruned to this many newest rows.
+config :mise, :router,
+  confidence_threshold: 0.7,
+  turn_log_cap: 5_000
 
 # Configure Oban background jobs.
 #

@@ -75,6 +75,18 @@ Unauthenticated, GET only, rate limited like `/r/:slug`.
 
 Only recipes with `public: true` are listed. Unknown filters are ignored.
 
+## Chat/router (internal, no HTTP endpoint)
+
+There is no chat HTTP endpoint in this wave. `Mise.Router.handle/2` is an
+in-app boundary: it classifies a turn, validates a typed action and returns
+`{:commit, action}`, `{:reply, text}`, `{:clarify, reason}` or
+`{:reject, reason}`. It never exposes a write route, and the production handler
+handler map is empty until the shopping and planner contexts add handlers.
+
+If a chat surface is added, it must sit behind `:require_authenticated` and
+re-authorize every turn; the public `/r/:slug` and `/browse` surfaces remain
+read-only and carry no chat or action endpoint.
+
 ## Authentication endpoints
 
 | Route | Method | Auth | Purpose |
@@ -110,7 +122,9 @@ exists.
 
 Nutrition fields are hidden throughout the UI when the signed-in user has
 `show_nutrition: false`. Imported provider macros are still stored for planning;
-they are never rendered to that user.
+they are never rendered to that user. Model prose and stored statement text pass
+through `Mise.Nutrition.filter/2`, which rewrites or blocks nutrition language;
+see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
 
 ### Planning and week plans
 

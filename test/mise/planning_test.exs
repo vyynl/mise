@@ -422,5 +422,37 @@ defmodule Mise.PlanningTest do
 
       assert Planning.renderable_statement(profile, statement) =~ "lose fat"
     end
+
+    test "filters arbitrary nutrition language from legacy statements at read time" do
+      user = user_fixture()
+      profile = profile_fixture(user)
+
+      {:ok, statement} =
+        Planning.approve_preference_statement(
+          profile,
+          user,
+          "I like quick dinners. Aim for 2000 calories and 150g of protein."
+        )
+
+      rendered = Planning.renderable_statement(profile, statement)
+
+      assert rendered =~ "quick dinners"
+      refute rendered =~ "calories"
+      refute Mise.Nutrition.nutrition_language?(rendered)
+    end
+
+    test "renders nothing when a legacy statement is entirely nutrition content" do
+      user = user_fixture()
+      profile = profile_fixture(user)
+
+      {:ok, statement} =
+        Planning.approve_preference_statement(
+          profile,
+          user,
+          "Aim for 2000 calories and 150g of protein."
+        )
+
+      assert Planning.renderable_statement(profile, statement) == ""
+    end
   end
 end

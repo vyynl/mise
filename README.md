@@ -6,11 +6,12 @@ Mise is a self-hosted recipe, pantry, and shopping-list manager for a small hous
 
 It is also a portfolio artifact: typed action boundaries, deterministic optimization under real constraints, a probabilistic front end with guarded writes, and an offline-first mobile experience.
 
-**Status.** Authentication, ingredients, recipes, planning profiles, and
-household week plans are implemented. The planner solver, shopping list, chat
-router, offline shell, and nutrition filter are next (see
-[`mise-spec.md`](mise-spec.md) §7 for the phase plan and
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what exists today).
+**Status.** Authentication, ingredients, recipes, planning profiles, household
+week plans, the nutrition-safety filter, the LLM boundary, and the
+router/action pipeline are implemented. The planner solver, shopping list, chat
+surface, and offline shell are next (see [`mise-spec.md`](mise-spec.md) §7 for
+the phase plan and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what
+exists today).
 
 ## Stack
 
@@ -71,9 +72,12 @@ WebAuthn binds credentials to `WEBAUTHN_ORIGIN` (default
 
 ## Design at a glance
 
-- **Typed writes, probabilistic reads.** LLMs propose typed actions; deterministic validators commit. No model writes directly to the database.
+- **Typed writes, probabilistic reads.** LLMs propose typed actions through
+  `Mise.Llm.propose/2`; changeset validators and injected handlers commit. No
+  model writes directly to the database, and no context builds its own provider
+  call.
 - **Waste is a bug.** The planner minimizes leftover perishable partials and blocks approval until a waste panel is resolved.
-- **No surprise nutrition.** Users who have not opted in never see calories, macros, targets, or nutrition commentary. Goals are opt-in and applied silently, so hiding nutrition never degrades a plan. The shared output filter and chat-facing suite land with the router wave.
+- **No surprise nutrition.** Users who have not opted in never see calories, macros, targets, or nutrition commentary. Goals are opt-in and applied silently, so hiding nutrition never degrades a plan. Every model output and stored statement passes through `Nutrition.filter/2`; the partner-facing golden-path suite is the ship gate.
 - **Optimistic UI.** Every interaction paints immediately; the server reconciles asynchronously.
 - **Offline-first shopping.** An IndexedDB outbox with client-generated IDs replays idempotently on reconnect.
 
@@ -82,16 +86,18 @@ The full specification — domain model, planner pipeline, router contracts, sub
 ## Repository layout
 
 ```
-lib/mise/          domain contexts (Accounts, Ingredients, Recipes, Planning, WeekPlans)
+lib/mise/          domain contexts (Accounts, Ingredients, Recipes, Planning, WeekPlans, Llm, Router, Nutrition)
 lib/mise_web/      Phoenix endpoint, router, LiveViews, components
 priv/repo/         Ecto migrations and seeds
 assets/            esbuild + Tailwind sources
 rel/               release overlays (server, migrate)
 config/            compile-time and runtime configuration
-docs/              ARCHITECTURE, DATA_MODEL, API, ADRs
+docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, ADRs
 ```
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — context map and data flow.
 - [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md) — tables and invariants.
 - [`docs/API.md`](docs/API.md) — public JSON-LD contract and auth boundaries.
-- [`docs/ADRs/`](docs/ADRs/) — design decisions: auth stack, planning profiles.
+- [`docs/NUTRITION_SAFETY.md`](docs/NUTRITION_SAFETY.md) — enforcement layers and the golden-path suite.
+- [`docs/ADRs/`](docs/ADRs/) — design decisions: auth stack, planning profiles,
+  LLM boundary, nutrition safety, router/actions.

@@ -50,6 +50,26 @@ config :mise, :barcode,
 # Recipe imports run against `Req.Test` stubs in tests.
 config :mise, recipe_importer_req_options: [plug: {Req.Test, :recipe_import}]
 
+# The LLM boundary never reaches the network in tests. The fixture adapter is
+# the default; DeepSeek adapter tests opt into `Req.Test` explicitly through the
+# same `:llm` config.
+config :mise, :llm,
+  adapter: Mise.Llm.Fixture,
+  api_key: "test-key",
+  base_url: "http://127.0.0.1:9",
+  model: "fixture",
+  timeout_ms: 1_000,
+  temperature: 0.0,
+  max_tokens: 100,
+  cache_ttl_days: 14,
+  req_options: [plug: {Req.Test, :llm}],
+  pricing: %{
+    "fixture" => %{
+      input_per_million_micro_usd: 1_000_000,
+      output_per_million_micro_usd: 2_000_000
+    }
+  }
+
 # Initialize plugs at runtime for faster test compilation
 config :phoenix, :plug_init_mode, :runtime
 

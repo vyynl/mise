@@ -45,7 +45,9 @@ defmodule Mise.Planning.InternalApi do
   The current statement as safe-to-send text, or nil.
 
   Model prompts must use this, not the raw struct: it removes goal language when
-  the user no longer displays nutrition.
+  the user no longer displays nutrition. Pass `show_nutrition?` to filter for the
+  caller's flag; omit it to read the current database flag.
   """
-  def current_statement_text(profile), do: Planning.current_statement_text(profile)
+  def current_statement_text(profile, show_nutrition? \\ nil),
+    do: Planning.current_statement_text(profile, show_nutrition?)
 end

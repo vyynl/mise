@@ -1,8 +1,9 @@
 # Architecture
 
-**Status:** Auth, Ingredients, Recipes, planning profiles and week plans are
-implemented. The planner solver, shopping list, router/LLM, nutrition filter and
-PWA remain (see `mise-spec.md` §7).
+**Status:** Auth, Ingredients, Recipes, planning profiles, week plans, the
+nutrition-safety filter, the LLM boundary and the router/action pipeline are
+implemented. The planner solver, shopping list, chat surface and PWA remain (see
+`mise-spec.md` §7).
 
 Mise is a Phoenix 1.8 / LiveView / Ecto / SQLite application. Domain code is
 split into contexts that own their tables; cross-context writes go through
@@ -17,6 +18,9 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Recipes` | `recipes`, `recipe_ingredients`, `recipe_links` | `Mise.Recipes.InternalApi` for planner/shopping |
 | `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements` | `Mise.Planning.InternalApi` (reads) for planner |
 | `Mise.WeekPlans` | `week_plans`, `week_plan_slots` | `Mise.WeekPlans.InternalApi` for planner/shopping |
+| `Mise.Llm` (+ `Mise.Llm.Cache`) | `llm_cache` | The only provider caller; returns proposals, never writes domain tables |
+| `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
+| `Mise.Nutrition` | — | Cross-cutting nutrition filter; no tables |
 | `Mise` (web) | — | Controllers, LiveViews, plugs; no direct table writes |
 
 `Mise.Repo` is shared infrastructure, not a boundary. A context must not query
@@ -106,6 +110,97 @@ rate-limiting plug and only define GET routes. `public` controls whether a
 recipe is listed in `/browse`; every recipe still has a public URL at
 `/r/:slug`, as the spec requires.
 
+## Nutrition safety
+
+```
+model prose ──▶ Nutrition.filter(content, show_nutrition: false)
+                 │ rewrite offending sentences
+                 ├─ clean? ──▶ {:ok, filtered}
+                 └─ still dirty/empty ──▶ {:blocked, reason}
+```
+
+- **One entry point.** Prose, maps and lists go through
+  `Mise.Nutrition.filter/2`. The flag is mandatory and fail-closed; a missing
+  option raises. Structured nutrition keys (`kcal`, `protein_g`, `macro_targets`,
+  `target_*`) block the value with a path instead of being silently dropped.
+- **Prompt + output.** Hidden-nutrition prompts carry
+  `Nutrition.prompt_constraint/0`; decoded model output is filtered before it
+  becomes a proposal. The constraint is defense in depth, the filter is the
+  guarantee.
+- **Stored text is gated on read.** `Planning.renderable_statement/2` strips the
+  known legacy goal clause, then filters through `Nutrition.filter/2`; a block
+  renders as an empty string. A flag change broadcasts to open planning
+  screens.
+- **The ship gate is a golden-path suite.** Partner-facing week summaries,
+  recipe discovery and Q&A never return nutrition language; opted-in output may.
+  See [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md) and
+  [`ADRs/0004-nutrition-safety.md`](ADRs/0004-nutrition-safety.md).
+
+## LLM boundary
+
+```
+caller ──▶ Mise.Llm.propose(action, ctx)
+             │ prompt registry + nutrition constraint + safe statement
+             ▼
+           llm_cache (intent + prompt hash + model + nutrition mode)
+             ▼
+           adapter (DeepSeek | Fixture) ──▶ JSON
+             ▼
+           Schema.validate ──▶ Nutrition.filter ──▶ %Proposal{}
+```
+
+- **Only `Mise.Llm` calls a provider.** Other contexts request work through
+  `propose/2`; they never build an HTTP call or hold an API key.
+- **A proposal is a value.** It carries the validated payload, confidence,
+  trace id, prompt version, cache flag, token counts and integer micro-USD cost.
+  There is no domain write path in `Llm`.
+- **Prompts are code.** `Mise.Llm.Prompts` holds versioned templates; output is
+  validated against an allowlisted NimbleOptions schema (unknown fields are
+  rejected, not dropped).
+- **Caching is re-checked.** Cache entries are decoded, schema-validated and
+  nutrition-filtered again on read; invalid or blocked entries are treated as
+  misses.
+- **Cost is measurable.** `[:mise, :llm, :request]` telemetry records duration,
+  tokens and integer micro-USD for the cost ceiling. See
+  [`ADRs/0003-llm-boundary.md`](ADRs/0003-llm-boundary.md).
+
+## Router and actions
+
+```
+text ──▶ Classifier (ordered rules + conversation state)
+          └─ miss ──▶ Llm.propose("router.classify", ...)
+                          │
+                          ▼
+                    %Intent{kind, entities, confidence, source, trace_id}
+                          │ low confidence ──▶ clarify
+                          ▼
+                    Validator (Ecto changeset) ──▶ %Action{}
+                          │
+                          ▼
+                    injected typed handler ──▶ context write
+                          │ no handler ──▶ clarify
+                          ▼
+                    router_turns (bounded, no message text)
+```
+
+- **Deterministic first.** Rules cover shopping, URL import, discovery, plans,
+  availability, preference capture and goals. The model is consulted only on a
+  miss; it never overrides a confident rule. Stable IDs live in the neutral
+  `Mise.Intents` vocabulary; `Mise.Router.Taxonomy` adds action/prose/admin
+  rules.
+- **Validators are changesets, not writes.** They normalize and shape-check the
+  payload; existence, ownership and authorization belong to the typed handler.
+- **No LLM write path.** The production handler map is empty until the
+  owning contexts add handlers, so a validated action clarifies with
+  `:handler_unavailable` rather than committing. Tests inject a handler to prove
+  the boundary.
+- **Observability.** Every turn records intent, path (`rule|llm|fallback`),
+  latency, integer token cost, cache flag and outcome; the log is pruned to a
+  configured cap and stores no message text.
+- **No chat UI yet.** The pipeline ships before the chat surface, after the
+  nutrition gate. See
+  [`ADRs/0005-router-actions.md`](ADRs/0005-router-actions.md).
+
 ## Planning inputs
 
 ```
@@ -140,9 +235,10 @@ availability ──▶ Mise.WeekPlans.ensure_week/1 ──▶ week_plans + slots
   user who hides nutrition keeps getting macro-aware plans without seeing any
   macro content. A display-flag change is broadcast on
   `planning:user:<id>`, so an open planning screen drops goal content
-  immediately instead of waiting for the next event. The planner wave adds the
-  shared `Nutrition.filter/2` layer and the narrative renderer; model prompts
-  use `Planning.InternalApi.current_statement_text/1`, never the raw struct.
+  immediately instead of waiting for the next event. The shared
+  `Nutrition.filter/2` layer is in place; the narrative renderer arrives with
+  the planner. Model prompts use
+  `Planning.InternalApi.current_statement_text/1`, never the raw struct.
 - **Per-week overrides never mutate defaults.** `override_notes`, source, cook
   and batch size live on the slot. `Mise.WeekPlans` never writes
   `planning_profiles`.
@@ -176,6 +272,8 @@ a follow-up when imports become long-running. Queues (`default`, `recipes`,
 
 ## What is not built yet
 
-Planner solver and waste audit, shopping list/co-presence, PWA offline outbox,
-router/LLM arm, nutrition filter, deployment hardening, and the documentation
-set listed in `mise-spec.md` §9 beyond the four documents here and the two ADRs.
+Planner solver and waste audit, shopping list/co-presence, the chat LiveView,
+PWA offline outbox, deployment hardening, and the remaining §9 docs (PLANNER,
+DEPLOYMENT, CONTRIBUTING, SECURITY) plus ADRs for SQLite, the planner approach,
+the offline model and the public surface. The router and LLM pipeline exist but
+have no UI and no production commit handlers yet.

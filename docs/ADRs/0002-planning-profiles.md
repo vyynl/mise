@@ -134,7 +134,8 @@ week, and it would give the LiveView no meaningful authorization check.
 - Profile defaults and per-week deviations cannot drift into each other: only
   `Mise.Planning` writes profiles, only `Mise.WeekPlans` writes slots.
 - Nutrition content stays inside the planning context until a renderer passes it
-  through `Nutrition.filter/2` (still to be built in the router/LLM wave).
+  through `Nutrition.filter/2`; the filter now exists and is also the read-time
+  gate for stored statements.
 - `Recipes.InternalApi.get_recipes/1` was added so the slot grid resolves titles
   without an N+1 query; it is read-only and does not widen the recipe contract.
 - Cross-context reads stay in the owning context's module: plans store user and

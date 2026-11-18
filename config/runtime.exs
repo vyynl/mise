@@ -27,6 +27,19 @@ if config_env() != :test do
     off_base_url: System.get_env("OPEN_FOOD_FACTS_BASE_URL") || "https://world.openfoodfacts.org",
     usda_base_url: System.get_env("USDA_FDC_BASE_URL") || "https://api.nal.usda.gov",
     usda_api_key: System.get_env("USDA_FDC_API_KEY")
+
+  # Provider settings are environment-driven, but the adapter and pricing keep
+  # their config.exs values. The key is read at call time, so a missing key is a
+  # typed `{:error, :missing_api_key}` rather than a boot failure.
+  config :mise,
+         :llm,
+         Keyword.merge(Application.get_env(:mise, :llm, []),
+           api_key: System.get_env("DEEPSEEK_API_KEY"),
+           base_url: System.get_env("DEEPSEEK_BASE_URL") || "https://api.deepseek.com",
+           model: System.get_env("DEEPSEEK_MODEL") || "deepseek-chat",
+           timeout_ms: String.to_integer(System.get_env("DEEPSEEK_TIMEOUT_MS") || "30000"),
+           cache_ttl_days: String.to_integer(System.get_env("LLM_CACHE_TTL_DAYS") || "14")
+         )
 end
 
 if config_env() != :prod do

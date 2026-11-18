@@ -69,8 +69,13 @@ text). See `priv/repo/migrations/` for the authoritative definitions.
 macro fields and macro summaries when the signed-in user has not opted in —
 including the ingredient catalog and barcode confirmation screen. Provider
 macros are still persisted (so an opted-in household member and the planner can
-use them), but they are never rendered to a non-opted-in user. The
-cross-cutting chat/planner filter is still to be built (`mise-spec.md` §6).
+use them), but they are never rendered to a non-opted-in user.
+
+`Mise.Nutrition.filter/2` is the shared gate for model output and stored text:
+it rewrites or blocks nutrition prose and blocks nutrition-shaped structured
+keys. `Planning.renderable_statement/2` routes frozen statements through it on
+every read. The golden-path suite in `test/mise/nutrition_test.exs` is the ship
+gate (`mise-spec.md` §7 item 9). See [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
 
 ## Planning
 
@@ -150,4 +155,29 @@ minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
    `WeekPlans.update_slot/2`, with `foreign_key_constraint`s on the changeset as
    the backstop; an unknown id is a form error, not a raised constraint.
 8. Slot edits are authorized per slot: eater, assigned cook, or admin.
+
+## LLM cache and router turns
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `llm_cache` | `cache_key` (unique), `intent`, `model`, `prompt_hash`, `response_json`, `expires_at` | Validated model payloads. Key = intent + prompt hash + model + nutrition mode. Expired rows are invisible to reads. |
+| `router_turns` | `trace_id` (indexed), `intent`, `path` (`rule`/`llm`/`fallback`), `latency_ms`, `token_cost_micro_usd`, `cache_hit`, `outcome` (`commit`/`clarify`/`reject`/`reply`), `inserted_at` | Bounded local turn log. Stores no message text. |
+
+**Invariants**
+
+1. A cache entry is never trusted without re-decoding, re-validating and
+   re-filtering through `Nutrition.filter/2`; an invalid or blocked entry is
+   deleted and treated as a miss.
+2. Nutrition mode (`visible`/`hidden`) is part of the cache key, so a filtered
+   partner answer cannot be served to an opted-in user or the reverse.
+3. Only validated, successful proposals are cached; failures and blocked output
+   are not.
+4. `llm_cache` and `router_turns` are the only tables the LLM/router layer
+   writes. No LLM path writes a domain table; commits require an injected typed
+   handler.
+5. `router_turns` is append-only until pruned; retention is
+   `config :mise, :router, turn_log_cap` (default 5,000) and no raw user text is
+   stored.
+6. Model cost is integer micro-USD in both the proposal and the turn log; no
+   float money.
 

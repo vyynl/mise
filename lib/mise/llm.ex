@@ -1,0 +1,400 @@
+defmodule Mise.Llm do
+  @moduledoc """
+  The only module other contexts may call to ask a model for work.
+
+  ## Contract
+
+      Llm.propose("qa.general", %{show_nutrition: false, input: "..."})
+      #=> {:ok, %Mise.Llm.Proposal{}}
+      #=> {:clarify, reason} | {:blocked, reason} | {:error, reason}
+
+  A proposal is a **value**: validated against the prompt's schema and filtered
+  through `Mise.Nutrition.filter/2`. This module never writes to the database;
+  committing an action is the router's typed-handler boundary.
+
+  ## The pipeline
+
+  1. Fetch a versioned template from `Mise.Llm.Prompts`.
+  2. Render the prompt, injecting `Nutrition.prompt_constraint/0` for hidden
+     users and `Planning.InternalApi.current_statement_text/1` for planner
+     context (never the raw statement struct).
+  3. Look up the cache (intent + prompt hash + model + nutrition mode).
+  4. Call the configured adapter (`DeepSeek` in production, `Fixture` in tests).
+  5. Decode JSON, validate with `Mise.Llm.Schema`, filter with
+     `Mise.Nutrition.filter/2`.
+  6. Cache only the validated, filtered payload and emit cost telemetry.
+
+  A cache hit is re-validated and re-filtered before use, so an old entry can
+  never bypass a newer safety rule. Invalid or blocked entries are deleted and
+  treated as misses.
+
+  ## Cost
+
+  `Proposal.cost_micro_usd` and telemetry use integer micro-USD, never float
+  money. Pricing is configured per million tokens in `config :mise, :llm`.
+  """
+
+  require Logger
+
+  alias Mise.Llm.{Cache, Prompts, PromptTemplate, Proposal, Request, Schema}
+  alias Mise.Nutrition
+  alias Mise.Planning.InternalApi, as: PlanningApi
+
+  @default_model "deepseek-chat"
+  @micro_usd_per_unit 1_000_000
+
+  @type result ::
+          {:ok, Proposal.t()}
+          | {:clarify, term()}
+          | {:blocked, Nutrition.reason()}
+          | {:error, term()}
+
+  @doc """
+  Proposes a typed action for `action` using `ctx`.
+
+  `ctx` is a map. Recognized keys:
+
+    * `:show_nutrition` — required for a safe prompt; defaults to `false` when
+      absent (fail closed).
+    * `:input` — the user text or structured input to render into the prompt.
+    * `:profile` — a `%Mise.Planning.Profile{}`; only its
+      `current_statement_text/1` is used.
+    * `:trace_id` — a correlation id; generated when absent.
+    * `:model` — overrides the configured model for this call.
+    * conversation keys (`:last_intent`, `:pending`, …) — passed to the prompt
+      as JSON context after dropping profile and transport settings.
+
+  Returns `{:ok, proposal}`, `{:clarify, reason}` for unusable model output,
+  `{:blocked, reason}` when nutrition filtering refuses the payload, or
+  `{:error, reason}` for transport/configuration failures.
+  """
+  @spec propose(String.t(), map()) :: result()
+  def propose(action, ctx \\ %{}) when is_binary(action) and is_map(ctx) do
+    started = System.monotonic_time()
+    show_nutrition = show_nutrition?(ctx)
+    trace_id = Map.get(ctx, :trace_id) || Ecto.UUID.generate()
+
+    with {:ok, template} <- Prompts.fetch(action),
+         {:ok, request} <- build_request(action, ctx) do
+      run(template, request, show_nutrition, trace_id, started)
+    else
+      {:error, reason} ->
+        emit_telemetry(action, nil, false, started, 0, 0, 0, :error)
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Builds the rendered request without calling a provider.
+
+  Useful for tests and adapters that need to inspect exactly what was sent. The
+  system prompt already carries the nutrition constraint and the safe preference
+  statement.
+  """
+  @spec build_request(String.t(), map()) :: {:ok, Request.t()} | {:error, term()}
+  def build_request(action, ctx \\ %{}) when is_binary(action) and is_map(ctx) do
+    with {:ok, template} <- Prompts.fetch(action),
+         {:ok, user} <- render_user(template, ctx) do
+      {:ok,
+       %Request{
+         intent: action,
+         prompt_name: template.name,
+         prompt_version: template.version,
+         system: build_system(template, ctx, show_nutrition?(ctx)),
+         user: user,
+         model: Map.get(ctx, :model) || config(:model, @default_model),
+         temperature: config(:temperature, 0.2),
+         max_tokens: config(:max_tokens, 900),
+         response_format: :json_object,
+         req_options: Map.get(ctx, :req_options) || config(:req_options, [])
+       }}
+    end
+  end
+
+  defp run(template, request, show_nutrition, trace_id, started) do
+    prompt_hash = hash(request.system <> "\n" <> request.user)
+
+    state = %{
+      template: template,
+      request: request,
+      show_nutrition: show_nutrition,
+      trace_id: trace_id,
+      prompt_hash: prompt_hash,
+      cache_key: cache_key(request.intent, prompt_hash, request.model, show_nutrition),
+      started: started
+    }
+
+    case Cache.get(state.cache_key) do
+      {:ok, json} -> from_cache(json, state)
+      :miss -> from_adapter(state)
+    end
+  end
+
+  defp from_cache(json, state) do
+    with {:ok, decoded} <- decode(json),
+         {:ok, validated} <- Schema.validate(state.template.schema, decoded),
+         {:ok, filtered} <- Nutrition.filter(validated, show_nutrition: state.show_nutrition) do
+      finish(filtered, state, cache_hit: true, tokens_in: 0, tokens_out: 0)
+    else
+      _invalid ->
+        Cache.delete(state.cache_key)
+        from_adapter(state)
+    end
+  end
+
+  defp from_adapter(state) do
+    case adapter().complete(state.request) do
+      {:ok, response} -> handle_response(response, state)
+      {:error, reason} -> fail(state, reason)
+    end
+  end
+
+  defp handle_response(response, state) do
+    with {:ok, decoded} <- decode(response.content),
+         {:ok, validated} <- Schema.validate(state.template.schema, decoded),
+         {:ok, filtered} <- Nutrition.filter(validated, show_nutrition: state.show_nutrition) do
+      store(state, filtered)
+
+      finish(filtered, state,
+        cache_hit: false,
+        tokens_in: response.tokens_in,
+        tokens_out: response.tokens_out,
+        model: response.model
+      )
+    else
+      {:error, reason} -> invalid_output(state, reason)
+      {:blocked, reason} -> block(state, reason)
+    end
+  end
+
+  defp finish(payload, state, options) do
+    tokens_in = Keyword.get(options, :tokens_in, 0)
+    tokens_out = Keyword.get(options, :tokens_out, 0)
+    cache_hit = Keyword.get(options, :cache_hit, false)
+    model = Keyword.get(options, :model) || state.request.model
+    cost = cost_micro_usd(tokens_in, tokens_out, model, state.request.model)
+
+    proposal = %Proposal{
+      intent: Map.get(payload, :intent, state.request.intent),
+      payload: payload,
+      confidence: Map.get(payload, :confidence, 0.0),
+      source: :llm,
+      trace_id: state.trace_id,
+      model: model,
+      prompt_name: state.request.prompt_name,
+      prompt_version: state.request.prompt_version,
+      cache_hit: cache_hit,
+      tokens_in: tokens_in,
+      tokens_out: tokens_out,
+      cost_micro_usd: cost
+    }
+
+    emit_telemetry(
+      state.request.intent,
+      model,
+      cache_hit,
+      state.started,
+      tokens_in,
+      tokens_out,
+      cost,
+      :ok
+    )
+
+    {:ok, proposal}
+  end
+
+  defp store(state, payload) do
+    Cache.put(state.cache_key, %{
+      intent: state.request.intent,
+      model: state.request.model,
+      prompt_hash: state.prompt_hash,
+      response_json: Jason.encode!(payload)
+    })
+  end
+
+  defp invalid_output(state, reason) do
+    emit_telemetry(
+      state.request.intent,
+      state.request.model,
+      false,
+      state.started,
+      0,
+      0,
+      0,
+      :clarify
+    )
+
+    {:clarify, {:invalid_output, reason}}
+  end
+
+  defp block(state, reason) do
+    emit_telemetry(
+      state.request.intent,
+      state.request.model,
+      false,
+      state.started,
+      0,
+      0,
+      0,
+      :blocked
+    )
+
+    {:blocked, reason}
+  end
+
+  defp fail(state, reason) do
+    emit_telemetry(
+      state.request.intent,
+      state.request.model,
+      false,
+      state.started,
+      0,
+      0,
+      0,
+      :error
+    )
+
+    {:error, reason}
+  end
+
+  defp render_user(template, ctx) do
+    assigns = %{input: stringify(Map.get(ctx, :input)), context: context_json(ctx)}
+    PromptTemplate.render(template, assigns)
+  end
+
+  defp build_system(%PromptTemplate{} = template, ctx, show_nutrition) do
+    [
+      template.system,
+      schema_clause(template.schema),
+      nutrition_clause(show_nutrition),
+      statement_clause(ctx, show_nutrition)
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join("\n\n")
+  end
+
+  defp schema_clause(schema) do
+    "Return a single JSON object with this shape and no other keys:\n" <>
+      Jason.encode!(Schema.to_json_schema(schema), pretty: true)
+  end
+
+  defp nutrition_clause(false), do: Nutrition.prompt_constraint()
+  defp nutrition_clause(true), do: nil
+
+  defp statement_clause(%{profile: %Mise.Planning.Profile{} = profile}, show_nutrition) do
+    case PlanningApi.current_statement_text(profile, show_nutrition) do
+      text when is_binary(text) and text != "" ->
+        "The household member's approved food-preference statement:\n" <> text
+
+      _none ->
+        nil
+    end
+  end
+
+  defp statement_clause(_ctx, _show_nutrition), do: nil
+
+  defp context_json(ctx) do
+    ctx
+    |> Map.drop([
+      :profile,
+      :show_nutrition,
+      :input,
+      :model,
+      :trace_id,
+      :req_options,
+      :handlers,
+      :actor
+    ])
+    |> Enum.reduce(%{}, fn {key, value}, acc ->
+      case Jason.encode(value) do
+        {:ok, _json} -> Map.put(acc, key, value)
+        {:error, _reason} -> acc
+      end
+    end)
+    |> Jason.encode()
+    |> case do
+      {:ok, json} -> json
+      {:error, _reason} -> "{}"
+    end
+  end
+
+  defp stringify(nil), do: ""
+  defp stringify(value) when is_binary(value), do: value
+
+  defp stringify(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> json
+      {:error, _reason} -> inspect(value)
+    end
+  end
+
+  defp decode(json) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, %{} = map} -> {:ok, map}
+      {:ok, _other} -> {:error, :expected_object}
+      {:error, _reason} -> {:error, :invalid_json}
+    end
+  end
+
+  defp decode(_json), do: {:error, :invalid_json}
+
+  defp adapter, do: config(:adapter, Mise.Llm.DeepSeek)
+
+  defp cache_key(intent, prompt_hash, model, show_nutrition) do
+    mode = if show_nutrition, do: "visible", else: "hidden"
+    hash(Enum.join([intent, prompt_hash, model || "", mode], "\n"))
+  end
+
+  defp hash(value) do
+    :crypto.hash(:sha256, value)
+    |> Base.encode16(case: :lower)
+  end
+
+  defp cost_micro_usd(tokens_in, tokens_out, model, fallback_model) do
+    rates = pricing_for(model) || pricing_for(fallback_model)
+    warn_unpriced(rates, model, tokens_in, tokens_out)
+    input = rate(rates, :input_per_million_micro_usd)
+    output = rate(rates, :output_per_million_micro_usd)
+
+    div((tokens_in || 0) * input + (tokens_out || 0) * output, @micro_usd_per_unit)
+  end
+
+  defp rate(nil, _key), do: 0
+  defp rate(rates, key), do: Map.get(rates, key, 0)
+
+  defp warn_unpriced(nil, model, tokens_in, tokens_out) do
+    if (tokens_in || 0) + (tokens_out || 0) > 0 do
+      Logger.warning("no LLM pricing configured for #{inspect(model)}")
+    end
+  end
+
+  defp warn_unpriced(_rates, _model, _tokens_in, _tokens_out), do: :ok
+
+  defp pricing_for(model) do
+    pricing = config(:pricing, %{})
+    Map.get(pricing, model) || Map.get(pricing, :default)
+  end
+
+  defp emit_telemetry(intent, model, cache_hit, started, tokens_in, tokens_out, cost, outcome) do
+    :telemetry.execute(
+      [:mise, :llm, :request],
+      %{
+        duration: System.monotonic_time() - started,
+        tokens_in: tokens_in,
+        tokens_out: tokens_out,
+        cost_micro_usd: cost
+      },
+      %{intent: intent, model: model, cache_hit: cache_hit, outcome: outcome}
+    )
+  end
+
+  defp config(key, default) do
+    :mise
+    |> Application.get_env(:llm, [])
+    |> Keyword.get(key, default)
+  end
+
+  # A missing or malformed flag is treated as hidden. The prompt constraint and
+  # the output filter must agree, and the safe default is "do not show nutrition".
+  defp show_nutrition?(ctx), do: Map.get(ctx, :show_nutrition, false) == true
+end

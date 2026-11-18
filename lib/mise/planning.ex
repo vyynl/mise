@@ -43,6 +43,7 @@ defmodule Mise.Planning do
     VarietyTunables
   }
 
+  alias Mise.Nutrition
   alias Mise.Repo
   alias Mise.Week
 
@@ -245,22 +246,40 @@ defmodule Mise.Planning do
   setting.
 
   Statements are frozen text, so an old body may contain goal language from
-  before the user turned nutrition display off. This strips that known clause at
-  read time; once `Nutrition.filter/2` exists it becomes the second layer.
+  before the user turned nutrition display off. The known legacy clause is
+  stripped first, then the text passes through `Mise.Nutrition.filter/2` as the
+  general safety layer. If the filter blocks what remains, the statement renders
+  as an empty string rather than leaking it.
+
+  Pass `show_nutrition?` to filter for the caller's flag instead of re-reading
+  the database; prompt builders use this so the prompt constraint and the
+  statement text cannot disagree.
   """
-  def renderable_statement(%Profile{} = profile, %PreferenceStatement{} = statement) do
-    if nutrition_visible?(profile) do
+  def renderable_statement(profile, statement, show_nutrition? \\ nil)
+
+  def renderable_statement(
+        %Profile{} = profile,
+        %PreferenceStatement{} = statement,
+        show_nutrition?
+      ) do
+    if show_nutrition?(profile, show_nutrition?) do
       statement.body
     else
-      PreferenceCapture.strip_goal_language(statement.body)
+      statement.body
+      |> PreferenceCapture.strip_goal_language()
+      |> then(&Nutrition.filter(&1, show_nutrition: false))
+      |> case do
+        {:ok, filtered} -> filtered
+        {:blocked, _reason} -> ""
+      end
     end
   end
 
   @doc "The current statement as safe-to-render text, or nil."
-  def current_statement_text(%Profile{} = profile) do
+  def current_statement_text(%Profile{} = profile, show_nutrition? \\ nil) do
     case current_statement(profile) do
       nil -> nil
-      statement -> renderable_statement(profile, statement)
+      statement -> renderable_statement(profile, statement, show_nutrition?)
     end
   end
 
@@ -273,6 +292,10 @@ defmodule Mise.Planning do
   def nutrition_visible?(%Profile{} = profile) do
     match?(%{show_nutrition: true}, Accounts.get_user(profile.user_id))
   end
+
+  defp show_nutrition?(%Profile{} = profile, nil), do: nutrition_visible?(profile)
+  defp show_nutrition?(_profile, true), do: true
+  defp show_nutrition?(_profile, _show_nutrition?), do: false
 
   @doc """
   True when goal content may be *shown*: goals are on, nutrition is displayed,
