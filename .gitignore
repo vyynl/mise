@@ -1,0 +1,114 @@
+# ---------------------------------------------------------------------------
+# Mise repository hygiene policy (see mise-spec.md §10)
+#
+# Committed content must be intentional. Anything secret, agent-specific,
+# ephemeral, or developer-personal is ignored by default.
+# ---------------------------------------------------------------------------
+
+# --- Secrets & credentials -------------------------------------------------
+/.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.jks
+
+config/*.secret.exs
+config/runtime.secret.exs
+
+**/secrets/
+**/credentials/
+*.secrets.*
+
+# Token / API-key shaped filenames are ignored unless explicitly templated
+*token*
+*apikey*
+*api_key*
+!*.example
+
+# --- Databases, backups, dumps ---------------------------------------------
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+/backups/
+*.bak
+*.dump
+*.sql.gz
+
+# --- Agent & tooling artifacts (never public) ------------------------------
+/.claude/
+/.cursor/
+.aider*
+/.continue/
+/.codex/
+/.opencode/
+/.agent/
+/.agents/
+/.phx/
+/.phx-init/
+/.phx-full/
+
+# Agent-facing process docs live outside the repo
+/AGENTS.md
+/CLAUDE.md
+/COPILOT.md
+/SYSTEM.md
+/PROMPTS.md
+
+# Scratch plans, prompt logs, brainstorm notes
+/notes/
+/scratch/
+/drafts/
+*.local.md
+
+# --- Build, coverage & generated docs --------------------------------------
+/_build/
+/deps/
+/cover/
+/doc/
+/.fetch
+/erl_crash.dump
+*.ez
+/mise-*.tar
+
+# --- Elixir / editor tooling ----------------------------------------------
+/.elixir_ls/
+/.lexical/
+/.elixir-tools/
+
+# --- Editor / OS / local ---------------------------------------------------
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+/.vscode/
+/.idea/
+*.iml
+
+/node_modules/
+/assets/node_modules/
+/priv/static/assets/
+/priv/static/cache_manifest.json
+
+.tool-versions.local
+.mise.local.toml
+.envrc.local
+
+/tmp/
+/log/
+*.log
+
+# --- Generated & user content ---------------------------------------------
+/priv/static/uploads/
+*.psd
+*.ai

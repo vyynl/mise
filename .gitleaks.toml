@@ -1,0 +1,12 @@
+# Extend the default Gitleaks ruleset. The only local exception is the
+# throwaway `secret_key_base` values that Phoenix generates for dev and test;
+# production secrets come from the environment (see .env.example).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Throwaway Phoenix dev/test secrets"
+paths = [
+  '''config/dev\.exs$''',
+  '''config/test\.exs$'''
+]
