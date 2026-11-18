@@ -149,12 +149,43 @@ minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
 6. `readiness_blockers/1` reports planned slots without a cook or recipe, and
    leftover slots whose producer has no recipe. It reads the already-loaded slot
    list, so rendering the grid adds no per-slot queries. This is **necessary but
-   not sufficient** for approval: the planner wave must still resolve the
-   perishable-waste audit before a plan can be approved.
+   not sufficient** for approval: `Mise.Planner.approval_blockers/1` adds the
+   perishable-waste audit and refuses until every blocking row is fixed or
+   acknowledged.
 7. Cook and recipe references are validated before the update in
    `WeekPlans.update_slot/2`, with `foreign_key_constraint`s on the changeset as
    the backstop; an unknown id is a form error, not a raised constraint.
 8. Slot edits are authorized per slot: eater, assigned cook, or admin.
+9. A planner selection is applied atomically through
+   `WeekPlans.apply_plan/2`; invalid rows roll the whole plan back.
+
+## Planner
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `planner_waste_acknowledgements` | `week_plan_id`, `fingerprint` (unique together), `kind`, `reason`, `acknowledged_by` | Explicit acceptance of one waste-panel row. |
+
+**Invariants**
+
+1. The planner owns this table only. Slots are written through
+   `WeekPlans.InternalApi.apply_plan/2`; recipes, ingredients and profiles are
+   read through their `InternalApi`s.
+2. A blocking waste row is either fixed or acknowledged with a non-empty reason.
+   `Planner.approval_blockers/1` returns readiness blockers plus unacknowledged
+   waste rows; `slots_ready?/1` alone is not an approval gate.
+3. Fingerprints include the amount (`ingredient:<id>:<waste_g>`,
+   `batch:<slot_id>:<surplus>`). Editing the plan invalidates an old
+   acknowledgement and reopens the panel.
+4. Portions are integers. `batch_size = max(1, ceil(eaters / servings))`, where
+   eaters are the producer plus every leftover slot pointing at it. Surplus is
+   blocking; negative surplus is overbooked leftovers.
+5. Perishable waste is computed from `recipe_ingredient.grams * batch_size`,
+   the ingredient's `default_grams_per_unit`, and whole purchase units. A
+   perishable line with no grams or purchase unit is `:unknown_quantity`, not a
+   guess.
+6. Pool payloads are internal and never rendered. They use
+   `Nutrition.filter_internal/1`, not the render filter.
+7. There is no persisted approval state yet; the shopping/approval wave adds it.
 
 ## LLM cache and router turns
 
@@ -168,8 +199,9 @@ minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
 1. A cache entry is never trusted without re-decoding, re-validating and
    re-filtering through `Nutrition.filter/2`; an invalid or blocked entry is
    deleted and treated as a miss.
-2. Nutrition mode (`visible`/`hidden`) is part of the cache key, so a filtered
-   partner answer cannot be served to an opted-in user or the reverse.
+2. Nutrition mode (`visible`/`hidden`/`internal`) is part of the cache key, so a
+   filtered partner answer cannot be served to an opted-in user, the reverse, or
+   an internal planning payload.
 3. Only validated, successful proposals are cached; failures and blocked output
    are not.
 4. `llm_cache` and `router_turns` are the only tables the LLM/router layer

@@ -11,6 +11,9 @@ defmodule Mise.Recipes.InternalApi do
   def get_recipe(id), do: Recipes.get_recipe(id)
   def get_recipe_by_slug(slug), do: Recipes.get_recipe_by_slug(slug)
 
+  @doc "Catalog recipes, optionally filtered (`:query`, `:role`, `:cuisine`)."
+  def list_recipes(opts \\ []), do: Recipes.list_recipes(opts)
+
   @doc "Bulk id → recipe lookup for rendering lists without N+1 queries."
   def get_recipes(ids), do: Recipes.list_recipes_by_ids(ids)
 

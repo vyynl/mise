@@ -81,7 +81,13 @@ There is no chat HTTP endpoint in this wave. `Mise.Router.handle/2` is an
 in-app boundary: it classifies a turn, validates a typed action and returns
 `{:commit, action}`, `{:reply, text}`, `{:clarify, reason}` or
 `{:reject, reason}`. It never exposes a write route, and the production handler
-handler map is empty until the shopping and planner contexts add handlers.
+map is empty until the shopping and planner contexts add handlers.
+
+The planner's in-app boundary is `Mise.Planner`. It has no HTTP route yet.
+Callers propose a plan (`Planner.propose/2`), apply it through the week-plan
+boundary (`Planner.apply/3`, plan-scoped and actor-bearing), inspect the waste rows (`Planner.audit/1`), and
+must refuse approval while `Planner.approval_blockers/1` is non-empty. A
+`plan.approve` handler will be added with the shopping-list wave.
 
 If a chat surface is added, it must sit behind `:require_authenticated` and
 re-authorize every turn; the public `/r/:slug` and `/browse` surfaces remain
@@ -145,5 +151,10 @@ see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
   its cook, or an admin, and every submit re-authorizes.
 - Slot readiness is reported for planned slots without a cook or recipe, and
   leftover slots whose producer has no recipe. Readiness is necessary but not
-  sufficient: the meal planner must still resolve the perishable-waste audit
-  before approval, and that gate ships with the planner wave.
+  sufficient: `Mise.Planner.approval_blockers/1` adds the perishable-waste audit
+  and refuses approval until every blocking row is fixed or acknowledged with a
+  reason.
+- The planner is deterministic. It selects from an LLM-tagged pool with greedy +
+  local search, never an LLM. Perishable waste is the primary objective; batch
+  surplus must be claimed by leftover consumers. See
+  [`PLANNER.md`](PLANNER.md).

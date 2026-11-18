@@ -24,6 +24,7 @@ claim is enforced and how it is tested.
 |---|---|---|
 | Prompt | Strict constraint injected into every LLM system prompt for hidden users | `Nutrition.prompt_constraint/0` consumed by `Mise.Llm.propose/2` |
 | Output filter | Prose rewrite → re-scan → block; structured nutrition keys block | `Mise.Nutrition.filter/2` |
+| Internal payloads | Never-rendered planner pools may carry planning keys (`core_proteins`, `salt`); prose is still checked | `Mise.Nutrition.filter_internal/1`, `Mise.Llm.propose_internal/2` |
 | Structured reads | Stored statement text is filtered on every read, not only on compose | `Planning.renderable_statement/2` |
 | Prompt inputs | Model prompts read `Planning.InternalApi.current_statement_text/1`, never the raw statement struct | `Planning.InternalApi` |
 | UI | Goal/metrics blocks are absent; goal fields are ignored server-side; values are not placed in assigns | `PlanningLive` and the planning templates |
@@ -128,9 +129,16 @@ covered in `test/mise/nutrition_test.exs`.
 arbitrary nutrition language is filtered, and an entirely nutrition statement
 renders as an empty string.
 
+`test/mise/planner/*` adds the planner surfaces: the pool's internal audience
+allows `core_proteins`/`salt` while the render filter still blocks them; a
+partner-facing narrative is rewritten; a blocked or failed narrative falls back
+to deterministic portion text; portions are whole numbers and unknown weights
+print “weight unknown”.
+
 ## Adding a new surface
 
 1. Build the prompt with `Mise.Llm.propose/2` so the constraint is injected.
+   Use `propose_internal/2` only for a payload that can never reach a user.
 2. Pass the decoded payload through `Nutrition.filter/2` before constructing
    the user-visible value.
 3. If the content is persisted, filter again on read — a flag can change after
@@ -149,8 +157,11 @@ renders as an empty string.
   that narrow case.
 - No filter can validate images or external links; those surfaces must not be
   used to render nutrition content.
-- `Llm.propose/2` filters every payload, including future internal planner
-  pools. A pool that names `core_proteins` or `salt` can be blocked for a hidden
-  user. The planner wave must either pass only the user-visible payload through
-  `Nutrition.filter/2` or add a separate internal-payload validation path; do
-  not weaken the render filter.
+- `Llm.propose/2` always applies the render filter. Planner pools are fetched
+  through `Llm.propose_internal/2`, which marks the proposal `audience:
+  :internal` and uses `Nutrition.filter_internal/1`: planning keys such as
+  `core_proteins` and `salt` are allowed because the payload is never rendered,
+  while nutrition prose in string values is still blocked. The render filter was
+  not weakened; a render-audience call on the same payload still blocks. An
+  internal proposal must never be rendered directly — user-visible narrative
+  goes through `Nutrition.filter/2`.

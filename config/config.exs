@@ -108,6 +108,13 @@ config :mise, :router,
   confidence_threshold: 0.7,
   turn_log_cap: 5_000
 
+# Meal planner bounds. The solver is deterministic; these only cap work.
+# `preferred_candidates` is the first-pass pool size; if that pass still wastes
+# perishables, the solver re-runs with the full eligible pool.
+config :mise, :planner,
+  preferred_candidates: 5,
+  max_local_search_passes: 3
+
 # Configure Oban background jobs.
 #
 # SQLite3 requires the Lite engine. Oban automatically selects the PG notifier

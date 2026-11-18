@@ -31,6 +31,9 @@ defmodule Mise.Week do
   def slot_label(:lunch), do: "Lunch"
   def slot_label(:dinner), do: "Dinner"
 
+  @doc "Meal order inside a day: breakfast 0, lunch 1, dinner 2."
+  def meal_index(slot_type), do: Enum.find_index(@slot_types, &(&1 == slot_type))
+
   @doc "The JSON key for a date's weekday."
   def weekday_key(%Date{} = date), do: Enum.at(@days, Date.day_of_week(date) - 1)
 

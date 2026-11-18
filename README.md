@@ -7,11 +7,11 @@ Mise is a self-hosted recipe, pantry, and shopping-list manager for a small hous
 It is also a portfolio artifact: typed action boundaries, deterministic optimization under real constraints, a probabilistic front end with guarded writes, and an offline-first mobile experience.
 
 **Status.** Authentication, ingredients, recipes, planning profiles, household
-week plans, the nutrition-safety filter, the LLM boundary, and the
-router/action pipeline are implemented. The planner solver, shopping list, chat
-surface, and offline shell are next (see [`mise-spec.md`](mise-spec.md) §7 for
-the phase plan and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what
-exists today).
+week plans, the meal planner (pool, deterministic solver, waste audit, approval
+gate, narrative), the nutrition-safety filter, the LLM boundary, and the
+router/action pipeline are implemented. The shopping list, chat surface, and
+offline shell are next (see [`mise-spec.md`](mise-spec.md) §7 for the phase plan
+and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what exists today).
 
 ## Stack
 
@@ -86,18 +86,19 @@ The full specification — domain model, planner pipeline, router contracts, sub
 ## Repository layout
 
 ```
-lib/mise/          domain contexts (Accounts, Ingredients, Recipes, Planning, WeekPlans, Llm, Router, Nutrition)
+lib/mise/          domain contexts (Accounts, Ingredients, Recipes, Planning, WeekPlans, Planner, Llm, Router, Nutrition)
 lib/mise_web/      Phoenix endpoint, router, LiveViews, components
 priv/repo/         Ecto migrations and seeds
 assets/            esbuild + Tailwind sources
 rel/               release overlays (server, migrate)
 config/            compile-time and runtime configuration
-docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, ADRs
+docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, PLANNER, ADRs
 ```
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — context map and data flow.
 - [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md) — tables and invariants.
 - [`docs/API.md`](docs/API.md) — public JSON-LD contract and auth boundaries.
 - [`docs/NUTRITION_SAFETY.md`](docs/NUTRITION_SAFETY.md) — enforcement layers and the golden-path suite.
+- [`docs/PLANNER.md`](docs/PLANNER.md) — pool, solver, portion/batch math, waste gate, narrative.
 - [`docs/ADRs/`](docs/ADRs/) — design decisions: auth stack, planning profiles,
-  LLM boundary, nutrition safety, router/actions.
+  LLM boundary, nutrition safety, router/actions, meal planner.

@@ -59,6 +59,10 @@ defmodule Mise.Llm do
     * `:input` — the user text or structured input to render into the prompt.
     * `:profile` — a `%Mise.Planning.Profile{}`; only its
       `current_statement_text/1` is used.
+    * `:audience` — `:render` (default) or `:internal`. Internal payloads are
+      never rendered and use `Nutrition.filter_internal/1`, which allows
+      planning field names such as `core_proteins`; the render filter is
+      unchanged. Use `propose_internal/2` rather than passing this directly.
     * `:trace_id` — a correlation id; generated when absent.
     * `:model` — overrides the configured model for this call.
     * conversation keys (`:last_intent`, `:pending`, …) — passed to the prompt
@@ -74,15 +78,30 @@ defmodule Mise.Llm do
     show_nutrition = show_nutrition?(ctx)
     trace_id = Map.get(ctx, :trace_id) || Ecto.UUID.generate()
 
-    with {:ok, template} <- Prompts.fetch(action),
+    with {:ok, audience} <- audience(ctx),
+         {:ok, template} <- Prompts.fetch(action),
          {:ok, request} <- build_request(action, ctx) do
-      run(template, request, show_nutrition, trace_id, started)
+      run(template, request, show_nutrition, audience, trace_id, started)
     else
       {:error, reason} ->
         emit_telemetry(action, nil, false, started, 0, 0, 0, :error)
         {:error, reason}
     end
   end
+
+  @doc """
+  Proposes a payload that will **never be rendered**.
+
+  The render nutrition filter blocks nutrition-shaped keys, but planning pools
+  legitimately carry names such as `core_proteins` and `salt`. This path still
+  schema-validates the payload and rejects nutrition language in string values,
+  but it permits those keys. The returned `%Proposal{}` is marked
+  `audience: :internal`; rendering it is a caller defect and is not filtered by
+  `Nutrition.filter/2`.
+  """
+  @spec propose_internal(String.t(), map()) :: result()
+  def propose_internal(action, ctx \\ %{}) when is_binary(action) and is_map(ctx),
+    do: propose(action, Map.put(ctx, :audience, :internal))
 
   @doc """
   Builds the rendered request without calling a provider.
@@ -111,16 +130,17 @@ defmodule Mise.Llm do
     end
   end
 
-  defp run(template, request, show_nutrition, trace_id, started) do
+  defp run(template, request, show_nutrition, audience, trace_id, started) do
     prompt_hash = hash(request.system <> "\n" <> request.user)
 
     state = %{
       template: template,
       request: request,
       show_nutrition: show_nutrition,
+      audience: audience,
       trace_id: trace_id,
       prompt_hash: prompt_hash,
-      cache_key: cache_key(request.intent, prompt_hash, request.model, show_nutrition),
+      cache_key: cache_key(request.intent, prompt_hash, request.model, show_nutrition, audience),
       started: started
     }
 
@@ -133,7 +153,7 @@ defmodule Mise.Llm do
   defp from_cache(json, state) do
     with {:ok, decoded} <- decode(json),
          {:ok, validated} <- Schema.validate(state.template.schema, decoded),
-         {:ok, filtered} <- Nutrition.filter(validated, show_nutrition: state.show_nutrition) do
+         {:ok, filtered} <- filter_payload(validated, state) do
       finish(filtered, state, cache_hit: true, tokens_in: 0, tokens_out: 0)
     else
       _invalid ->
@@ -152,7 +172,7 @@ defmodule Mise.Llm do
   defp handle_response(response, state) do
     with {:ok, decoded} <- decode(response.content),
          {:ok, validated} <- Schema.validate(state.template.schema, decoded),
-         {:ok, filtered} <- Nutrition.filter(validated, show_nutrition: state.show_nutrition) do
+         {:ok, filtered} <- filter_payload(validated, state) do
       store(state, filtered)
 
       finish(filtered, state,
@@ -179,6 +199,7 @@ defmodule Mise.Llm do
       payload: payload,
       confidence: Map.get(payload, :confidence, 0.0),
       source: :llm,
+      audience: state.audience,
       trace_id: state.trace_id,
       model: model,
       prompt_name: state.request.prompt_name,
@@ -202,6 +223,11 @@ defmodule Mise.Llm do
 
     {:ok, proposal}
   end
+
+  defp filter_payload(payload, %{audience: :internal}), do: Nutrition.filter_internal(payload)
+
+  defp filter_payload(payload, state),
+    do: Nutrition.filter(payload, show_nutrition: state.show_nutrition)
 
   defp store(state, payload) do
     Cache.put(state.cache_key, %{
@@ -298,6 +324,7 @@ defmodule Mise.Llm do
     |> Map.drop([
       :profile,
       :show_nutrition,
+      :audience,
       :input,
       :model,
       :trace_id,
@@ -340,8 +367,13 @@ defmodule Mise.Llm do
 
   defp adapter, do: config(:adapter, Mise.Llm.DeepSeek)
 
-  defp cache_key(intent, prompt_hash, model, show_nutrition) do
-    mode = if show_nutrition, do: "visible", else: "hidden"
+  defp cache_key(intent, prompt_hash, model, show_nutrition, audience) do
+    mode =
+      case audience do
+        :internal -> "internal"
+        :render -> if show_nutrition, do: "visible", else: "hidden"
+      end
+
     hash(Enum.join([intent, prompt_hash, model || "", mode], "\n"))
   end
 
@@ -397,4 +429,12 @@ defmodule Mise.Llm do
   # A missing or malformed flag is treated as hidden. The prompt constraint and
   # the output filter must agree, and the safe default is "do not show nutrition".
   defp show_nutrition?(ctx), do: Map.get(ctx, :show_nutrition, false) == true
+
+  defp audience(ctx) do
+    case Map.get(ctx, :audience, :render) do
+      :render -> {:ok, :render}
+      :internal -> {:ok, :internal}
+      _other -> {:error, :invalid_audience}
+    end
+  end
 end

@@ -1,8 +1,9 @@
 # Architecture
 
 **Status:** Auth, Ingredients, Recipes, planning profiles, week plans, the
+meal planner (pool, solver, waste audit, approval gate, narrative), the
 nutrition-safety filter, the LLM boundary and the router/action pipeline are
-implemented. The planner solver, shopping list, chat surface and PWA remain (see
+implemented. The shopping list, chat surface and PWA remain (see
 `mise-spec.md` §7).
 
 Mise is a Phoenix 1.8 / LiveView / Ecto / SQLite application. Domain code is
@@ -18,6 +19,7 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Recipes` | `recipes`, `recipe_ingredients`, `recipe_links` | `Mise.Recipes.InternalApi` for planner/shopping |
 | `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements` | `Mise.Planning.InternalApi` (reads) for planner |
 | `Mise.WeekPlans` | `week_plans`, `week_plan_slots` | `Mise.WeekPlans.InternalApi` for planner/shopping |
+| `Mise.Planner` | `planner_waste_acknowledgements` | Pool, solver, waste audit, approval gate, narrative; slot writes go through `WeekPlans.InternalApi` |
 | `Mise.Llm` (+ `Mise.Llm.Cache`) | `llm_cache` | The only provider caller; returns proposals, never writes domain tables |
 | `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
 | `Mise.Nutrition` | — | Cross-cutting nutrition filter; no tables |
@@ -248,6 +250,53 @@ availability ──▶ Mise.WeekPlans.ensure_week/1 ──▶ week_plans + slots
 
 See [`ADRs/0002-planning-profiles.md`](ADRs/0002-planning-profiles.md).
 
+## Meal planner
+
+```
+pool ── Llm.propose_internal("plan.pool") ── internal payload, never rendered
+  │
+  ▼
+solver ── greedy + local search ── no model call
+  │
+  ▼
+proposal ── slot updates + Waste.audit
+  │
+  ├── apply ── WeekPlans.InternalApi.apply_plan/2 (one transaction)
+  └── approval gate ── readiness blockers + unresolved waste rows
+  │
+  ▼
+narrative ── Llm.propose("plan.narrative") ── Nutrition.filter/2 ── fallback facts
+```
+
+- **Pool.** The model tags local recipes with skill/time estimates, cuisine,
+  core proteins and perishable ingredients. It may not reference an unknown
+  recipe id. Discovered-but-unimported dishes are recorded as `:needs_import`
+  and are not selectable. A model failure falls back to a catalog-only pool.
+- **Internal payloads.** Pool output is fetched with `Llm.propose_internal/2`
+  and validated by `Nutrition.filter_internal/1`, which permits planning keys
+  such as `core_proteins` but still rejects nutrition prose. The render filter is
+  unchanged; internal cache mode is separate.
+- **Selection.** Open slots are grouped into cook events by
+  `(date, slot_type, leftover_preference)`; a `cook_own` eater gets their own
+  event. The solver chooses to cook or to eat leftovers from an earlier producer,
+  subject to role, skill, time, batch, non-repeat, cuisine and leftover
+  preference. Its lexicographic objective is waste, surplus, macro penalty,
+  ingredient overlap, variety, cook time. If the preferred pool wastes, it
+  re-runs with the full pool.
+- **Waste gate.** `Waste.audit/2` reads slots and reports perishable partials,
+  batch surplus, overbooked leftovers and unknown quantities. Fingerprinted
+  acknowledgements are stored per plan; an edit changes the fingerprint and
+  reopens the panel. `Planner.approval_blockers/1` combines readiness and waste;
+  `approval_blockers == []` is the only approval gate.
+- **Narrative.** Deterministic facts use whole portions and cooked grams (or
+  “weight unknown”); model prose passes through `Nutrition.filter/2` with the
+  viewer's flag. A block falls back to the facts.
+- **No LLM writes.** The planner never commits model output. It selects from
+  validated candidates and writes slots through the week-plan boundary.
+
+See [`PLANNER.md`](PLANNER.md) and
+[`ADRs/0006-meal-planner.md`](ADRs/0006-meal-planner.md).
+
 ## Known limitations / follow-ups
 
 - Setup links are redeemed by GET. Mail-gateway link prefetchers could burn a
@@ -257,6 +306,10 @@ See [`ADRs/0002-planning-profiles.md`](ADRs/0002-planning-profiles.md).
 - Recipe fetching is synchronous in the import LiveView. Move it to the
   `recipes` queue once imports or OCR become slow.
 - Camera barcode scanning and recipe photo import are deferred to the PWA wave.
+- The planner has no LiveView yet and no persisted approval state; the gate is
+  ready for the shopping/approval action. Multi-dish meals (entree + side) are
+  not yet modelled as one cook event, and the soup-per-month cap is counted
+  within the planned week until planner history is queryable.
 - `Secure` cookies are set in production builds; a plain-HTTP deployment on a
   non-localhost host will not retain sessions. The supported deployment is the
   Cloudflare Tunnel over HTTPS.
@@ -272,8 +325,9 @@ a follow-up when imports become long-running. Queues (`default`, `recipes`,
 
 ## What is not built yet
 
-Planner solver and waste audit, shopping list/co-presence, the chat LiveView,
-PWA offline outbox, deployment hardening, and the remaining §9 docs (PLANNER,
-DEPLOYMENT, CONTRIBUTING, SECURITY) plus ADRs for SQLite, the planner approach,
-the offline model and the public surface. The router and LLM pipeline exist but
-have no UI and no production commit handlers yet.
+Shopping list/co-presence, the chat LiveView, PWA offline outbox, deployment
+hardening, and the remaining §9 docs (DEPLOYMENT, CONTRIBUTING, SECURITY) plus
+ADRs for SQLite, the offline model and the public surface. The router and LLM
+pipeline exist but have no UI and no production commit handlers yet; the planner
+has no LiveView either, but its pool/solver/audit/narrative boundaries are in
+place.

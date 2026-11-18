@@ -141,6 +141,21 @@ defmodule Mise.Nutrition do
   def filter(content, _not_true), do: filter_content(content, [])
 
   @doc """
+  Validates a payload that is **never rendered** to a user.
+
+  Planning pools legitimately contain fields such as `core_proteins` or `salt`
+  whose names match the render filter's nutrient stems. They are not nutrition
+  content, but they must not be used to weaken the render gate either. This
+  function walks the payload, allows those keys, and still rejects nutrition
+  language in string values. Structs fail closed like `filter/2`.
+
+  Callers must not render the result directly. User-visible prose (for example a
+  plan narrative) goes through `filter/2` with the viewer's flag.
+  """
+  @spec filter_internal(term()) :: {:ok, term()} | {:blocked, reason()}
+  def filter_internal(content), do: filter_internal_content(content)
+
+  @doc """
   The label of the first nutrition rule that matches `text`, or `nil`.
 
   Intended for tests, re-scans and defensive assertions. It answers "does this
@@ -164,6 +179,45 @@ defmodule Mise.Nutrition do
   """
   @spec prompt_constraint() :: String.t()
   def prompt_constraint, do: String.trim(@prompt_constraint)
+
+  defp filter_internal_content(text) when is_binary(text) do
+    case nutrition_language?(text) do
+      nil -> {:ok, text}
+      label -> {:blocked, {:denylisted, label}}
+    end
+  end
+
+  defp filter_internal_content(content) when is_struct(content),
+    do: {:blocked, :unsupported_content}
+
+  defp filter_internal_content(content) when is_map(content) do
+    Enum.reduce_while(content, {:ok, %{}}, fn {key, value}, {:ok, acc} ->
+      case filter_internal_content(value) do
+        {:ok, filtered} -> {:cont, {:ok, Map.put(acc, key, filtered)}}
+        {:blocked, reason} -> {:halt, {:blocked, reason}}
+      end
+    end)
+  end
+
+  defp filter_internal_content(content) when is_list(content) do
+    content
+    |> Enum.reduce_while({:ok, []}, fn value, {:ok, acc} ->
+      case filter_internal_content(value) do
+        {:ok, filtered} -> {:cont, {:ok, [filtered | acc]}}
+        {:blocked, reason} -> {:halt, {:blocked, reason}}
+      end
+    end)
+    |> case do
+      {:ok, reversed} -> {:ok, Enum.reverse(reversed)}
+      blocked -> blocked
+    end
+  end
+
+  defp filter_internal_content(content)
+       when is_number(content) or is_boolean(content) or is_nil(content) or is_atom(content),
+       do: {:ok, content}
+
+  defp filter_internal_content(_content), do: {:blocked, :unsupported_content}
 
   defp filter_content(text, _path) when is_binary(text), do: filter_prose(text)
 

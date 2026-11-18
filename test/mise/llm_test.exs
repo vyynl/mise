@@ -6,7 +6,7 @@ defmodule Mise.LlmTest do
 
   alias Mise.Accounts
   alias Mise.Llm
-  alias Mise.Llm.{Cache, Fixture, Proposal}
+  alias Mise.Llm.{Cache, Fixture, Prompts, Proposal, Schema}
   alias Mise.Nutrition
   alias Mise.Planning
 
@@ -257,6 +257,115 @@ defmodule Mise.LlmTest do
     end
   end
 
+  describe "internal audience" do
+    test "allows planning keys that the render filter blocks" do
+      configure(%{"plan.pool" => pool_payload()})
+
+      assert {:ok, proposal} =
+               Llm.propose_internal("plan.pool", %{show_nutrition: false, input: "plan"})
+
+      assert proposal.audience == :internal
+      assert [%{recipe_id: 1, core_proteins: ["chicken"]}] = proposal.payload.candidates
+      assert proposal.payload.discovered == ["Miso noodles"]
+    end
+
+    test "does not weaken the render filter" do
+      configure(%{"plan.pool" => pool_payload()})
+
+      assert {:blocked, {:nutrition_field, _path}} =
+               Llm.propose("plan.pool", %{show_nutrition: false, input: "plan"})
+
+      assert Fixture.calls("plan.pool") == 1
+      assert Repo.aggregate(Cache.Entry, :count) == 0
+    end
+
+    test "keeps internal and render cache entries separate" do
+      configure(%{"plan.pool" => pool_payload()})
+
+      assert {:ok, internal} =
+               Llm.propose_internal("plan.pool", %{show_nutrition: true, input: "same"})
+
+      assert {:ok, visible} =
+               Llm.propose("plan.pool", %{show_nutrition: true, input: "same"})
+
+      refute internal.cache_hit
+      refute visible.cache_hit
+      assert Fixture.calls("plan.pool") == 2
+
+      assert {:ok, cached} =
+               Llm.propose_internal("plan.pool", %{show_nutrition: true, input: "same"})
+
+      assert cached.cache_hit
+      assert Fixture.calls("plan.pool") == 2
+      assert Repo.aggregate(Cache.Entry, :count) == 2
+    end
+
+    test "turns malformed nested arrays into a clarification, not a crash" do
+      configure(%{
+        "plan.pool" => %{
+          "candidates" => [["Chicken traybake", 1]],
+          "confidence" => 0.9
+        }
+      })
+
+      assert {:clarify, {:invalid_output, :invalid_schema}} =
+               Llm.propose_internal("plan.pool", %{show_nutrition: false, input: "plan"})
+    end
+
+    test "still rejects unknown nested fields" do
+      payload = pool_payload()
+      [candidate] = payload["candidates"]
+
+      configure(%{
+        "plan.pool" => %{payload | "candidates" => [Map.put(candidate, "salt", "to taste")]}
+      })
+
+      assert {:clarify, {:invalid_output, :unexpected_field}} =
+               Llm.propose_internal("plan.pool", %{show_nutrition: false, input: "plan"})
+    end
+  end
+
+  describe "planner prompt templates" do
+    test "both planner templates are registered and carry the constraint" do
+      assert Enum.any?(Prompts.all(), &(&1.intent == "plan.pool"))
+      assert Enum.any?(Prompts.all(), &(&1.intent == "plan.narrative"))
+
+      assert {:ok, hidden} =
+               Llm.build_request("plan.narrative", %{show_nutrition: false, input: "x"})
+
+      assert hidden.system =~ "Nutrition constraint"
+      assert hidden.system =~ "weight unknown"
+    end
+
+    test "renders integer enums and non-negative integers as integer schema" do
+      assert {:ok, template} = Prompts.fetch("plan.pool")
+      schema = Schema.to_json_schema(template.schema)
+      properties = get_in(schema, ["properties", "candidates", "items", "properties"])
+
+      assert properties["est_skill_required"]["type"] == "integer"
+      assert properties["est_skill_required"]["enum"] == [1, 2, 3, 4, 5]
+      assert properties["est_time_minutes"]["type"] == "integer"
+    end
+
+    test "filters nutrition prose out of a partner-facing narrative" do
+      configure(%{
+        "plan.narrative" => %{
+          "summary" => "A calm week of easy dinners. Each dinner has 500 calories.",
+          "days" => [
+            %{"day" => "Monday", "text" => "Onion soup, 2 portions, weight unknown."}
+          ],
+          "confidence" => 0.9
+        }
+      })
+
+      assert {:ok, proposal} =
+               Llm.propose("plan.narrative", %{show_nutrition: false, input: "x"})
+
+      refute proposal.payload.summary =~ "calories"
+      assert proposal.payload.summary =~ "calm week"
+    end
+  end
+
   describe "cost telemetry" do
     test "emits token and integer-money measurements" do
       attach_telemetry()
@@ -349,6 +458,27 @@ defmodule Mise.LlmTest do
 
       assert {:ok, "{}"} = Cache.get("fresh")
     end
+  end
+
+  defp pool_payload do
+    %{
+      "candidates" => [
+        %{
+          "recipe_id" => 1,
+          "title" => "Chicken traybake",
+          "role" => "entree",
+          "cuisine" => "British",
+          "est_skill_required" => 2,
+          "est_time_minutes" => 35,
+          "core_proteins" => ["chicken"],
+          "perishable_ingredients" => [
+            %{"name" => "salt", "unit" => "pinch", "grams" => 1}
+          ]
+        }
+      ],
+      "discovered" => ["Miso noodles"],
+      "confidence" => 0.8
+    }
   end
 
   defp configure(fixture), do: Application.put_env(:mise, :llm_fixture, fixture)

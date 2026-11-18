@@ -22,6 +22,16 @@ defmodule Mise.WeekPlans.InternalApi do
   def assign_cook(slot, user_id), do: WeekPlans.assign_cook(slot, user_id)
 
   @doc """
+  Applies a whole planner selection atomically (`%{slot_id => attrs}`).
+
+  The planner owns selection; this context owns slot validation and writes. The
+  plan id scopes the write: an update for a slot outside the plan is rejected
+  rather than silently applied.
+  """
+  def apply_plan(week_plan_id, slot_updates),
+    do: WeekPlans.apply_plan(week_plan_id, slot_updates)
+
+  @doc """
   Slot-completeness problems as `{slot, reason}` pairs.
 
   Necessary but **not sufficient** for approval: the meal planner must also

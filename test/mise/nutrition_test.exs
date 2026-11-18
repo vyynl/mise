@@ -186,6 +186,31 @@ defmodule Mise.NutritionTest do
     end
   end
 
+  describe "filter_internal/1" do
+    test "allows planning keys that the render filter blocks" do
+      payload = %{
+        "core_proteins" => ["chicken"],
+        "perishable_ingredients" => [%{"name" => "salt", "grams" => 2}],
+        "title" => "Chicken traybake"
+      }
+
+      assert {:ok, ^payload} = Nutrition.filter_internal(payload)
+
+      assert {:blocked, {:nutrition_field, _path}} =
+               Nutrition.filter(payload, show_nutrition: false)
+    end
+
+    test "still rejects nutrition prose in string values" do
+      assert {:blocked, {:denylisted, _label}} =
+               Nutrition.filter_internal(%{"title" => "A meal with 40g of protein"})
+    end
+
+    test "fails closed on structs" do
+      assert {:blocked, :unsupported_content} =
+               Nutrition.filter_internal(%Mise.Planner.Candidate{})
+    end
+  end
+
   describe "golden path: partner-facing narratives" do
     @leaky_narratives [
       "Monday: lemon chicken with rice. It comes in at 620 calories and 48g of protein.",

@@ -14,14 +14,17 @@ defmodule Mise.Llm.Prompts do
   alias Mise.Llm.Schema
 
   @intent_ids Mise.Intents.ids()
+  @recipe_roles ~w(entree side snack breakfast dessert sauce bread drink component)
 
   @doc "Fetch a template by intent ID, or `{:error, :unknown_action}`."
   def fetch("router.classify"), do: {:ok, router_classify()}
   def fetch("qa.general"), do: {:ok, qa_general()}
+  def fetch("plan.pool"), do: {:ok, plan_pool()}
+  def fetch("plan.narrative"), do: {:ok, plan_narrative()}
   def fetch(_intent), do: {:error, :unknown_action}
 
   @doc "Every registered template."
-  def all, do: [router_classify(), qa_general()]
+  def all, do: [router_classify(), qa_general(), plan_pool(), plan_narrative()]
 
   defp router_classify do
     %PromptTemplate{
@@ -83,6 +86,111 @@ defmodule Mise.Llm.Prompts do
       """,
       schema: [
         answer: [type: :string, required: true],
+        confidence: [type: {:custom, Schema, :confidence, []}, required: true]
+      ],
+      required_assigns: [:context, :input]
+    }
+  end
+
+  defp plan_pool do
+    %PromptTemplate{
+      name: :plan_pool,
+      version: "1",
+      intent: "plan.pool",
+      system: """
+      You are Mise's meal-planning assistant for a small household.
+
+      Tag the supplied catalog for the coming week. You may only reference a
+      catalog recipe by its exact recipe_id; never invent an id. For each
+      selected recipe estimate the skill level (1 easiest to 5 hardest), the
+      working time in minutes, its cuisine, its core proteins, and the
+      perishable ingredients it uses. Use the catalog's own ingredient names and
+      gram amounts; do not invent quantities.
+
+      If a dish would suit the week but is not in the catalog, list its title in
+      "discovered". It is not selectable until someone imports it.
+
+      Return JSON only. Do not explain. Do not include any key outside the
+      schema.
+      """,
+      template: """
+      Week and household:
+      {{context}}
+
+      Planning request:
+      {{input}}
+      """,
+      schema: [
+        candidates: [
+          type:
+            {:list,
+             {:keyword_list,
+              [
+                recipe_id: [type: :integer, required: true],
+                title: [type: :string, required: true],
+                role: [type: {:in, @recipe_roles}, required: true],
+                cuisine: [type: :string],
+                est_skill_required: [type: {:in, [1, 2, 3, 4, 5]}, required: true],
+                est_time_minutes: [type: :non_neg_integer, required: true],
+                core_proteins: [type: {:list, :string}, default: []],
+                perishable_ingredients: [
+                  type:
+                    {:list,
+                     {:keyword_list,
+                      [
+                        name: [type: :string, required: true],
+                        unit: [type: :string],
+                        grams: [type: :non_neg_integer, required: true]
+                      ]}},
+                  default: []
+                ]
+              ]}},
+          required: true
+        ],
+        discovered: [type: {:list, :string}, default: []],
+        confidence: [type: {:custom, Schema, :confidence, []}, required: true]
+      ],
+      required_assigns: [:context, :input]
+    }
+  end
+
+  defp plan_narrative do
+    %PromptTemplate{
+      name: :plan_narrative,
+      version: "1",
+      intent: "plan.narrative",
+      system: """
+      You are Mise, writing a short friendly summary of an approved-looking meal
+      plan for a small household.
+
+      Use only the dish names, days, portion counts and cooked weights supplied.
+      Portions are whole numbers; never write a fractional portion. When a
+      weight is "unknown", say "weight unknown"; never estimate or invent a
+      weight. Do not add nutrition commentary, targets, health judgments or
+      advice.
+
+      Return JSON only with a one-paragraph "summary", a "days" array of
+      {"day", "text"} objects, and a "confidence" number.
+      """,
+      template: """
+      Selected plan:
+      {{context}}
+
+      Request:
+      {{input}}
+      """,
+      schema: [
+        summary: [type: :string, required: true],
+        days: [
+          type:
+            {:list,
+             {:keyword_list,
+              [
+                day: [type: :string, required: true],
+                text: [type: :string, required: true]
+              ]}},
+          required: true
+        ],
         confidence: [type: {:custom, Schema, :confidence, []}, required: true]
       ],
       required_assigns: [:context, :input]

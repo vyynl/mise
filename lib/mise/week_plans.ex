@@ -172,6 +172,51 @@ defmodule Mise.WeekPlans do
     do: update_slot(slot, %{recipe_id: recipe_id, source: :planned})
 
   @doc """
+  Applies a planner selection atomically.
+
+  `slot_updates` is `%{slot_id => attrs}`. Planned producers are updated before
+  leftover consumers so the producer exists with its recipe when the link is
+  validated. Any invalid row rolls the whole plan back; a partially applied week
+  would be worse than a rejected one.
+  """
+  def apply_plan(week_plan_id, slot_updates) do
+    allowed =
+      Slot
+      |> where([s], s.week_plan_id == ^week_plan_id)
+      |> select([s], s.id)
+      |> Repo.all()
+      |> MapSet.new()
+
+    if Enum.all?(Map.keys(slot_updates), &MapSet.member?(allowed, &1)) do
+      do_apply_plan(slot_updates)
+    else
+      {:error, :foreign_slot}
+    end
+  end
+
+  defp do_apply_plan(slot_updates) do
+    updates =
+      slot_updates
+      |> Enum.sort_by(fn {slot_id, attrs} ->
+        source = Map.get(attrs, :source)
+        {if(source == :planned, do: 0, else: 1), slot_id}
+      end)
+
+    Repo.transaction(fn ->
+      Enum.each(updates, fn {slot_id, attrs} -> apply_update(slot_id, attrs) end)
+    end)
+  end
+
+  defp apply_update(slot_id, attrs) do
+    slot = Repo.get(Slot, slot_id) || Repo.rollback({:missing_slot, slot_id})
+
+    case update_slot(slot, attrs) do
+      {:ok, _slot} -> :ok
+      {:error, changeset} -> Repo.rollback(changeset)
+    end
+  end
+
+  @doc """
   Whether `user` may edit `slot`: the eater, the assigned cook, or an admin.
   """
   def authorize_slot_edit(%Slot{} = slot, %Accounts.User{} = user) do
@@ -292,6 +337,7 @@ defmodule Mise.WeekPlans do
 
   defp check_leftover_target(changeset, slot, %Slot{} = target) do
     slot_date = Ecto.Changeset.get_field(changeset, :date)
+    slot_type = Ecto.Changeset.get_field(changeset, :slot_type)
 
     cond do
       target.id == slot.id ->
@@ -312,6 +358,15 @@ defmodule Mise.WeekPlans do
            changeset,
            :leftover_of_slot_id,
            "must not be after the leftover meal"
+         )}
+
+      Date.compare(target.date, slot_date) == :eq and
+          Week.meal_index(target.slot_type) > Week.meal_index(slot_type) ->
+        {:error,
+         Ecto.Changeset.add_error(
+           changeset,
+           :leftover_of_slot_id,
+           "must not come from a later meal on the same day"
          )}
 
       target.source == :skip ->

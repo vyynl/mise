@@ -1,0 +1,417 @@
+defmodule Mise.Planner.SolverTest do
+  use Mise.DataCase, async: false
+
+  import Mise.AccountsFixtures
+  import Mise.PlannerFixtures
+  import Mise.PlanningFixtures
+
+  alias Mise.Planner.Solver
+  alias Mise.Planner.Waste
+
+  setup do
+    seed_ingredients()
+    user = user_fixture()
+    profile = profile_fixture(user)
+    plan = week_plan_fixture()
+    %{user: user, profile: profile, plan: plan}
+  end
+
+  describe "perishable partials" do
+    test "prefers two recipes that share a whole onion over a wasteful pairing", %{
+      user: user,
+      plan: plan
+    } do
+      tart = recipe_fixture(user, %{title: "Onion tart", servings: 1}, ["75 g onion"])
+      soup = recipe_fixture(user, %{title: "Onion soup", servings: 1}, ["75 g onion"])
+
+      cabbage =
+        recipe_fixture(user, %{title: "Cabbage stew", servings: 1}, [
+          "75 g onion",
+          "225 g cabbage"
+        ])
+
+      slots = [
+        slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner}),
+        slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 1), slot_type: :dinner})
+      ]
+
+      candidates = [
+        candidate_fixture(cabbage),
+        candidate_fixture(tart),
+        candidate_fixture(soup)
+      ]
+
+      selection = Solver.solve(slots, candidates, preferred_limit: 3)
+      selected = selected_recipe_ids(selection)
+
+      assert Enum.sort(selected) == Enum.sort([tart.id, soup.id])
+      assert selection.audit.waste_g == 0
+      assert selection.audit.blocking == []
+    end
+
+    test "uses the whole cabbage across two recipes", %{user: user, plan: plan} do
+      quarter = recipe_fixture(user, %{title: "Cabbage slaw", servings: 1}, ["225 g cabbage"])
+
+      remainder =
+        recipe_fixture(user, %{title: "Cabbage soup", servings: 1}, ["675 g cabbage"])
+
+      slots = [
+        slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner}),
+        slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 1), slot_type: :dinner})
+      ]
+
+      candidates = [candidate_fixture(quarter), candidate_fixture(remainder)]
+      selection = Solver.solve(slots, candidates, preferred_limit: 2)
+
+      assert Enum.sort(selected_recipe_ids(selection)) == Enum.sort([quarter.id, remainder.id])
+      assert selection.audit.waste_g == 0
+    end
+
+    test "a single quarter-cabbage recipe still leaves a partial", %{user: user, plan: plan} do
+      quarter = recipe_fixture(user, %{title: "Cabbage slaw", servings: 1}, ["225 g cabbage"])
+      slot = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+      selection = Solver.solve([slot], [candidate_fixture(quarter)], preferred_limit: 1)
+
+      assert selection.audit.waste_g == 675
+      assert [%Waste.Entry{kind: :perishable_partial}] = selection.audit.blocking
+    end
+
+    test "uses a whole herb bunch across two recipes", %{user: user, plan: plan} do
+      first = recipe_fixture(user, %{title: "Basil pasta", servings: 1}, ["10 g basil"])
+      second = recipe_fixture(user, %{title: "Basil chicken", servings: 1}, ["20 g basil"])
+
+      slots = [
+        slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner}),
+        slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 1), slot_type: :dinner})
+      ]
+
+      selection =
+        Solver.solve(slots, [candidate_fixture(first), candidate_fixture(second)],
+          preferred_limit: 2
+        )
+
+      assert selection.audit.waste_g == 0
+      assert Enum.sort(selected_recipe_ids(selection)) == Enum.sort([first.id, second.id])
+    end
+  end
+
+  describe "batch surplus" do
+    test "a single eater with a two-serving batch has unclaimed surplus", %{
+      user: user,
+      plan: plan
+    } do
+      recipe = recipe_fixture(user, %{servings: 2}, ["100 g rice"])
+      slot = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+      selection = Solver.solve([slot], [candidate_fixture(recipe)], preferred_limit: 1)
+
+      assert selection.audit.surplus_portions == 1
+      assert [%Waste.Entry{kind: :batch_surplus}] = selection.audit.blocking
+    end
+
+    test "a later meal becomes a leftover consumer instead of cooking again", %{
+      user: user,
+      plan: plan
+    } do
+      recipe = recipe_fixture(user, %{servings: 2}, ["100 g rice"])
+
+      dinner = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+      lunch =
+        slot_fixture(plan, user, %{
+          date: Date.add(plan.week_start_date, 1),
+          slot_type: :lunch
+        })
+
+      selection = Solver.solve([dinner, lunch], [candidate_fixture(recipe)], preferred_limit: 1)
+
+      assert selection.audit.surplus_portions == 0
+      assert selection.audit.blocking == []
+
+      updated = Map.fetch!(selection.slot_updates, lunch.id)
+      assert updated.source == :leftover
+      assert updated.leftover_of_slot_id == dinner.id
+    end
+
+    test "a cook_own eater is never forced onto leftovers", %{
+      user: user,
+      profile: profile,
+      plan: plan
+    } do
+      {:ok, profile} = Mise.Planning.update_profile(profile, %{leftover_preference: :cook_own})
+      assert profile.leftover_preference == :cook_own
+
+      recipe = recipe_fixture(user, %{servings: 2}, ["100 g rice"])
+
+      dinner = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+      lunch =
+        slot_fixture(plan, user, %{
+          date: Date.add(plan.week_start_date, 1),
+          slot_type: :lunch
+        })
+
+      selection = Solver.solve([dinner, lunch], [candidate_fixture(recipe)], preferred_limit: 1)
+
+      assert selection.audit.surplus_portions == 2
+      updated = Map.get(selection.slot_updates, lunch.id, %{})
+      refute Map.get(updated, :source) == :leftover
+    end
+  end
+
+  describe "re-run with a wider pool" do
+    test "retries with the full pool when the preferred recipes waste", %{user: user, plan: plan} do
+      wasteful = recipe_fixture(user, %{title: "Cabbage stew", servings: 1}, ["225 g cabbage"])
+      tart = recipe_fixture(user, %{title: "Onion tart", servings: 1}, ["75 g onion"])
+      soup = recipe_fixture(user, %{title: "Onion soup", servings: 1}, ["75 g onion"])
+
+      slots = [
+        slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner}),
+        slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 1), slot_type: :dinner})
+      ]
+
+      candidates = [
+        candidate_fixture(wasteful),
+        candidate_fixture(tart),
+        candidate_fixture(soup)
+      ]
+
+      selection = Solver.solve(slots, candidates, preferred_limit: 1)
+
+      assert selection.attempts == 2
+      assert selection.audit.waste_g == 0
+      assert Enum.sort(selected_recipe_ids(selection)) == Enum.sort([tart.id, soup.id])
+    end
+
+    test "retries when the preferred pool leaves a group unfilled", %{user: user, plan: plan} do
+      dessert =
+        recipe_fixture(user, %{title: "Cake", role: :dessert, servings: 1}, ["100 g rice"])
+
+      dinner = recipe_fixture(user, %{title: "Stew", role: :entree, servings: 1}, ["100 g rice"])
+
+      slot = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+      selection =
+        Solver.solve([slot], [candidate_fixture(dessert), candidate_fixture(dinner)],
+          preferred_limit: 1
+        )
+
+      assert selection.attempts == 2
+      assert selection.blocked_groups == []
+      assert selected_recipe_ids(selection) == [dinner.id]
+    end
+  end
+
+  describe "hard filters" do
+    test "skips a recipe that needs more skill than the cook has", %{user: user, plan: plan} do
+      easy = recipe_fixture(user, %{title: "Easy pasta", servings: 1}, ["100 g rice"])
+
+      hard =
+        recipe_fixture(user, %{title: "Hard pasta", servings: 1}, ["100 g rice"])
+
+      slot = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+      candidates = [
+        candidate_fixture(hard, %{est_skill_required: 5}),
+        candidate_fixture(easy, %{est_skill_required: 1})
+      ]
+
+      selection = Solver.solve([slot], candidates, preferred_limit: 2)
+      assert selected_recipe_ids(selection) == [easy.id]
+    end
+
+    test "skips a recipe that does not fit the slot role", %{user: user, plan: plan} do
+      dessert =
+        recipe_fixture(user, %{title: "Cake", role: :dessert, servings: 1}, ["100 g rice"])
+
+      dinner = recipe_fixture(user, %{title: "Stew", role: :entree, servings: 1}, ["100 g rice"])
+
+      slot = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+      candidates = [candidate_fixture(dessert), candidate_fixture(dinner)]
+      selection = Solver.solve([slot], candidates, preferred_limit: 2)
+
+      assert selected_recipe_ids(selection) == [dinner.id]
+    end
+
+    test "honours the non-repeat window", %{user: user, profile: profile, plan: plan} do
+      recipe = recipe_fixture(user, %{title: "Same dinner", servings: 1}, ["100 g rice"])
+      other = recipe_fixture(user, %{title: "Other dinner", servings: 1}, ["100 g rice"])
+
+      assert {:ok, _} =
+               Mise.Planning.upsert_variety_tunables(profile, :dinner, %{
+                 non_repeat_window_days: 7
+               })
+
+      slots = [
+        slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner}),
+        slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 1), slot_type: :dinner})
+      ]
+
+      candidates = [candidate_fixture(recipe), candidate_fixture(other)]
+      selection = Solver.solve(slots, candidates, preferred_limit: 2)
+
+      assert length(Enum.uniq(selected_recipe_ids(selection))) == 2
+    end
+  end
+
+  test "respects an existing cook assignment", %{user: eater, plan: plan} do
+    cook = user_fixture()
+    profile_fixture(cook, %{skill_level: 1})
+
+    {:ok, _profile} =
+      Mise.Planning.update_profile(Mise.Planning.get_profile_by_user(eater), %{skill_level: 5})
+
+    recipe = recipe_fixture(eater, %{title: "Hard dinner", servings: 1}, ["100 g rice"])
+
+    slot =
+      slot_fixture(plan, eater, %{
+        date: plan.week_start_date,
+        slot_type: :dinner,
+        cook_user_id: cook.id
+      })
+
+    selection =
+      Solver.solve([slot], [candidate_fixture(recipe, %{est_skill_required: 3})],
+        preferred_limit: 1
+      )
+
+    assert [%{producer: producer}] = selection.blocked_groups
+    assert producer.id == slot.id
+    refute Map.has_key?(selection.slot_updates, slot.id)
+  end
+
+  test "every leftover link points at a planned producer with a recipe", %{
+    user: user,
+    plan: plan
+  } do
+    {:ok, _tunables} =
+      Mise.Planning.upsert_variety_tunables(
+        Mise.Planning.get_profile_by_user(user),
+        :dinner,
+        %{non_repeat_window_days: 0}
+      )
+
+    recipe = recipe_fixture(user, %{servings: 2}, ["100 g rice"])
+
+    slots =
+      for day <- 0..2 do
+        slot_fixture(plan, user, %{
+          date: Date.add(plan.week_start_date, day),
+          slot_type: :dinner
+        })
+      end
+
+    selection = Solver.solve(slots, [candidate_fixture(recipe)], preferred_limit: 1)
+    selected = Map.new(selection.proposed_slots, &{&1.id, &1})
+
+    leftovers =
+      Enum.filter(selection.proposed_slots, &(&1.source == :leftover))
+
+    assert leftovers != []
+
+    for leftover <- leftovers do
+      producer = Map.fetch!(selected, leftover.leftover_of_slot_id)
+      assert producer.source == :planned
+      assert producer.recipe_id == recipe.id
+    end
+  end
+
+  test "does not force a cook_own eater onto a partner's leftovers", %{user: partner, plan: plan} do
+    cook_own = user_fixture()
+    profile_fixture(cook_own, %{leftover_preference: :cook_own})
+
+    recipe = recipe_fixture(partner, %{servings: 2}, ["100 g rice"])
+
+    partner_slot =
+      slot_fixture(plan, partner, %{date: plan.week_start_date, slot_type: :dinner})
+
+    cook_own_slot =
+      slot_fixture(plan, cook_own, %{date: plan.week_start_date, slot_type: :dinner})
+
+    selection =
+      Solver.solve([partner_slot, cook_own_slot], [candidate_fixture(recipe)], preferred_limit: 1)
+
+    proposed = Map.new(selection.proposed_slots, &{&1.id, &1})
+
+    assert proposed[cook_own_slot.id].source == :planned
+    assert proposed[cook_own_slot.id].recipe_id == recipe.id
+  end
+
+  test "batch leftovers are not blocked by the non-repeat window", %{
+    user: user,
+    plan: plan
+  } do
+    recipe = recipe_fixture(user, %{servings: 3}, ["100 g rice"])
+
+    dinner = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+    lunch_one =
+      slot_fixture(plan, user, %{
+        date: Date.add(plan.week_start_date, 1),
+        slot_type: :lunch
+      })
+
+    lunch_two =
+      slot_fixture(plan, user, %{
+        date: Date.add(plan.week_start_date, 2),
+        slot_type: :lunch
+      })
+
+    selection =
+      Solver.solve([dinner, lunch_one, lunch_two], [candidate_fixture(recipe)],
+        preferred_limit: 1
+      )
+
+    assert selection.audit.surplus_portions == 0
+    assert Map.fetch!(selection.slot_updates, lunch_one.id).source == :leftover
+    assert Map.fetch!(selection.slot_updates, lunch_two.id).source == :leftover
+  end
+
+  test "a leftover never points at a later meal on the same day", %{user: user, plan: plan} do
+    recipe = recipe_fixture(user, %{servings: 2}, ["100 g rice"])
+
+    dinner = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+    lunch = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :lunch})
+
+    selection =
+      Solver.solve([dinner, lunch], [candidate_fixture(recipe)], preferred_limit: 1)
+
+    proposed = Map.new(selection.proposed_slots, &{&1.id, &1})
+
+    for leftover <- Enum.filter(selection.proposed_slots, &(&1.source == :leftover)) do
+      producer = Map.fetch!(proposed, leftover.leftover_of_slot_id)
+
+      assert Date.compare(producer.date, leftover.date) == :lt or
+               (producer.date == leftover.date and
+                  Mise.Week.meal_index(producer.slot_type) <=
+                    Mise.Week.meal_index(leftover.slot_type))
+    end
+  end
+
+  test "is deterministic", %{user: user, plan: plan} do
+    first = recipe_fixture(user, %{title: "Onion tart", servings: 1}, ["75 g onion"])
+    second = recipe_fixture(user, %{title: "Onion soup", servings: 1}, ["75 g onion"])
+
+    slots = [
+      slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner}),
+      slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 1), slot_type: :dinner})
+    ]
+
+    candidates = [candidate_fixture(first), candidate_fixture(second)]
+
+    one = Solver.solve(slots, candidates, preferred_limit: 2)
+    two = Solver.solve(slots, candidates, preferred_limit: 2)
+
+    assert one.slot_updates == two.slot_updates
+    assert one.audit == two.audit
+  end
+
+  defp selected_recipe_ids(selection) do
+    selection.slot_updates
+    |> Enum.map(fn {_id, changes} -> Map.get(changes, :recipe_id) end)
+    |> Enum.reject(&is_nil/1)
+  end
+end

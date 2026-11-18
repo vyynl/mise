@@ -1,0 +1,370 @@
+defmodule Mise.Planner.Waste do
+  @moduledoc """
+  The perishable-waste and batch-surplus audit.
+
+  This module is the single source of truth for the planner's primary
+  objective. It reads **slots**, not a solver-specific structure, so the solver,
+  the waste panel and the approval gate all see the same numbers
+  (`mise-spec.md` §5, "Waste audit").
+
+  ## Perishable partials
+
+  For every planned slot with a recipe, each core ingredient line contributes
+  `grams * batch_size` to that ingredient's requirement. Perishable ingredients
+  are purchased in whole `default_grams_per_unit` units:
+
+      units      = ceil(required_g / grams_per_unit)
+      purchased  = units * grams_per_unit
+      waste      = purchased - required_g
+
+  A positive waste is a `:perishable_partial` entry: the plan uses a fraction of
+  a purchase unit. This is the "half onion" failure. Non-perishables are ignored
+  because they keep.
+
+  A perishable line whose grams or purchase unit is unknown becomes an
+  `:unknown_quantity` warning. It never guesses a weight and does not block
+  approval by itself; the UI shows "weight unknown".
+
+  ## Batch surplus
+
+  Slot portions are whole numbers. A producing slot cooks
+  `batch_size * servings` portions and feeds:
+
+    * its own eater (one portion), and
+    * every `leftover` slot that points at it (one portion each).
+
+  `surplus = batch_size * servings - eaters`. Positive surplus is a
+  `:batch_surplus` entry until a leftover consumer claims it; negative surplus is
+  `:overbooked_leftovers`. Both block approval.
+
+  Entry fingerprints include the amount, so an acknowledgement only resolves the
+  exact plan it was given for. Editing the plan reopens the panel.
+  """
+
+  alias Mise.Nutrition
+
+  defmodule Entry do
+    @moduledoc """
+    One waste-panel row.
+
+    `:perishable_partial`, `:batch_surplus` and `:overbooked_leftovers` block
+    approval until acknowledged or fixed. `:unknown_quantity` is informational.
+    """
+
+    @type kind ::
+            :perishable_partial | :batch_surplus | :overbooked_leftovers | :unknown_quantity
+
+    @type t :: %__MODULE__{
+            kind: kind(),
+            fingerprint: String.t(),
+            blocking?: boolean(),
+            message: String.t(),
+            ingredient_id: integer() | nil,
+            ingredient_name: String.t() | nil,
+            required_g: Decimal.t() | nil,
+            purchased_g: Decimal.t() | nil,
+            waste_g: Decimal.t() | nil,
+            unit: String.t() | nil,
+            units: integer() | nil,
+            producer_slot_id: integer() | nil,
+            batch_size: integer() | nil,
+            servings: integer() | nil,
+            eaters: integer() | nil,
+            surplus: integer() | nil,
+            acknowledged?: boolean(),
+            acknowledgement_reason: String.t() | nil,
+            acknowledged_by: integer() | nil
+          }
+
+    defstruct [
+      :kind,
+      :fingerprint,
+      :message,
+      :ingredient_id,
+      :ingredient_name,
+      :required_g,
+      :purchased_g,
+      :waste_g,
+      :unit,
+      :units,
+      :producer_slot_id,
+      :batch_size,
+      :servings,
+      :eaters,
+      :surplus,
+      :acknowledgement_reason,
+      :acknowledged_by,
+      blocking?: true,
+      acknowledged?: false
+    ]
+  end
+
+  @type audit :: %{
+          entries: [Entry.t()],
+          blocking: [Entry.t()],
+          warnings: [Entry.t()],
+          waste_g: non_neg_integer(),
+          surplus_portions: non_neg_integer()
+        }
+
+  @doc """
+  Audits `slots` against recipe and ingredient data.
+
+  Options:
+
+    * `:recipes` — `%{recipe_id => %Mise.Recipes.Recipe{}}`
+    * `:ingredients` — `%{recipe_id => [%Mise.Recipes.RecipeIngredient{}]}` with
+      the catalog `:ingredient` preloaded.
+  """
+  @spec audit([struct() | map()], Keyword.t()) :: audit()
+  def audit(slots, opts \\ []) do
+    recipes = Keyword.get(opts, :recipes, %{})
+    ingredients = Keyword.get(opts, :ingredients, %{})
+
+    producers = producers(slots)
+    leftovers = leftovers_by_producer(slots)
+
+    surplus_entries = Enum.flat_map(producers, &surplus_entries(&1, leftovers, recipes))
+    ingredient_entries = perishable_entries(producers, ingredients)
+
+    entries = surplus_entries ++ ingredient_entries
+    blocking = Enum.filter(entries, & &1.blocking?)
+    warnings = Enum.reject(entries, & &1.blocking?)
+
+    %{
+      entries: entries,
+      blocking: blocking,
+      warnings: warnings,
+      waste_g: waste_total(entries),
+      surplus_portions: surplus_total(entries)
+    }
+  end
+
+  @doc "Total perishable waste in whole grams (rounded up, never negative)."
+  def waste_total(entries) do
+    entries
+    |> Enum.filter(&(&1.kind == :perishable_partial))
+    |> Enum.reduce(Decimal.new(0), fn entry, acc ->
+      Decimal.add(acc, entry.waste_g || Decimal.new(0))
+    end)
+    |> Decimal.round(0, :up)
+    |> Decimal.to_integer()
+  end
+
+  @doc "Total unclaimed surplus portions across producing slots."
+  def surplus_total(entries) do
+    entries
+    |> Enum.filter(&(&1.kind == :batch_surplus))
+    |> Enum.reduce(0, fn entry, acc -> acc + max(entry.surplus || 0, 0) end)
+  end
+
+  @doc "Entries that block approval."
+  def blocking(entries), do: Enum.filter(entries, & &1.blocking?)
+
+  @doc """
+  Zero-padded sort key so two audits compare deterministically.
+
+  Waste comes first, then surplus, then the number of blocking rows. Callers add
+  their own tie-breakers (overlap, variety, time).
+  """
+  def objective(%{waste_g: waste_g, surplus_portions: surplus}) do
+    {waste_g, surplus, 0}
+  end
+
+  defp producers(slots) do
+    Enum.filter(slots, fn slot ->
+      slot.source == :planned and not is_nil(slot.recipe_id)
+    end)
+  end
+
+  defp leftovers_by_producer(slots) do
+    slots
+    |> Enum.filter(&(&1.source == :leftover and not is_nil(&1.leftover_of_slot_id)))
+    |> Enum.group_by(& &1.leftover_of_slot_id)
+  end
+
+  defp surplus_entries(slot, leftovers, recipes) do
+    recipe = Map.get(recipes, slot.recipe_id)
+    servings = if recipe, do: recipe.servings || 1, else: 1
+    batch_size = slot.batch_size || 1
+    eaters = 1 + length(Map.get(leftovers, slot.id, []))
+    surplus = batch_size * servings - eaters
+    capacity = batch_size * servings
+
+    cond do
+      surplus > 0 ->
+        [
+          %Entry{
+            kind: :batch_surplus,
+            fingerprint: "batch:#{slot.id}:#{surplus}",
+            blocking?: true,
+            producer_slot_id: slot.id,
+            batch_size: batch_size,
+            servings: servings,
+            eaters: eaters,
+            surplus: surplus,
+            message:
+              "the batch cooks #{capacity} portions but only #{eaters} are eaten; " <>
+                "#{surplus} would be wasted"
+          }
+        ]
+
+      surplus < 0 ->
+        [
+          %Entry{
+            kind: :overbooked_leftovers,
+            fingerprint: "overbooked:#{slot.id}:#{eaters}",
+            blocking?: true,
+            producer_slot_id: slot.id,
+            batch_size: batch_size,
+            servings: servings,
+            eaters: eaters,
+            surplus: surplus,
+            message: "#{eaters} portions are claimed but the batch only cooks #{capacity}"
+          }
+        ]
+
+      true ->
+        []
+    end
+  end
+
+  defp perishable_entries(producers, ingredients) do
+    {requirements, unknown} =
+      Enum.reduce(producers, {%{}, %{}}, fn slot, {requirements, unknown} ->
+        lines = Map.get(ingredients, slot.recipe_id, [])
+        batch_size = slot.batch_size || 1
+
+        Enum.reduce(lines, {requirements, unknown}, fn line, {reqs, unknown} ->
+          add_line(line, batch_size, reqs, unknown)
+        end)
+      end)
+
+    partials =
+      requirements
+      |> Enum.map(fn {_id, %{ingredient: ingredient, required: required}} ->
+        purchase_partial(ingredient, required)
+      end)
+      |> Enum.reject(&is_nil/1)
+
+    partials ++ Map.values(unknown)
+  end
+
+  defp add_line(%{ingredient: nil} = line, _batch_size, reqs, unknown) do
+    raw = Map.get(line, :raw_text) || "ingredient"
+    display = safe_name(raw)
+    key = {:raw, raw}
+
+    entry = %Entry{
+      kind: :unknown_quantity,
+      fingerprint: "unknown:raw:#{hash(raw)}",
+      blocking?: false,
+      ingredient_name: display,
+      message: "#{display} has no catalog ingredient; weight unknown"
+    }
+
+    {reqs, Map.put_new(unknown, key, entry)}
+  end
+
+  defp add_line(%{ingredient: ingredient} = line, batch_size, reqs, unknown) do
+    cond do
+      not ingredient.is_perishable ->
+        {reqs, unknown}
+
+      is_nil(line.grams) ->
+        {reqs, put_unknown(unknown, ingredient, "has no gram amount")}
+
+      is_nil(ingredient.default_grams_per_unit) or is_nil(ingredient.default_unit) ->
+        {reqs, put_unknown(unknown, ingredient, "has no purchase unit")}
+
+      Decimal.compare(line.grams, Decimal.new(0)) != :gt ->
+        {reqs, unknown}
+
+      true ->
+        required = Decimal.mult(line.grams, Decimal.new(batch_size))
+
+        updated =
+          Map.update(
+            reqs,
+            ingredient.id,
+            %{ingredient: ingredient, required: required},
+            fn existing ->
+              %{existing | required: Decimal.add(existing.required, required)}
+            end
+          )
+
+        {updated, unknown}
+    end
+  end
+
+  defp put_unknown(unknown, ingredient, reason) do
+    name = safe_name(ingredient.canonical_name)
+
+    Map.put_new(unknown, ingredient.id, %Entry{
+      kind: :unknown_quantity,
+      fingerprint: "unknown:#{ingredient.id}",
+      blocking?: false,
+      ingredient_id: ingredient.id,
+      ingredient_name: name,
+      message: "#{name} #{reason}; weight unknown"
+    })
+  end
+
+  defp purchase_partial(ingredient, required) do
+    per_unit = ingredient.default_grams_per_unit
+    ratio = Decimal.div(required, per_unit)
+    units = ratio |> Decimal.round(0, :up) |> Decimal.to_integer()
+    purchased = Decimal.mult(per_unit, Decimal.new(units))
+    waste = Decimal.sub(purchased, required)
+
+    if Decimal.compare(waste, Decimal.new(0)) == :gt do
+      name = safe_name(ingredient.canonical_name)
+
+      %Entry{
+        kind: :perishable_partial,
+        fingerprint: "ingredient:#{ingredient.id}:#{grams(waste)}",
+        blocking?: true,
+        ingredient_id: ingredient.id,
+        ingredient_name: name,
+        required_g: required,
+        purchased_g: purchased,
+        waste_g: waste,
+        unit: ingredient.default_unit,
+        units: units,
+        message:
+          "#{name}: needs #{format_g(required)} g, " <>
+            "buys #{units} #{ingredient.default_unit}(s) = #{format_g(purchased)} g, " <>
+            "#{format_g(waste)} g wasted"
+      }
+    end
+  end
+
+  defp grams(decimal) do
+    decimal |> Decimal.round(0, :up) |> Decimal.to_integer()
+  end
+
+  # Ingredient names and raw lines can be user- or import-supplied. Waste rows
+  # are rendered in the panel, so neutralise them here with the same fail-closed
+  # rule the narrative uses for recipe titles.
+  defp safe_name(name) when is_binary(name) do
+    case Nutrition.filter(name, show_nutrition: false) do
+      {:ok, filtered} -> filtered
+      {:blocked, _reason} -> "ingredient"
+    end
+  end
+
+  defp safe_name(_name), do: "ingredient"
+
+  defp hash(value) do
+    :crypto.hash(:sha256, value)
+    |> Base.encode16(case: :lower)
+    |> binary_part(0, 12)
+  end
+
+  defp format_g(decimal) do
+    decimal
+    |> Decimal.round(1)
+    |> Decimal.normalize()
+    |> Decimal.to_string(:normal)
+  end
+end

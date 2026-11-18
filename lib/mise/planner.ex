@@ -1,0 +1,309 @@
+defmodule Mise.Planner do
+  @moduledoc """
+  Meal planning: candidate pool, deterministic selection, waste audit and
+  approval gate (`mise-spec.md` §5).
+
+  ## The three stages
+
+  1. **Pool** — `Mise.Planner.Pool` asks the model to tag local recipes for the
+     week. Output is an internal payload; it is never rendered.
+  2. **Selection** — `Mise.Planner.Solver` fills meal groups with a deterministic
+     greedy pass and local search. The model is never consulted for selection.
+  3. **Narrative** — `Mise.Planner.Narrative` builds the friendly per-day text
+     and passes it through `Mise.Nutrition.filter/2`.
+
+  ## Waste is a gate, not a warning
+
+  `approval_blockers/1` combines slot readiness with the waste audit. Readiness
+  (`WeekPlans.readiness_blockers/1`) is necessary but not sufficient: a plan
+  with a half onion or unclaimed batch surplus is not approvable until the row
+  is fixed or explicitly acknowledged with a reason.
+
+  ## No cross-context writes
+
+  The planner owns `planner_waste_acknowledgements` only. Slots are written
+  through `Mise.WeekPlans.InternalApi.apply_plan/2`; recipes and ingredients are
+  read through their `InternalApi`s.
+  """
+
+  import Ecto.Query
+
+  alias Mise.Accounts.User
+  alias Mise.Planner.{Pool, Proposal, Solver, Waste, WasteAcknowledgement}
+  alias Mise.Recipes.InternalApi, as: RecipesApi
+  alias Mise.Repo
+  alias Mise.WeekPlans.InternalApi, as: WeekPlansApi
+
+  @doc """
+  Proposes a plan for `week_plan` (a struct or id).
+
+  Options:
+
+    * `:pool` — a `%Mise.Planner.Pool{}` or a candidate list (test seam).
+    * `:recipes`, `:profiles`, `:slots` — preloaded data (test seam).
+    * `:preferred_limit`, `:max_passes` — solver bounds.
+    * `:show_nutrition` — used only to filter the safe preference statement in
+      the pool prompt; selection never reads it.
+  """
+  def propose(week_plan_or_id, opts \\ []) do
+    with {:ok, week_plan} <- load_plan(week_plan_or_id),
+         {:ok, pool} <- ensure_pool(week_plan, opts),
+         :ok <- ensure_candidates(pool.candidates) do
+      candidates = Enum.reject(pool.candidates, &(Map.get(&1, :source) == :needs_import))
+      slots = Keyword.get_lazy(opts, :slots, fn -> WeekPlansApi.slots(week_plan) end)
+
+      selection =
+        Solver.solve(slots, candidates, solver_opts(opts))
+
+      {:ok,
+       %Proposal{
+         week_plan_id: week_plan.id,
+         selection: selection,
+         audit: apply_acknowledgements(selection.audit, week_plan.id),
+         pool: pool
+       }}
+    end
+  end
+
+  defp ensure_candidates(candidates) do
+    if Enum.any?(candidates, &(Map.get(&1, :source) != :needs_import)) do
+      :ok
+    else
+      {:error, :no_candidates}
+    end
+  end
+
+  @doc """
+  Writes a proposal's slot assignments atomically for `week_plan`.
+
+  The actor must be a household member, and the proposal and target plan must be
+  the same. Slot ids outside the plan are rejected at the write boundary. This
+  is a plan-level permission because the planner legitimately fills every
+  eater's slot; callers still re-authorize the user before invoking it.
+  """
+  def apply(week_plan_or_id, %Proposal{} = proposal, %User{} = actor) do
+    with {:ok, week_plan} <- load_plan(week_plan_or_id),
+         :ok <- same_plan(week_plan.id, proposal.week_plan_id),
+         {:ok, _actor} <- authorize_user(actor) do
+      updates = proposal.selection.slot_updates
+
+      case WeekPlansApi.apply_plan(week_plan.id, updates) do
+        {:ok, _result} -> {:ok, map_size(updates)}
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  defp same_plan(plan_id, plan_id), do: :ok
+  defp same_plan(_target, _proposal), do: {:error, :plan_mismatch}
+
+  @doc """
+  Audits the live plan, marking rows a household member has acknowledged.
+
+  Returns the `Mise.Planner.Waste.audit/2` map plus `:acknowledged`.
+  """
+  def audit(week_plan_or_id, opts \\ []) do
+    with {:ok, week_plan} <- load_plan(week_plan_or_id) do
+      slots = Keyword.get_lazy(opts, :slots, fn -> WeekPlansApi.slots(week_plan) end)
+      {recipes, ingredients} = audit_context(slots, opts)
+
+      audit =
+        Waste.audit(slots, recipes: recipes, ingredients: ingredients)
+        |> apply_acknowledgements(week_plan.id)
+
+      {:ok, audit}
+    end
+  end
+
+  @doc """
+  Everything that blocks approval: slot readiness and unresolved waste.
+
+  A future `plan.approve` handler must call this (or `approvable?/1`) and refuse
+  on a non-empty list. `WeekPlans.slots_ready?/1` alone is not enough.
+  """
+  def approval_blockers(week_plan_or_id) do
+    case load_plan(week_plan_or_id) do
+      {:ok, week_plan} ->
+        slots = WeekPlansApi.slots(week_plan)
+
+        readiness =
+          slots
+          |> WeekPlansApi.readiness_blockers()
+          |> Enum.map(fn {slot, reason} -> {:slot, slot, reason} end)
+
+        waste =
+          case audit(week_plan, slots: slots) do
+            {:ok, audit} -> Enum.map(audit.blocking, &{:waste, &1})
+            {:error, reason} -> [{:audit, reason}]
+          end
+
+        empty = if slots == [], do: [{:week_plan, :no_slots}], else: []
+        empty ++ readiness ++ waste
+
+      {:error, reason} ->
+        [{:week_plan, reason}]
+    end
+  end
+
+  @doc "True only when readiness and the waste panel are both resolved."
+  def approvable?(week_plan_or_id), do: approval_blockers(week_plan_or_id) == []
+
+  @doc """
+  Explicitly accepts one waste row, with a reason.
+
+  Only a blocking row can be accepted; the fingerprint includes the amount, so
+  the acceptance dies with the plan edit that changes it.
+  """
+  def acknowledge_waste(week_plan_or_id, entry, %User{} = user, reason) do
+    with {:ok, week_plan} <- load_plan(week_plan_or_id),
+         {:ok, user} <- authorize_user(user),
+         {:ok, fingerprint} <- acknowledgement_fingerprint(entry),
+         {:ok, audit} <- audit(week_plan),
+         {:ok, live_entry} <- live_blocking_entry(audit, fingerprint),
+         {:ok, reason} <- required_reason(reason) do
+      %WasteAcknowledgement{}
+      |> WasteAcknowledgement.changeset(%{
+        week_plan_id: week_plan.id,
+        fingerprint: live_entry.fingerprint,
+        kind: Atom.to_string(live_entry.kind),
+        reason: reason,
+        acknowledged_by: user.id
+      })
+      |> Repo.insert(
+        on_conflict: {:replace, [:reason, :acknowledged_by, :updated_at]},
+        conflict_target: [:week_plan_id, :fingerprint]
+      )
+    end
+  end
+
+  @doc "Removes every acknowledgement for a week (used when explicitly resetting)."
+  def clear_acknowledgements(week_plan_or_id) do
+    with {:ok, week_plan} <- load_plan(week_plan_or_id) do
+      {count, _} =
+        Repo.delete_all(from a in WasteAcknowledgement, where: a.week_plan_id == ^week_plan.id)
+
+      {:ok, count}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Internals
+  # ---------------------------------------------------------------------------
+
+  defp load_plan(%Mise.WeekPlans.WeekPlan{id: id}) do
+    case WeekPlansApi.get_week_plan(id) do
+      nil -> {:error, :not_found}
+      week_plan -> {:ok, week_plan}
+    end
+  end
+
+  defp load_plan(id) when is_integer(id) do
+    case WeekPlansApi.get_week_plan(id) do
+      nil -> {:error, :not_found}
+      week_plan -> {:ok, week_plan}
+    end
+  end
+
+  defp load_plan(_other), do: {:error, :not_found}
+
+  defp ensure_pool(week_plan, opts) do
+    case Keyword.get(opts, :pool) do
+      %Pool{} = pool -> {:ok, pool}
+      candidates when is_list(candidates) -> {:ok, %Pool{candidates: candidates}}
+      nil -> Pool.build(week_plan, opts)
+    end
+  end
+
+  defp solver_opts(opts) do
+    [:profiles, :recipes, :ingredients, :preferred_limit, :max_passes]
+    |> Enum.reduce([], fn key, acc ->
+      case Keyword.fetch(opts, key) do
+        {:ok, value} -> [{key, value} | acc]
+        :error -> acc
+      end
+    end)
+  end
+
+  defp audit_context(slots, opts) do
+    recipe_ids =
+      slots
+      |> Enum.map(& &1.recipe_id)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    recipes = Keyword.get_lazy(opts, :recipes, fn -> RecipesApi.get_recipes(recipe_ids) end)
+
+    ingredients =
+      Keyword.get_lazy(opts, :ingredients, fn ->
+        Map.new(recipes, fn {recipe_id, recipe} ->
+          {recipe_id, RecipesApi.core_ingredients(recipe)}
+        end)
+      end)
+
+    {recipes, ingredients}
+  end
+
+  defp apply_acknowledgements(audit, week_plan_id) do
+    acknowledgements =
+      Repo.all(
+        from a in WasteAcknowledgement,
+          where: a.week_plan_id == ^week_plan_id,
+          select: {a.fingerprint, a}
+      )
+      |> Map.new()
+
+    entries =
+      Enum.map(audit.entries, fn entry ->
+        case Map.get(acknowledgements, entry.fingerprint) do
+          nil ->
+            entry
+
+          acknowledgement ->
+            %{
+              entry
+              | acknowledged?: true,
+                acknowledgement_reason: acknowledgement.reason,
+                acknowledged_by: acknowledgement.acknowledged_by
+            }
+        end
+      end)
+
+    blocking =
+      Enum.filter(entries, &(&1.blocking? and not &1.acknowledged?))
+
+    acknowledged = Enum.filter(entries, & &1.acknowledged?)
+
+    audit
+    |> Map.put(:entries, entries)
+    |> Map.put(:blocking, blocking)
+    |> Map.put(:acknowledged, acknowledged)
+  end
+
+  defp authorize_user(%User{id: id} = user) do
+    if Mise.Accounts.get_user(id), do: {:ok, user}, else: {:error, :forbidden}
+  end
+
+  defp acknowledgement_fingerprint(%Waste.Entry{fingerprint: fingerprint}),
+    do: {:ok, fingerprint}
+
+  defp acknowledgement_fingerprint(fingerprint) when is_binary(fingerprint),
+    do: {:ok, fingerprint}
+
+  defp acknowledgement_fingerprint(_entry), do: {:error, :invalid_entry}
+
+  defp live_blocking_entry(audit, fingerprint) do
+    case Enum.find(audit.entries, &(&1.fingerprint == fingerprint and &1.blocking?)) do
+      nil -> {:error, :not_blocking}
+      entry -> {:ok, entry}
+    end
+  end
+
+  defp required_reason(reason) when is_binary(reason) do
+    case String.trim(reason) do
+      "" -> {:error, :reason_required}
+      trimmed -> {:ok, trimmed}
+    end
+  end
+
+  defp required_reason(_reason), do: {:error, :reason_required}
+end

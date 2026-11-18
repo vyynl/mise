@@ -171,6 +171,34 @@ defmodule Mise.WeekPlansTest do
       assert errors_on(changeset).leftover_of_slot_id
     end
 
+    test "leftover cannot come from a later meal on the same day", %{
+      week_plan: plan,
+      user: user
+    } do
+      dinner = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+      lunch = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :lunch})
+
+      assert {:error, changeset} =
+               WeekPlans.update_slot(lunch, %{
+                 source: :leftover,
+                 leftover_of_slot_id: dinner.id
+               })
+
+      assert errors_on(changeset).leftover_of_slot_id
+
+      # The same meal may feed another eater, and an earlier meal may feed a later one.
+      partner = user_fixture()
+
+      partner_lunch =
+        slot_fixture(plan, partner, %{date: plan.week_start_date, slot_type: :lunch})
+
+      assert {:ok, _leftover} =
+               WeekPlans.update_slot(partner_lunch, %{
+                 source: :leftover,
+                 leftover_of_slot_id: lunch.id
+               })
+    end
+
     test "leftover cannot come from a skipped slot", %{week_plan: plan, user: user} do
       producer = slot_fixture(plan, user)
       {:ok, skipped} = WeekPlans.update_slot(producer, %{source: :skip})
