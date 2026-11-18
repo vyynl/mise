@@ -2,8 +2,11 @@ defmodule MiseWeb.PlansLiveTest do
   use MiseWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
+  import Mise.PlannerFixtures
   import Mise.PlanningFixtures
 
+  alias Mise.Planner
+  alias Mise.ShoppingList
   alias Mise.WeekPlans
 
   test "requires authentication", %{conn: conn} do
@@ -222,5 +225,36 @@ defmodule MiseWeb.PlansLiveTest do
       })
 
     assert html =~ "Sign in to continue."
+  end
+
+  test "starting a week that adds slots revokes approval and refreshes the list", %{conn: conn} do
+    seed_ingredients()
+    user = user_fixture()
+    profile_fixture(user, %{availability: availability(%{"mon" => ["dinner"]})})
+
+    monday = week_start_fixture(2)
+    {:ok, plan} = WeekPlans.ensure_week(monday)
+    [slot] = WeekPlans.list_slots(plan)
+    recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+
+    {:ok, _slot} =
+      WeekPlans.update_slot(slot, %{recipe_id: recipe.id, cook_user_id: user.id})
+
+    {:ok, approved} = Planner.approve(plan, user)
+    {:ok, _stats} = ShoppingList.sync_for_plan(approved)
+    assert [item] = ShoppingList.plan_items(plan)
+    refute item.checked
+
+    # A new household profile makes the same week generate one more slot.
+    newcomer = user_fixture()
+    profile_fixture(newcomer, %{availability: availability(%{"mon" => ["dinner"]})})
+
+    conn = log_in(conn, user)
+    {:ok, view, _html} = live(conn, ~p"/plans")
+    render_submit(view, "start_week", %{"week" => %{"date" => Date.to_iso8601(monday)}})
+
+    refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    assert ShoppingList.plan_items(plan) == []
+    assert length(WeekPlans.list_slots(WeekPlans.get_week_plan(plan.id))) == 2
   end
 end

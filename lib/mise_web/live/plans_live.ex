@@ -98,6 +98,8 @@ defmodule MiseWeb.PlansLive do
       {:ok, parsed} ->
         case WeekPlans.ensure_week(parsed) do
           {:ok, week_plan} ->
+            socket = sync_shopping(socket, week_plan)
+
             {:noreply,
              push_navigate(socket, to: ~p"/plans/#{Date.to_iso8601(week_plan.week_start_date)}")}
 
@@ -110,6 +112,22 @@ defmodule MiseWeb.PlansLive do
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Pick a valid date.")}
+    end
+  end
+
+  # Generating slots can revoke an existing approval, and the list derives from
+  # approval. Reconcile before navigating so the shopping view is never stale.
+  defp sync_shopping(socket, week_plan) do
+    case Mise.ShoppingList.sync_for_plan(week_plan) do
+      {:ok, _stats} ->
+        socket
+
+      {:error, _reason} ->
+        put_flash(
+          socket,
+          :error,
+          "The week opened, but the shopping list could not be refreshed."
+        )
     end
   end
 

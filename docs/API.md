@@ -75,19 +75,60 @@ Unauthenticated, GET only, rate limited like `/r/:slug`.
 
 Only recipes with `public: true` are listed. Unknown filters are ignored.
 
+## Planner and approval (internal, no HTTP API)
+
+There is no planner HTTP endpoint. The in-app boundary is `Mise.Planner`:
+
+- `Planner.propose/2` builds a candidate pool and a deterministic selection;
+  the pool is internal data and is never returned to a renderer.
+- `Planner.apply/3` writes the selection through the week-plan boundary. It is
+  plan-scoped and actor-bearing.
+- `Planner.audit/1` returns waste rows; `Planner.acknowledge_waste/4` accepts a
+  currently blocking row with a non-empty reason.
+- `Planner.approve/2` refuses unless `WeekPlans.readiness_blockers/1` and
+  `Planner.approval_blockers/1` are both empty, then persists
+  `week_plans.approved_at`/`approved_by_id`. `Planner.unapprove/2` clears it.
+  Any slot write — an edit, a planner apply, or newly generated slots — revokes
+  approval automatically.
+- `Planner.Narrative.render/2` is the only rendered model output; it requires
+  `show_nutrition:` and passes through `Mise.Nutrition.filter/2`.
+
+The user-facing surface is `/plans/:week_start` (authenticated, LiveView). A
+future chat `plan.approve` handler must call the same `Planner.approve/2` and
+authorize its actor.
+
+## Shopping list (internal, no HTTP API)
+
+`Mise.ShoppingList` owns the list. The authenticated surface is `/shopping`
+(LiveView): add a manual item, check/uncheck, move category, delete, filter by
+to-buy/bought/all, and receive live updates over PubSub.
+
+- `ShoppingList.sync_for_plan/1` is called after approval, unapproval, any slot
+  edit, and when opening a week that generates new slots. An approved plan
+  contributes every planned recipe's core ingredients (pairings excluded) in
+  whole purchase units; an unapproved plan removes unchecked plan-generated
+  items and keeps checked ones.
+- Plan-generated items are tagged `plan_generated`; manual, rolling and chat
+  items coexist in the same list and are never touched by reconciliation.
+- Item writes require a signed-in household member and re-authorize on every
+  LiveView event. A checkbox write is a compare-and-set; a concurrent change
+  returns `:stale` and the client state is reverted/reloaded.
+- Every item has a client-generatable UUID. The offline outbox and replay
+  handler are not implemented in this wave.
+
 ## Chat/router (internal, no HTTP endpoint)
 
 There is no chat HTTP endpoint in this wave. `Mise.Router.handle/2` is an
 in-app boundary: it classifies a turn, validates a typed action and returns
 `{:commit, action}`, `{:reply, text}`, `{:clarify, reason}` or
 `{:reject, reason}`. It never exposes a write route, and the production handler
-map is empty until the shopping and planner contexts add handlers.
+map is empty until the remaining contexts add authorized handlers.
 
-The planner's in-app boundary is `Mise.Planner`. It has no HTTP route yet.
-Callers propose a plan (`Planner.propose/2`), apply it through the week-plan
-boundary (`Planner.apply/3`, plan-scoped and actor-bearing), inspect the waste rows (`Planner.audit/1`), and
-must refuse approval while `Planner.approval_blockers/1` is non-empty. A
-`plan.approve` handler will be added with the shopping-list wave.
+The planner and shopping boundaries are now callable, so a future chat wave can
+map `plan.propose`, `plan.approve`, `plan.edit_slot`, `plan.waste_resolve` and
+`shopping.*` to the same functions. Each handler must authorize its actor and
+re-read live state; a validated action is "could be executed", not "is
+allowed".
 
 If a chat surface is added, it must sit behind `:require_authenticated` and
 re-authorize every turn; the public `/r/:slug` and `/browse` surfaces remain
@@ -121,7 +162,8 @@ exists.
 | `/ingredients`, `/ingredients/scan` | Catalog curation and barcode confirmation. |
 | `/recipes`, `/recipes/import` | Recipe catalog, manual creation, URL import review. |
 | `/plans` | Week-plan list and "start a week". |
-| `/plans/:week_start` | Slot grid for one ISO week (any date resolves to its Monday). |
+| `/plans/:week_start` | Slot grid, planner propose/apply, waste panel, approval, week summary (any date resolves to its Monday). |
+| `/shopping` | Rolling + plan-generated shopping list with live co-edit. |
 | `/settings/planning` | Planning profile and preference-statement capture. |
 | `/settings/security` | Passkeys, TOTP enrolment, OAuth identities, profile (`show_nutrition`). |
 | `/admin/users` | Admin-only provisioning, roles, nutrition flag, setup links. |
@@ -158,3 +200,25 @@ see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
   local search, never an LLM. Perishable waste is the primary objective; batch
   surplus must be claimed by leftover consumers. See
   [`PLANNER.md`](PLANNER.md).
+- `/plans/:week_start` runs the planner: *Plan this week*, preview, apply, the
+  live waste panel, *Approve plan*, and an on-demand week summary. Approval
+  persists on the plan and is cleared by any slot edit.
+- Approval generates the plan's core ingredients on `/shopping` with
+  `source: plan_generated`; pairings are excluded, spices included, and
+  quantities use whole purchase units. Unapproval removes unchecked plan items
+  and keeps bought ones. Manual and rolling items are never touched.
+
+## Shopping list
+
+- The list is one household store with *To buy*, *Bought* and *All* views,
+  grouped by category. A manual item can be added, checked, moved between
+  categories, or removed. Plan-generated rows can be checked; they are removed
+  by unapproving or editing the plan, not by a per-row delete or category
+  override (reconciliation is authoritative).
+- Plan-generated items carry a small "from plan" badge. The list is co-edited
+  live: every committed write broadcasts, and other open lists reload.
+- Checkbox writes are a compare-and-set on the state the viewer saw. A
+  concurrent edit returns `:stale`; the LiveView restores its previous state and
+  reloads rather than silently overwriting the other person.
+- Every item has a client-generatable UUID, ready for the offline outbox wave.
+  No offline write path exists yet.

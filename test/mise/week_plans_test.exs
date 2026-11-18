@@ -2,6 +2,7 @@ defmodule Mise.WeekPlansTest do
   use Mise.DataCase, async: false
 
   import Mise.AccountsFixtures
+  import Mise.PlannerFixtures
   import Mise.PlanningFixtures
 
   alias Mise.Recipes
@@ -293,6 +294,95 @@ defmodule Mise.WeekPlansTest do
       {:ok, cooked} = WeekPlans.update_slot(slot, %{cook_user_id: partner.id})
       assert :ok = WeekPlans.authorize_slot_edit(cooked, partner)
       assert :ok = WeekPlans.authorize_slot_edit(cooked, admin)
+    end
+  end
+
+  describe "approval state" do
+    setup %{user: user} do
+      week_plan = week_plan_fixture()
+      %{week_plan: week_plan, user: user}
+    end
+
+    test "mark_approved refuses an incomplete plan", %{week_plan: plan, user: user} do
+      slot_fixture(plan, user)
+
+      assert {:error, {:blocked, blockers}} = WeekPlans.mark_approved(plan, user)
+      assert Enum.any?(blockers, &match?({:slot, _slot, :no_cook}, &1))
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+
+    test "mark_approved refuses a plan without slots", %{user: user} do
+      empty = week_plan_fixture(%{week_start_date: week_start_fixture(4)})
+
+      assert {:error, {:blocked, [{:week_plan, :no_slots}]}} =
+               WeekPlans.mark_approved(empty, user)
+    end
+
+    test "persists and clears approval", %{week_plan: plan, user: user} do
+      recipe = recipe_fixture(user, %{servings: 1}, [])
+      slot_fixture(plan, user, %{recipe_id: recipe.id, cook_user_id: user.id})
+
+      assert {:ok, approved} = WeekPlans.mark_approved(plan, user)
+      assert approved.approved_at
+      assert approved.approved_by_id == user.id
+      assert WeekPlans.approved?(approved)
+
+      assert {:ok, cleared} = WeekPlans.mark_unapproved(approved)
+      refute WeekPlans.approved?(cleared)
+      assert is_nil(cleared.approved_by_id)
+    end
+
+    test "a slot write revokes an existing approval", %{week_plan: plan, user: user} do
+      recipe = recipe_fixture(user, %{servings: 1}, [])
+      slot = slot_fixture(plan, user, %{recipe_id: recipe.id, cook_user_id: user.id})
+
+      assert {:ok, _approved} = WeekPlans.mark_approved(plan, user)
+      assert {:ok, _edited} = WeekPlans.update_slot(slot, %{override_notes: "cook earlier"})
+
+      reloaded = WeekPlans.get_week_plan(plan.id)
+      refute WeekPlans.approved?(reloaded)
+      assert is_nil(reloaded.approved_by_id)
+    end
+
+    test "generating slots revokes an existing approval", %{week_plan: plan, user: user} do
+      recipe = recipe_fixture(user, %{servings: 1}, [])
+      slot_fixture(plan, user, %{recipe_id: recipe.id, cook_user_id: user.id})
+
+      assert {:ok, _approved} = WeekPlans.mark_approved(plan, user)
+      assert WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+
+      # A new profile adds an unplanned slot to the same week. Generation is a
+      # slot write, so the approval must not survive it.
+      newcomer = user_fixture()
+      profile_fixture(newcomer, %{availability: availability(%{"mon" => ["dinner"]})})
+
+      assert {:ok, ensured} = WeekPlans.ensure_week(plan.week_start_date)
+      refute WeekPlans.approved?(ensured)
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+      assert length(WeekPlans.list_slots(WeekPlans.get_week_plan(plan.id))) == 2
+    end
+
+    test "generating nothing preserves an existing approval", %{week_plan: plan, user: user} do
+      recipe = recipe_fixture(user, %{servings: 1}, [])
+      slot_fixture(plan, user, %{recipe_id: recipe.id, cook_user_id: user.id})
+
+      assert {:ok, _approved} = WeekPlans.mark_approved(plan, user)
+
+      # Re-opening an already-generated week inserts no slots, so the approval
+      # must survive; this pins the `insert_all` count semantics.
+      assert {:ok, ensured} = WeekPlans.ensure_week(plan.week_start_date)
+      assert WeekPlans.approved?(ensured)
+      assert WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+
+    test "a removed member cannot approve", %{week_plan: plan, user: user} do
+      recipe = recipe_fixture(user, %{servings: 1}, [])
+      slot_fixture(plan, user, %{recipe_id: recipe.id, cook_user_id: user.id})
+
+      Mise.Repo.delete!(user)
+
+      assert {:error, :not_found} = WeekPlans.mark_approved(plan, user)
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
     end
   end
 end

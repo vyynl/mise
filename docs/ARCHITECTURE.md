@@ -1,10 +1,10 @@
 # Architecture
 
 **Status:** Auth, Ingredients, Recipes, planning profiles, week plans, the
-meal planner (pool, solver, waste audit, approval gate, narrative), the
-nutrition-safety filter, the LLM boundary and the router/action pipeline are
-implemented. The shopping list, chat surface and PWA remain (see
-`mise-spec.md` §7).
+meal planner (pool, solver, waste audit, approval gate, narrative), the planner
+UI with persisted approval, the shopping list, the nutrition-safety filter, the
+LLM boundary and the router/action pipeline are implemented. The chat surface
+and PWA remain (see `mise-spec.md` §7).
 
 Mise is a Phoenix 1.8 / LiveView / Ecto / SQLite application. Domain code is
 split into contexts that own their tables; cross-context writes go through
@@ -20,6 +20,7 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements` | `Mise.Planning.InternalApi` (reads) for planner |
 | `Mise.WeekPlans` | `week_plans`, `week_plan_slots` | `Mise.WeekPlans.InternalApi` for planner/shopping |
 | `Mise.Planner` | `planner_waste_acknowledgements` | Pool, solver, waste audit, approval gate, narrative; slot writes go through `WeekPlans.InternalApi` |
+| `Mise.ShoppingList` | `shopping_lists`, `shopping_items` | Plan-derived and manual items; reads slots/approval through `WeekPlans.InternalApi` |
 | `Mise.Llm` (+ `Mise.Llm.Cache`) | `llm_cache` | The only provider caller; returns proposals, never writes domain tables |
 | `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
 | `Mise.Nutrition` | — | Cross-cutting nutrition filter; no tables |
@@ -288,6 +289,10 @@ narrative ── Llm.propose("plan.narrative") ── Nutrition.filter/2 ── 
   acknowledgements are stored per plan; an edit changes the fingerprint and
   reopens the panel. `Planner.approval_blockers/1` combines readiness and waste;
   `approval_blockers == []` is the only approval gate.
+- **Approval.** `Planner.approve/2` checks both gates and persists
+  `week_plans.approved_at`/`approved_by_id` through the week-plan boundary.
+  Any slot write clears the approval in the same transaction. See
+  [`ADRs/0007-planner-approval.md`](ADRs/0007-planner-approval.md).
 - **Narrative.** Deterministic facts use whole portions and cooked grams (or
   “weight unknown”); model prose passes through `Nutrition.filter/2` with the
   viewer's flag. A block falls back to the facts.
@@ -296,6 +301,64 @@ narrative ── Llm.propose("plan.narrative") ── Nutrition.filter/2 ── 
 
 See [`PLANNER.md`](PLANNER.md) and
 [`ADRs/0006-meal-planner.md`](ADRs/0006-meal-planner.md).
+
+## Planner UI and approval
+
+```
+/plans/:week_start
+  ├── propose ── Planner.propose/2 ── preview titles (pool never rendered)
+  ├── apply   ── Planner.apply/3 ── WeekPlans.InternalApi.apply_plan/2
+  ├── waste   ── Planner.audit/1 ── acknowledge_waste/4 with a reason
+  ├── summary ── Narrative.render/2 ── Nutrition.filter/2
+  └── approve ── readiness + waste gate ── week_plans.approved_at
+                                   │
+                                   └── ShoppingList.sync_for_plan/1
+```
+
+- **One route.** The planner surface shares `/plans/:week_start` with the slot
+  grid; it does not add a second page. The preview renders recipe titles only —
+  candidate tags and pool payloads are internal.
+- **The gate is visible.** The approve button is disabled while readiness or the
+  waste panel is unresolved, and the handler re-checks both before writing.
+- **Approval is revocable.** *Unapprove* clears the state. Any slot edit does the
+  same automatically, then reconciles the derived shopping list.
+- **Summary is on demand.** The model is called only when the viewer presses
+  *Show summary*, and the result is cleared if the viewer's `show_nutrition`
+  changes while the page is open.
+
+## Shopping list
+
+```
+approval / edit / unapproval
+        │
+        ▼
+ShoppingList.sync_for_plan/1 ── planned slots × batch × core ingredients
+        │                         (pairings excluded structurally)
+        ▼
+shopping_items ── source: plan_generated | rolling | manual | chat
+        │
+        ├── checked items preserved across re-sync
+        └── unchecked plan items diffed and regenerated
+
+/shopping ── LiveView + PubSub ── optimistic toggle ── compare-and-set
+```
+
+- **Derived, not copied.** Plan items are rebuilt from slots on approval and
+  removed on unapproval; checked items stay as purchase history. Manual and
+  rolling items are never touched.
+- **Purchase units.** Requirements are summed in grams, then rounded to whole
+  purchase units, so two recipes needing 75 g each buy one onion. Unknown
+  amounts stay nil.
+- **Live co-edit.** Every committed write broadcasts; other open lists reload.
+  A toggle is a compare-and-set on the stored checkbox state, so a concurrent
+  edit returns `:stale` and the LiveView restores its previous assigns.
+- **Plan rows are checks, not edits.** Plan-generated items can be checked; they
+  are removed by unapproving or editing the plan. Per-row delete and category
+  override are offered only for manual/rolling items so reconciliation cannot
+  silently undo the user's action.
+- **Offline readiness.** Items have client-generatable UUIDs; the outbox handler
+  arrives with the PWA wave. See
+  [`ADRs/0008-shopping-list.md`](ADRs/0008-shopping-list.md).
 
 ## Known limitations / follow-ups
 
@@ -306,10 +369,22 @@ See [`PLANNER.md`](PLANNER.md) and
 - Recipe fetching is synchronous in the import LiveView. Move it to the
   `recipes` queue once imports or OCR become slow.
 - Camera barcode scanning and recipe photo import are deferred to the PWA wave.
-- The planner has no LiveView yet and no persisted approval state; the gate is
-  ready for the shopping/approval action. Multi-dish meals (entree + side) are
-  not yet modelled as one cook event, and the soup-per-month cap is counted
-  within the planned week until planner history is queryable.
+- The chat surface is not built, and the router's production handler map is
+  still empty. `plan.propose`, `plan.approve`, `plan.edit_slot`,
+  `plan.waste_resolve` and `shopping.*` handlers can now map to the existing
+  contexts, but each must authorize and validate live state first.
+- Multi-dish meals (entree + side) are not modelled as one cook event, and the
+  soup-per-month cap is counted within the planned week until planner history is
+  queryable.
+- Approval is last-write-wins across concurrent screens; the waste gate is
+  re-read on approve, but an edit between the read and the write is not
+  detected. Add an optimistic token if concurrent plan editing becomes a real
+  workflow.
+- The shopping checkbox is optimistic at the socket level, not the client: the
+  first paint still waits for the LiveView round trip. The PWA wave can add a
+  client hook without changing the compare-and-set contract.
+- Checked plan-generated items are preserved across unapproval and reapproval as
+  purchase history. There is no "clear bought items" action yet.
 - `Secure` cookies are set in production builds; a plain-HTTP deployment on a
   non-localhost host will not retain sessions. The supported deployment is the
   Cloudflare Tunnel over HTTPS.
@@ -325,9 +400,9 @@ a follow-up when imports become long-running. Queues (`default`, `recipes`,
 
 ## What is not built yet
 
-Shopping list/co-presence, the chat LiveView, PWA offline outbox, deployment
-hardening, and the remaining §9 docs (DEPLOYMENT, CONTRIBUTING, SECURITY) plus
-ADRs for SQLite, the offline model and the public surface. The router and LLM
-pipeline exist but have no UI and no production commit handlers yet; the planner
-has no LiveView either, but its pool/solver/audit/narrative boundaries are in
-place.
+The chat LiveView and its production commit handlers, PWA offline outbox,
+deployment hardening, and the remaining §9 docs (DEPLOYMENT, CONTRIBUTING,
+SECURITY) plus ADRs for SQLite, the offline model and the public surface. The
+router and LLM pipeline exist but have no UI and no production commit handlers
+yet. The planner page and shopping list are implemented; their write paths are
+ready for the chat handlers to reuse.

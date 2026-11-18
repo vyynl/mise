@@ -4,8 +4,10 @@ The planner turns a household week plan into a set of filled slots. It is
 `mise-spec.md` §5: an LLM-tagged candidate pool, a deterministic selection
 stage, a perishable-waste audit that blocks approval, and an LLM narrative.
 
-There is no planner UI yet. The context is callable and tested; the LiveView
-arrives with the shopping-list wave, which consumes an approved plan.
+The user-facing surface is `/plans/:week_start`: *Plan this week*, a selection
+preview, *Apply proposal*, the live waste panel with per-row acknowledgement, the
+approval gate, and an on-demand week summary. The candidate pool is internal data
+and is never rendered; the preview resolves recipe titles from the catalog.
 
 ## Pipeline
 
@@ -161,12 +163,54 @@ Planner.approval_blockers(plan)
 
 Planner.approvable?(plan)
 #=> false
+
+Planner.approve(plan, user)
+#=> {:ok, %WeekPlan{approved_at: ..., approved_by_id: ...}}
+#=> {:error, {:blocked, blockers}}
 ```
 
-`WeekPlans.slots_ready?/1` is necessary but not sufficient. A future
-`plan.approve` handler must call `Planner.approval_blockers/1` and refuse on a
-non-empty list. There is no persisted approval state yet; it arrives with the
-shopping-list wave.
+`Planner.approve/2` is the only surface that writes an approval. It re-reads the
+live plan and checks **both** gates explicitly:
+
+1. `WeekPlans.readiness_blockers/1` — every planned slot has a cook and a recipe,
+   every leftover slot has a producer with a recipe, and the plan has slots;
+2. `Planner.approval_blockers/1` — the same readiness list plus every
+   unacknowledged blocking waste row.
+
+On success it persists `week_plans.approved_at` and `approved_by_id` through
+`WeekPlans.InternalApi.mark_approved/2`; that layer repeats the readiness check,
+so a direct call cannot approve an incomplete plan. Any signed-in household
+member may approve. `Planner.unapprove/2` clears the state.
+
+**Approval is revoked by any slot write.** `WeekPlans.update_slot/2` clears the
+approval columns in the same transaction, including writes made through
+`apply_plan/2`, and `WeekPlans.ensure_week/1` clears it when it generates new
+slots for a profile that was added after approval. An edit or a new slot can
+change the audit the approval was based on, so the approval stops being true.
+The approval surface then reconciles the shopping list
+(`ShoppingList.sync_for_plan/1`), which removes unchecked plan-generated items
+and keeps checked ones as purchase history.
+
+The gate is re-read on approval, but a concurrent edit between that read and the
+state write is not detected. That narrow window is accepted at household scale
+(SQLite single writer); an optimistic token can close it if concurrent plan
+editing becomes real.
+
+## The planner page
+
+`MiseWeb.PlanLive` keeps the slot grid and adds three sections:
+
+| Section | Behaviour |
+|---|---|
+| Plan this week | `Planner.propose/2`; previews planned slots and recipe titles. The pool is never rendered. |
+| Waste panel | `Planner.audit/1` rows; blocking rows have a reason form that calls `Planner.acknowledge_waste/4`; unknown quantities are warnings. |
+| Approval | Disabled while either gate is non-empty. *Unapprove* clears the state. |
+| Week summary | `Narrative.render/2` with the fresh viewer's `show_nutrition`; on demand, not in mount. |
+
+Every write handler re-authorizes through `MiseWeb.LiveAuth`, and the page
+subscribes to the viewer's planning flag channel. A `show_nutrition` change
+clears a rendered summary, so nutrition text from an opted-in state cannot stay
+on screen.
 
 ## Narrative (`Mise.Planner.Narrative`)
 
@@ -191,8 +235,10 @@ nutrition language.
 
 ## Current limits
 
-- No planner LiveView or persisted approval yet; the gate is ready for the
-  shopping/approval action.
+- Approval is last-write-wins across concurrent screens; the gate is re-read on
+  approve, but an edit between the read and the write is not detected.
+- The planner page's summary is rendered on demand, so it can lag the live plan
+  until *Show summary* is pressed again.
 - Discovered recipes must be imported before they can be selected.
 - Soup-per-month is counted within the current week until planner history is
   queryable. Protein-variety shortfall is a score term, not an approval gate.
@@ -200,3 +246,6 @@ nutrition language.
   readiness are.
 - A multi-dish meal (entree plus side) is not yet represented as one group; the
   solver chooses one recipe per meal group.
+- The chat UI and its `plan.*` handlers are deferred. When they arrive, they
+  must call `Planner.approve/2` and authorize their actor; they must not set the
+  approval columns directly.

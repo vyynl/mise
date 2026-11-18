@@ -8,10 +8,11 @@ It is also a portfolio artifact: typed action boundaries, deterministic optimiza
 
 **Status.** Authentication, ingredients, recipes, planning profiles, household
 week plans, the meal planner (pool, deterministic solver, waste audit, approval
-gate, narrative), the nutrition-safety filter, the LLM boundary, and the
-router/action pipeline are implemented. The shopping list, chat surface, and
-offline shell are next (see [`mise-spec.md`](mise-spec.md) §7 for the phase plan
-and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what exists today).
+gate, narrative), the planner UI with persisted approval, the shopping list, the
+nutrition-safety filter, the LLM boundary, and the router/action pipeline are
+implemented. The chat surface and offline shell are next (see
+[`mise-spec.md`](mise-spec.md) §7 for the phase plan and
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what exists today).
 
 ## Stack
 
@@ -76,17 +77,18 @@ WebAuthn binds credentials to `WEBAUTHN_ORIGIN` (default
   `Mise.Llm.propose/2`; changeset validators and injected handlers commit. No
   model writes directly to the database, and no context builds its own provider
   call.
-- **Waste is a bug.** The planner minimizes leftover perishable partials and blocks approval until a waste panel is resolved.
+- **Waste is a bug.** The planner minimizes leftover perishable partials and blocks approval until a waste panel is resolved. Any plan edit revokes approval and refreshes the derived shopping list.
 - **No surprise nutrition.** Users who have not opted in never see calories, macros, targets, or nutrition commentary. Goals are opt-in and applied silently, so hiding nutrition never degrades a plan. Every model output and stored statement passes through `Nutrition.filter/2`; the partner-facing golden-path suite is the ship gate.
-- **Optimistic UI.** Every interaction paints immediately; the server reconciles asynchronously.
-- **Offline-first shopping.** An IndexedDB outbox with client-generated IDs replays idempotently on reconnect.
+- **A shopping list that follows the plan.** Approval generates the selected recipes' core ingredients in whole purchase units; unapproval removes the unchecked ones. Rolling and manual items are never touched.
+- **Optimistic UI.** Checkbox state changes in the socket before the write, is a compare-and-set on the stored state, and restores the previous view when a co-editor won the race. The PWA wave moves the first paint client-side.
+- **Offline-ready identifiers.** Every shopping item has a client-generatable UUID; the IndexedDB outbox and replay handler land with the PWA wave.
 
 The full specification — domain model, planner pipeline, router contracts, subsystem ownership, documentation standards, and repository hygiene policy — lives in [`mise-spec.md`](mise-spec.md).
 
 ## Repository layout
 
 ```
-lib/mise/          domain contexts (Accounts, Ingredients, Recipes, Planning, WeekPlans, Planner, Llm, Router, Nutrition)
+lib/mise/          domain contexts (Accounts, Ingredients, Recipes, Planning, WeekPlans, Planner, ShoppingList, Llm, Router, Nutrition)
 lib/mise_web/      Phoenix endpoint, router, LiveViews, components
 priv/repo/         Ecto migrations and seeds
 assets/            esbuild + Tailwind sources
@@ -101,4 +103,5 @@ docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, PLANNER, ADR
 - [`docs/NUTRITION_SAFETY.md`](docs/NUTRITION_SAFETY.md) — enforcement layers and the golden-path suite.
 - [`docs/PLANNER.md`](docs/PLANNER.md) — pool, solver, portion/batch math, waste gate, narrative.
 - [`docs/ADRs/`](docs/ADRs/) — design decisions: auth stack, planning profiles,
-  LLM boundary, nutrition safety, router/actions, meal planner.
+  LLM boundary, nutrition safety, router/actions, meal planner, planner
+  approval, shopping list.

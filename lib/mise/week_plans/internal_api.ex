@@ -41,4 +41,18 @@ defmodule Mise.WeekPlans.InternalApi do
 
   @doc "All slots complete. Does not imply the waste gate passed."
   def slots_ready?(week_plan_or_slots), do: WeekPlans.slots_ready?(week_plan_or_slots)
+
+  @doc "Whether the plan carries a persisted approval."
+  def approved?(week_plan), do: WeekPlans.approved?(week_plan)
+
+  @doc """
+  Persists approval after the caller has checked the planner's waste gate.
+
+  Use `Mise.Planner.approve/2`, not this function: it adds the perishable-waste
+  audit. This layer still refuses an incomplete plan.
+  """
+  def mark_approved(week_plan, user), do: WeekPlans.mark_approved(week_plan, user)
+
+  @doc "Clears a persisted approval. Slots are untouched."
+  def mark_unapproved(week_plan), do: WeekPlans.mark_unapproved(week_plan)
 end

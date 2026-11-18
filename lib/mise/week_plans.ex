@@ -20,6 +20,16 @@ defmodule Mise.WeekPlans do
   which slots exist. After that, every edit is local to the week: cook
   assignment, source, leftover link, batch size and `override_notes` are slot
   fields, and this context never writes planning profiles.
+
+  ## Approval
+
+  `approved_at`/`approved_by_id` record that the household asserted the plan is
+  complete. `mark_approved/2` checks slot readiness; the planner adds the
+  perishable-waste gate in `Mise.Planner.approve/2`, which is the surface the UI
+  uses. Any slot write — an edit, a planner apply, or newly generated slots —
+  clears the approval in the same transaction, because the waste audit may no
+  longer hold. The shopping list is reconciled by its own context after an
+  approval change.
   """
 
   import Ecto.Query
@@ -87,13 +97,19 @@ defmodule Mise.WeekPlans do
   Slot generation is idempotent: existing slots are left untouched, so calling
   this again after a new household member fills in a profile only adds their
   missing slots.
+
+  When it inserts slots it also clears any existing approval, because a new slot
+  has no cook or recipe and the approval is no longer true. Callers should
+  reconcile the derived shopping list (`Mise.ShoppingList.sync_for_plan/1`)
+  afterwards.
   """
   def ensure_week(%Date{} = date) do
     week_start = Week.monday(date)
 
     Repo.transaction(fn ->
       week_plan = fetch_or_create_week(week_start)
-      {:ok, _count} = generate_slots(week_plan)
+      {:ok, count} = generate_slots(week_plan)
+      week_plan = revoke_approval_after_generation(week_plan, count)
       Repo.preload(week_plan, :slots)
     end)
   end
@@ -134,6 +150,56 @@ defmodule Mise.WeekPlans do
   def delete_week_plan(%WeekPlan{} = week_plan), do: Repo.delete(week_plan)
 
   # ---------------------------------------------------------------------------
+  # Approval
+  # ---------------------------------------------------------------------------
+
+  @doc "True when the plan has been approved by a household member."
+  def approved?(%WeekPlan{approved_at: approved_at}), do: not is_nil(approved_at)
+  def approved?(_other), do: false
+
+  @doc """
+  Persists approval for `week_plan` by `user`.
+
+  This is the state write, not the whole gate. It checks slot readiness itself,
+  so a direct call can never approve an incomplete plan; the planner's waste
+  audit lives in `Mise.Planner.approve/2`, which is the surface callers should
+  use because it adds the perishable-waste gate.
+
+  Returns `{:error, {:blocked, blockers}}` when slots are missing a cook,
+  recipe or leftover source, or when the plan has no slots.
+  """
+  def mark_approved(week_plan_or_id, %Accounts.User{id: user_id}) do
+    with %WeekPlan{} = week_plan <- fetch_week_plan(week_plan_or_id),
+         %Accounts.User{} = user <- Accounts.get_user(user_id),
+         :ok <- approval_readiness(week_plan) do
+      week_plan
+      |> Ecto.Changeset.change(
+        approved_at: DateTime.utc_now() |> DateTime.truncate(:second),
+        approved_by_id: user.id
+      )
+      |> Repo.update()
+    else
+      nil -> {:error, :not_found}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  def mark_approved(_week_plan, _user), do: {:error, :forbidden}
+
+  @doc "Clears approval. Slots are untouched; the plan returns to draft."
+  def mark_unapproved(week_plan_or_id) do
+    case fetch_week_plan(week_plan_or_id) do
+      %WeekPlan{} = week_plan ->
+        week_plan
+        |> Ecto.Changeset.change(approved_at: nil, approved_by_id: nil)
+        |> Repo.update()
+
+      nil ->
+        {:error, :not_found}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # Slots
   # ---------------------------------------------------------------------------
 
@@ -158,7 +224,7 @@ defmodule Mise.WeekPlans do
     with {:ok, changeset} <- validate_leftover_link(changeset, slot),
          {:ok, changeset} <- validate_user_reference(changeset, :cook_user_id),
          {:ok, changeset} <- validate_recipe_reference(changeset, :recipe_id) do
-      Repo.update(changeset)
+      persist_slot(changeset, week_plan)
     end
   rescue
     # Foreign keys are checked in the changeset, but a row can be deleted between
@@ -235,8 +301,8 @@ defmodule Mise.WeekPlans do
 
   A planned slot needs a cook and a recipe; a leftover slot needs a producer that
   has a recipe. This is **necessary but not sufficient** for approval: the
-  planner wave must still resolve the perishable-waste audit before a plan can be
-  approved, and that gate does not exist yet.
+  planner's perishable-waste audit
+  (`Mise.Planner.approval_blockers/1`) must also be empty.
   """
   def readiness_blockers(%WeekPlan{} = week_plan) do
     week_plan |> list_slots() |> readiness_blockers()
@@ -253,6 +319,64 @@ defmodule Mise.WeekPlans do
   # ---------------------------------------------------------------------------
   # Internals
   # ---------------------------------------------------------------------------
+
+  defp fetch_week_plan(%WeekPlan{id: id}), do: get_week_plan(id)
+  defp fetch_week_plan(id) when is_integer(id), do: get_week_plan(id)
+  defp fetch_week_plan(_other), do: nil
+
+  defp approval_readiness(%WeekPlan{} = week_plan) do
+    slots = list_slots(week_plan)
+    readiness = readiness_blockers(slots)
+
+    cond do
+      slots == [] ->
+        {:error, {:blocked, [{:week_plan, :no_slots}]}}
+
+      readiness == [] ->
+        :ok
+
+      true ->
+        {:error, {:blocked, Enum.map(readiness, fn {slot, reason} -> {:slot, slot, reason} end)}}
+    end
+  end
+
+  # Approval is a claim about a specific set of slots. A successful edit makes
+  # that claim stale, so the approval is cleared in the same transaction. The
+  # caller reconciles the derived shopping list afterwards.
+  defp persist_slot(changeset, week_plan) do
+    Repo.transaction(fn -> do_persist_slot(changeset, week_plan) end)
+  end
+
+  defp do_persist_slot(changeset, week_plan) do
+    case Repo.update(changeset) do
+      {:ok, updated} ->
+        revoke_approval(week_plan)
+        updated
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
+    end
+  end
+
+  # Slot generation is a slot write path too: a newly generated slot has no cook
+  # or recipe, so an existing approval is no longer a true statement. Re-read the
+  # plan so the caller receives the cleared state.
+  defp revoke_approval_after_generation(week_plan, 0), do: week_plan
+
+  defp revoke_approval_after_generation(week_plan, count) when count > 0 do
+    revoke_approval(week_plan)
+    Repo.get!(WeekPlan, week_plan.id)
+  end
+
+  defp revoke_approval(%WeekPlan{approved_at: nil}), do: :ok
+
+  defp revoke_approval(%WeekPlan{} = week_plan) do
+    week_plan
+    |> Ecto.Changeset.change(approved_at: nil, approved_by_id: nil)
+    |> Repo.update()
+
+    :ok
+  end
 
   defp fetch_or_create_week(week_start) do
     case Repo.get_by(WeekPlan, week_start_date: week_start) do

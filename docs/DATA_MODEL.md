@@ -123,7 +123,7 @@ minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `week_plans` | `week_start_date` (unique, Monday), `notes` | One plan per household per ISO week. |
+| `week_plans` | `week_start_date` (unique, Monday), `notes`, `approved_at`, `approved_by_id` | One plan per household per ISO week. `approved_at`/`approved_by_id` are the persisted approval. |
 | `week_plan_slots` | `week_plan_id`, `date`, `slot_type`, `user_id`, `cook_user_id`, `source`, `recipe_id`, `leftover_of_slot_id`, `batch_size`, `override_notes` | Unique per `(week_plan, date, slot_type, user)`. |
 
 **Slot semantics**
@@ -158,6 +158,11 @@ minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
 8. Slot edits are authorized per slot: eater, assigned cook, or admin.
 9. A planner selection is applied atomically through
    `WeekPlans.apply_plan/2`; invalid rows roll the whole plan back.
+10. Approval is persisted on the plan (`approved_at`, `approved_by_id`) and is
+    written only after slot readiness **and** the planner waste gate are clear.
+    A household member may approve. Any successful slot update or newly
+    generated slot clears the approval in the same transaction, because the
+    audit may no longer hold.
 
 ## Planner
 
@@ -185,7 +190,41 @@ minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
    guess.
 6. Pool payloads are internal and never rendered. They use
    `Nutrition.filter_internal/1`, not the render filter.
-7. There is no persisted approval state yet; the shopping/approval wave adds it.
+7. Approval is a gate function plus persisted plan state: `Planner.approve/2`
+   requires both readiness and an empty blocking waste list, then writes
+   `week_plans.approved_at`/`approved_by_id`. A plan edit revokes it.
+
+## Shopping list
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `shopping_lists` | `name` (unique) | One active household list. Created lazily on the first write. |
+| `shopping_items` | `shopping_list_id`, `uuid` (unique), `key`, `name`, `ingredient_id`, `category`, `quantity`, `unit`, `checked`, `source`, `week_plan_id`, `created_by_id`, `checked_by_id`, `checked_at`, `notes`, `display_order` | `uuid` is client-generatable for offline replay. `key` is set only for plan-derived rows. |
+
+**Invariants**
+
+1. `source` is `plan_generated`, `rolling`, `manual` or `chat`. Only
+   `plan_generated` rows are reconciled by `sync_for_plan/1`; manual and rolling
+   items are never touched by a plan approval, edit or unapproval.
+2. A plan-generated row is keyed by `ingredient:<id>:<unit>` or
+   `raw:<name>:<unit>`, unique per `(week_plan_id, key)`. A re-sync updates
+   instead of duplicating.
+3. Requirements are summed in grams across recipes **before** purchase-unit
+   rounding, so shared ingredients buy the smallest number of whole units. A
+   purchase-unit quantity is `ceil(required_g / grams_per_unit)`; otherwise the
+   row uses grams or the recipe line's own quantity/unit. Missing amounts stay
+   nil.
+4. Pairings are `recipe_links`, not `recipe_ingredients`, so they are excluded
+   structurally. Spices are ordinary lines and are included with a quantity;
+   shopping items never store macro fields.
+5. Checked plan-generated items survive unapproval and reapproval as purchase
+   history; unchecked plan items are deleted when the plan is unapproved or
+   edited. Manual, rolling and chat items are unaffected.
+6. `uuid` is unique and generated at insert. The offline outbox will replay by
+   UUID; no outbox handler exists yet.
+7. `checked` writes are compare-and-set on the state the caller saw; a
+   concurrent change returns `:stale` and the LiveView restores its previous
+   assigns. Every write re-authorizes.
 
 ## LLM cache and router turns
 

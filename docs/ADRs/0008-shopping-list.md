@@ -1,0 +1,120 @@
+# ADR 0008 — Shopping list: a derived projection with live co-edit
+
+**Status:** Accepted (2026-11-18)
+**Context:** `mise-spec.md` §3 specifies one rolling household shopping list that
+also holds plan-generated items, grouped by category, co-edited live, with
+optimistic checkboxes. §5 makes approval the point where a week plan becomes a
+list. §8 requires cross-context writes to go through typed boundaries and every
+optimistic update to have a revert path. No shopping context existed.
+
+## Decisions
+
+### 1. `Mise.ShoppingList` owns two tables
+
+The new context owns `shopping_lists` and `shopping_items`. It reads recipes
+through `Recipes.InternalApi` and slots/approval through
+`WeekPlans.InternalApi`; it never writes another context's tables. The product
+is one household, so a single default list row is created lazily on the first
+write; reading an empty list writes nothing.
+
+**Why a list row at all?** It gives items a stable owner and leaves room for
+per-week lists later without a data migration. The current UI always resolves
+the default list.
+
+### 2. Client-generatable UUIDs now, outbox later
+
+Every item stores a unique `uuid` generated with `Ecto.UUID.generate/0` at
+insert. The integer id is the internal key; the UUID is what the offline wave
+will replay idempotently. No outbox handler exists in this wave — offline is
+explicitly out of scope — but the identifier does not need a later migration.
+
+### 3. Plan items are derived, never duplicated by hand
+
+`sync_for_plan/1` is the only plan → list path and runs after approve,
+unapprove, and any slot edit:
+
+- **approved:** desired items are built from `planned` producer slots only.
+  Each recipe's `core_ingredients` are multiplied by the slot's `batch_size`.
+  Pairings are recipe links, not ingredient lines, so they are excluded
+  structurally. Spices are ordinary core lines and are included with a quantity;
+  shopping items never store macro fields.
+- **not approved:** unchecked plan-generated items are removed; checked items
+  stay as purchase history.
+
+Plan-generated rows carry `source: :plan_generated`, `week_plan_id`, and a stable
+`key` (`ingredient:<id>:<unit>` or `raw:<name>:<unit>`). Reconciliation compares
+desired keys with existing rows:
+
+- missing key → insert;
+- existing unchecked → update name/quantity/unit/category;
+- existing checked → keep untouched (already bought);
+- existing unchecked but no longer desired → delete;
+- manual, rolling, and chat items are never read or written by this path.
+
+**Why a key rather than name matching?** A plan may be re-synced repeatedly; the
+key makes the operation idempotent and survives a recipe title or ingredient
+name edit. The unique `(week_plan_id, key)` index is the database backstop.
+
+### 4. Quantities follow the planner's purchase-unit math
+
+Requirements are summed **in grams across recipes before rounding**, so two
+recipes needing 75 g of onion buy one 150 g onion, not two. When the ingredient
+has a purchase unit, the item quantity is whole purchase units
+(`ceil(required_g / grams_per_unit)`). Otherwise the item uses grams, or the
+recipe line's own quantity and unit. An unresolved raw line becomes a `raw:`
+item with its raw text, inferred category, and line quantity. A missing amount
+stays nil; the list never guesses a weight.
+
+**Why not show the exact required grams?** The list is a buying list. Whole
+purchase units match what a shopper can actually put in the cart and match the
+waste panel's arithmetic. The audit remains the source of truth for waste;
+the list is the shopping projection of the same numbers.
+
+### 5. Live co-edit uses PubSub; optimistic checkboxes use a compare-and-set
+
+Every committed write broadcasts on `shopping:household`; each open list reloads
+on the message. The checkbox handler:
+
+1. finds the item in socket assigns and paints the new state immediately;
+2. calls `ShoppingList.toggle_item(id, user, expected_checked)`;
+3. on success reloads from the database;
+4. on `{:error, :stale}` restores the previous assigns, reloads, and explains
+   that someone else changed the item.
+
+The context's toggle is a single compare-and-set update (`WHERE id = ? AND
+checked = ?`), so a concurrent co-editor cannot be silently overwritten. Every
+handler still re-authorizes through `MiseWeb.LiveAuth`.
+
+**Limitation:** without a client hook the first paint still waits for the
+LiveView round trip; "optimistic" here means socket state changes before the
+write and is restored on rejection. The PWA wave can move the first paint
+client-side without changing the context contract.
+
+### 6. Grouping and presentation
+
+Items are grouped by the ingredient category vocabulary
+(`Mise.Ingredients.Categories`), in catalog order; within a category unchecked
+items come first, then display order, then name. The view has *To buy*, *Bought*,
+and *All* filters; plan items carry a small "from plan" badge rather than
+dominating the list.
+
+Plan-generated rows are **checked** when bought, or removed by unapproving or
+editing the week. The UI deliberately does not offer a per-row delete or category
+override for them: reconciliation is authoritative and would silently re-create
+the row or revert the category on the next sync. Manual/rolling rows keep both
+controls. A future "I already have this" action should record a dismissed key
+rather than hard-delete the derived row.
+
+## Consequences
+
+- The shopping list can be rebuilt from approval state at any time; there is no
+  second authoritative copy of the plan.
+- Checked plan items survive unapproval and reapproval as purchase history. If a
+  future wave wants "uncheck everything on a new week", that is an explicit
+  action, not a reconciliation side effect.
+- Plan deletion cascades plan-generated items (`week_plan_id` FK). Manual items
+  are unaffected.
+- The offline outbox will replay by UUID and call the same write functions; it
+  must register handlers for add/toggle/update/delete, not bypass the context.
+- No planner or recipe code learns about shopping; the UI orchestrates approval
+  and reconciliation.

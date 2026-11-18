@@ -29,6 +29,7 @@ claim is enforced and how it is tested.
 | Prompt inputs | Model prompts read `Planning.InternalApi.current_statement_text/1`, never the raw statement struct | `Planning.InternalApi` |
 | UI | Goal/metrics blocks are absent; goal fields are ignored server-side; values are not placed in assigns | `PlanningLive` and the planning templates |
 | Live updates | A flag change broadcasts on `planning:user:<id>` so idle sockets drop goal content | `Planning` + `PlanningLive` |
+| Planner page | The candidate pool is never rendered; the week summary is rendered on demand with the fresh flag, and a flag broadcast clears it | `PlanLive` + `Planner.Narrative` |
 | Cache | Nutrition mode is part of the LLM cache key | `Mise.Llm` |
 
 The prompt constraint is defense in depth. The output filter is the guarantee.
@@ -134,6 +135,10 @@ allows `core_proteins`/`salt` while the render filter still blocks them; a
 partner-facing narrative is rewritten; a blocked or failed narrative falls back
 to deterministic portion text; portions are whole numbers and unknown weights
 print “weight unknown”.
+
+`test/mise_web/live/plan_live_test.exs` adds the rendered planner page: a hidden
+viewer's summary never shows a calories sentence, an opted-in viewer sees it,
+and flipping the flag while the page is open clears the rendered summary.
 
 ## Adding a new surface
 

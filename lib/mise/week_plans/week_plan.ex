@@ -5,6 +5,11 @@ defmodule Mise.WeekPlans.WeekPlan do
   `week_start_date` is always a Monday and unique: the product is a single
   household, so two concurrent plans for the same week would only be a source of
   drift. Slots are the plan's contents.
+
+  `approved_at`/`approved_by_id` are the persisted approval: the plan was
+  asserted complete against both the readiness gate and the planner's waste
+  audit. Any slot write clears them, because an edit can invalidate the audit
+  the approval was based on.
   """
 
   use Ecto.Schema
@@ -15,6 +20,8 @@ defmodule Mise.WeekPlans.WeekPlan do
   schema "week_plans" do
     field :week_start_date, :date
     field :notes, :string
+    field :approved_at, :utc_datetime
+    field :approved_by_id, :integer
 
     # Aggregated by `Mise.WeekPlans.list_week_plans/0`; never persisted.
     field :slot_count, :integer, virtual: true, default: 0

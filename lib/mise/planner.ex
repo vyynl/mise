@@ -149,6 +149,49 @@ defmodule Mise.Planner do
   def approvable?(week_plan_or_id), do: approval_blockers(week_plan_or_id) == []
 
   @doc """
+  Persists approval for a fully ready, waste-clean plan.
+
+  This is the only surface that may write an approval. It re-reads the live
+  plan, checks **both** gates explicitly — `WeekPlans.readiness_blockers/1` and
+  the combined `approval_blockers/1` — and only then writes
+  `week_plans.approved_at`/`approved_by_id`. A blocked gate returns
+  `{:error, {:blocked, blockers}}` and writes nothing.
+
+  The caller (a LiveView or a future chat handler) still authorizes `actor`;
+  this function verifies the actor still exists but does not decide who may
+  approve. The product is one household, so any signed-in member may.
+  """
+  def approve(week_plan_or_id, %User{} = actor) do
+    with {:ok, week_plan} <- load_plan(week_plan_or_id),
+         {:ok, actor} <- authorize_user(actor),
+         :ok <- readiness_gate(week_plan),
+         [] <- approval_blockers(week_plan) do
+      WeekPlansApi.mark_approved(week_plan, actor)
+    else
+      blockers when is_list(blockers) -> {:error, {:blocked, blockers}}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  def approve(_week_plan, _actor), do: {:error, :forbidden}
+
+  @doc """
+  Clears a persisted approval, returning the plan to draft.
+
+  Slots are untouched. A blocked plan can still be unapproved; this is the
+  escape hatch when an approved plan is edited into a state the gate would now
+  refuse.
+  """
+  def unapprove(week_plan_or_id, %User{} = actor) do
+    with {:ok, week_plan} <- load_plan(week_plan_or_id),
+         {:ok, _actor} <- authorize_user(actor) do
+      WeekPlansApi.mark_unapproved(week_plan)
+    end
+  end
+
+  def unapprove(_week_plan, _actor), do: {:error, :forbidden}
+
+  @doc """
   Explicitly accepts one waste row, with a reason.
 
   Only a blocking row can be accepted; the fingerprint includes the amount, so
@@ -281,6 +324,25 @@ defmodule Mise.Planner do
 
   defp authorize_user(%User{id: id} = user) do
     if Mise.Accounts.get_user(id), do: {:ok, user}, else: {:error, :forbidden}
+  end
+
+  # Explicit readiness check before the combined gate: the approval contract
+  # names both gates, and a missing/empty plan is never approvable even though
+  # it has no per-slot blockers.
+  defp readiness_gate(week_plan) do
+    slots = WeekPlansApi.slots(week_plan)
+    readiness = WeekPlansApi.readiness_blockers(slots)
+
+    cond do
+      slots == [] ->
+        {:error, {:blocked, [{:week_plan, :no_slots}]}}
+
+      readiness == [] ->
+        :ok
+
+      true ->
+        {:error, {:blocked, Enum.map(readiness, fn {slot, reason} -> {:slot, slot, reason} end)}}
+    end
   end
 
   defp acknowledgement_fingerprint(%Waste.Entry{fingerprint: fingerprint}),

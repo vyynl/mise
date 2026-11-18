@@ -220,4 +220,93 @@ defmodule Mise.PlannerTest do
                Planner.acknowledge_waste(plan, old_fingerprint, user, "stale")
     end
   end
+
+  describe "persisted approval" do
+    test "refuses while slot readiness is incomplete", %{user: user, plan: plan} do
+      assert {:error, {:blocked, blockers}} = Planner.approve(plan, user)
+
+      assert Enum.any?(blockers, &match?({:slot, _slot, :no_cook}, &1))
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+
+    test "refuses while waste is unresolved, then persists after acknowledgement", %{
+      user: user,
+      plan: plan
+    } do
+      recipe = recipe_fixture(user, %{title: "Onion tart", servings: 1}, ["75 g onion"])
+
+      {:ok, proposal} =
+        Planner.propose(plan, pool: [candidate_fixture(recipe)], preferred_limit: 1)
+
+      {:ok, 1} = Planner.apply(plan, proposal, user)
+
+      assert {:error, {:blocked, blockers}} = Planner.approve(plan, user)
+      assert Enum.any?(blockers, &match?({:waste, _entry}, &1))
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+
+      {:ok, %{blocking: [entry]}} = Planner.audit(plan)
+      {:ok, _ack} = Planner.acknowledge_waste(plan, entry, user, "using the rest tomorrow")
+
+      assert {:ok, approved} = Planner.approve(plan, user)
+      assert approved.approved_at
+      assert approved.approved_by_id == user.id
+      assert WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+
+      assert {:ok, cleared} = Planner.unapprove(approved, user)
+      refute WeekPlans.approved?(cleared)
+    end
+
+    test "a clean plan persists approval", %{user: user, plan: plan, slot: slot} do
+      recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+
+      {:ok, _slot} =
+        WeekPlans.update_slot(WeekPlans.get_slot(slot.id), %{
+          recipe_id: recipe.id,
+          cook_user_id: user.id
+        })
+
+      assert {:ok, approved} = Planner.approve(plan, user)
+      assert approved.approved_by_id == user.id
+      assert Planner.approvable?(approved)
+    end
+
+    test "a slot edit revokes the persisted approval", %{user: user, plan: plan, slot: slot} do
+      recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+
+      {:ok, _slot} =
+        WeekPlans.update_slot(WeekPlans.get_slot(slot.id), %{
+          recipe_id: recipe.id,
+          cook_user_id: user.id
+        })
+
+      assert {:ok, _approved} = Planner.approve(plan, user)
+      assert WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+
+      {:ok, _edited} =
+        WeekPlans.update_slot(WeekPlans.get_slot(slot.id), %{override_notes: "cook earlier"})
+
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+
+    test "an empty plan is never approvable", %{user: user} do
+      empty = week_plan_fixture(%{week_start_date: week_start_fixture(3)})
+
+      assert {:error, {:blocked, [{:week_plan, :no_slots}]}} = Planner.approve(empty, user)
+    end
+
+    test "a removed actor cannot approve", %{user: user, plan: plan, slot: slot} do
+      recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+
+      {:ok, _slot} =
+        WeekPlans.update_slot(WeekPlans.get_slot(slot.id), %{
+          recipe_id: recipe.id,
+          cook_user_id: user.id
+        })
+
+      Mise.Repo.delete!(user)
+
+      assert {:error, :forbidden} = Planner.approve(plan, user)
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+  end
 end

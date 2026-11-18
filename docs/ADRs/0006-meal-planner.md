@@ -114,6 +114,9 @@ planner fills every eater's slot; a LiveView still re-authorizes its actor.
 shopping-list wave, which is what consumes an approved plan. Shipping a fake
 approval now would create a second state to migrate.
 
+**Update (ADR 0007):** persisted approval has landed on `week_plans`, with the
+planner UI and revocation on edit.
+
 ### 7. Narrative is deterministic facts plus filtered model prose
 
 The renderer builds whole portion counts and cooked weights (grams or “weight

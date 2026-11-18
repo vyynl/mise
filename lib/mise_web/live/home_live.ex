@@ -33,6 +33,10 @@ defmodule MiseWeb.HomeLive do
           <h2 class="font-semibold">Week plan</h2>
           <p class="text-sm opacity-70">Who eats what, who cooks, and this week's exceptions.</p>
         </.link>
+        <.link navigate={~p"/shopping"} class="card border border-base-300 bg-base-100 p-5">
+          <h2 class="font-semibold">Shopping list</h2>
+          <p class="text-sm opacity-70">What to buy, checked off together, plan items included.</p>
+        </.link>
         <.link
           navigate={~p"/settings/planning"}
           class="card border border-base-300 bg-base-100 p-5"
@@ -55,7 +59,7 @@ defmodule MiseWeb.HomeLive do
       </section>
 
       <p class="text-xs opacity-50">
-        The meal planner, shopping list and offline shell arrive in the next waves.
+        The chat surface and offline shell arrive in the next waves.
       </p>
     </Layouts.app>
     """
