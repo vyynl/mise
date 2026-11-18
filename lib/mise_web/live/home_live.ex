@@ -29,6 +29,17 @@ defmodule MiseWeb.HomeLive do
           <h2 class="font-semibold">Ingredients</h2>
           <p class="text-sm opacity-70">Per-100g records, purchase units, barcode scans.</p>
         </.link>
+        <.link navigate={~p"/plans"} class="card border border-base-300 bg-base-100 p-5">
+          <h2 class="font-semibold">Week plan</h2>
+          <p class="text-sm opacity-70">Who eats what, who cooks, and this week's exceptions.</p>
+        </.link>
+        <.link
+          navigate={~p"/settings/planning"}
+          class="card border border-base-300 bg-base-100 p-5"
+        >
+          <h2 class="font-semibold">Planning profile</h2>
+          <p class="text-sm opacity-70">Skill, availability, time budgets, variety, preferences.</p>
+        </.link>
         <.link navigate={~p"/settings/security"} class="card border border-base-300 bg-base-100 p-5">
           <h2 class="font-semibold">Security</h2>
           <p class="text-sm opacity-70">Passkeys, authenticator codes, connected accounts.</p>
@@ -44,7 +55,7 @@ defmodule MiseWeb.HomeLive do
       </section>
 
       <p class="text-xs opacity-50">
-        Ingredients, recipes, planning and the shopping list arrive in the next waves.
+        The meal planner, shopping list and offline shell arrive in the next waves.
       </p>
     </Layouts.app>
     """

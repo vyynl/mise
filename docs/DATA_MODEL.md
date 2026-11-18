@@ -71,3 +71,83 @@ including the ingredient catalog and barcode confirmation screen. Provider
 macros are still persisted (so an opted-in household member and the planner can
 use them), but they are never rendered to a non-opted-in user. The
 cross-cutting chat/planner filter is still to be built (`mise-spec.md` §6).
+
+## Planning
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `planning_profiles` | `user_id` (unique), `skill_level` (1–5), `availability` (JSON), `time_budget_minutes` (JSON), `leftover_preference` (`cook_own`/`eat_leftovers`), `goals_opt_in`, `goal`, `sex`, `age`, `height_cm`, `weight_kg`, `target_*` | Optional 1:1 with a user. A user without a profile takes no part in plan generation. |
+| `planning_variety_tunables` | `profile_id`, `meal_type` (unique together), `non_repeat_window_days`, `cuisine_max_per_week` (JSON), `protein_variety_min`, `soup_max_per_month`, `batch_ok` | One row per meal type; absent rows fall back to defaults. |
+| `planning_preference_statements` | `profile_id`, `body`, `source`, `approved_at`, `superseded_at` | Frozen statements. Immutable except `superseded_at`. |
+
+**Availability and budgets.** Both are JSON objects covering all seven weekdays
+(`mon`..`sun`). `availability` maps a day to a list of meals
+(`breakfast`/`lunch`/`dinner`); `time_budget_minutes` maps a day to 0–600
+minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
+
+**Invariants**
+
+1. One profile per user. Profiles are optional and never created by reading a
+   page — only by saving the profile form.
+2. `goals_opt_in` requires a goal **and** either complete body metrics
+   (`sex, age, height_cm, weight_kg`) or all four explicit targets.
+3. `Planning.macro_targets/1` returns `:disabled` (goals off), `:incomplete`
+   (no metrics or targets) or `{:ok, targets}`. It never returns zeros, and the
+   planner treats every non-`{:ok, _}` as "no macro targeting". Targets are
+   applied **silently**: `show_nutrition` gates rendering only, so a user who
+   opted into goals keeps getting macro-aware plans after hiding nutrition.
+4. Targets are derived deterministically (Mifflin-St Jeor × 1.4 activity,
+   goal-adjusted energy, protein g/kg by goal). Explicit targets win per field;
+   a single value is never guessed.
+5. Only the profile's owner can approve a statement. Approval freezes the text
+   and supersedes the previous statement in one transaction.
+6. Statements contain food preferences only. Goal and macro language is never
+   composed into one, because a frozen sentence would outlive an opt-out.
+   Goals are configured through the structured fields and applied silently; the
+   statement is not where they belong.
+   `Planning.renderable_statement/2` additionally strips the known goal clause
+   from statements approved by earlier versions when the owner no longer
+   displays nutrition, and `InternalApi.current_statement_text/1` is the reader
+   model prompts must use.
+7. Nothing in this context is rendered to a `show_nutrition: false` user: the
+   goals block is absent, goal form fields are ignored server-side, goal and
+   body-metric values are not loaded into the LiveView's assigns, and statement
+   goal language is filtered at read time.
+
+## Week plans
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `week_plans` | `week_start_date` (unique, Monday), `notes` | One plan per household per ISO week. |
+| `week_plan_slots` | `week_plan_id`, `date`, `slot_type`, `user_id`, `cook_user_id`, `source`, `recipe_id`, `leftover_of_slot_id`, `batch_size`, `override_notes` | Unique per `(week_plan, date, slot_type, user)`. |
+
+**Slot semantics**
+
+- `user_id` is the eater; `cook_user_id` is whose skill and time budget filter
+  the recipe. `recipe_id` stays nullable until the planner runs.
+- `source`: `planned` (cook it), `leftover` (reheat an earlier slot),
+  `skip` (nobody eats at home).
+- `leftover_of_slot_id` references the producing slot in the same week. It
+  models the spec's `leftover_of_meal_id` without a separate meal table.
+- `override_notes` is this week's deviation; it never writes back to a profile.
+
+**Invariants**
+
+1. `week_start_date` is a Monday and unique (`ensure_week/1` normalizes any date).
+2. A slot date must fall inside the plan's week.
+3. `skip` clears cook, recipe and leftover link; `leftover` clears the recipe;
+   `planned` clears the leftover link.
+4. A leftover slot must reference an existing slot in the same week, not
+   itself, not a later date, and not a skipped slot.
+5. Slot generation is idempotent and reads only profile availability; it inserts
+   missing `(week, date, meal, eater)` slots with no cook assigned.
+6. `readiness_blockers/1` reports planned slots without a cook or recipe, and
+   leftover slots whose producer has no recipe. It reads the already-loaded slot
+   list, so rendering the grid adds no per-slot queries. This is **necessary but
+   not sufficient** for approval: the planner wave must still resolve the
+   perishable-waste audit before a plan can be approved.
+7. Cook and recipe references are validated before the update in
+   `WeekPlans.update_slot/2`, with `foreign_key_constraint`s on the changeset as
+   the backstop; an unknown id is a form error, not a raised constraint.
+8. Slot edits are authorized per slot: eater, assigned cook, or admin.
+

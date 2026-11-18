@@ -97,6 +97,8 @@ defmodule MiseWeb.SecurityLive do
              display_name: params["display_name"],
              show_nutrition: params["show_nutrition"] == "true"
            }) do
+      Mise.Planning.broadcast_nutrition_change(updated.id)
+
       {:noreply,
        socket
        |> assign(:current_user, updated)

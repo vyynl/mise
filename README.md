@@ -6,9 +6,10 @@ Mise is a self-hosted recipe, pantry, and shopping-list manager for a small hous
 
 It is also a portfolio artifact: typed action boundaries, deterministic optimization under real constraints, a probabilistic front end with guarded writes, and an offline-first mobile experience.
 
-**Status.** Authentication, ingredients, and recipes are implemented. The
-planner, shopping list, chat router, offline shell, and nutrition filter are
-next (see [`mise-spec.md`](mise-spec.md) §7 for the phase plan and
+**Status.** Authentication, ingredients, recipes, planning profiles, and
+household week plans are implemented. The planner solver, shopping list, chat
+router, offline shell, and nutrition filter are next (see
+[`mise-spec.md`](mise-spec.md) §7 for the phase plan and
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what exists today).
 
 ## Stack
@@ -72,7 +73,7 @@ WebAuthn binds credentials to `WEBAUTHN_ORIGIN` (default
 
 - **Typed writes, probabilistic reads.** LLMs propose typed actions; deterministic validators commit. No model writes directly to the database.
 - **Waste is a bug.** The planner minimizes leftover perishable partials and blocks approval until a waste panel is resolved.
-- **No surprise nutrition.** Users who have not opted in never see calories, macros, or nutrition commentary — in UI or chat.
+- **No surprise nutrition.** Users who have not opted in never see calories, macros, targets, or nutrition commentary. Goals are opt-in and applied silently, so hiding nutrition never degrades a plan. The shared output filter and chat-facing suite land with the router wave.
 - **Optimistic UI.** Every interaction paints immediately; the server reconciles asynchronously.
 - **Offline-first shopping.** An IndexedDB outbox with client-generated IDs replays idempotently on reconnect.
 
@@ -81,7 +82,7 @@ The full specification — domain model, planner pipeline, router contracts, sub
 ## Repository layout
 
 ```
-lib/mise/          domain contexts (Accounts, Ingredients, Recipes, ...)
+lib/mise/          domain contexts (Accounts, Ingredients, Recipes, Planning, WeekPlans)
 lib/mise_web/      Phoenix endpoint, router, LiveViews, components
 priv/repo/         Ecto migrations and seeds
 assets/            esbuild + Tailwind sources
@@ -93,4 +94,4 @@ docs/              ARCHITECTURE, DATA_MODEL, API, ADRs
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — context map and data flow.
 - [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md) — tables and invariants.
 - [`docs/API.md`](docs/API.md) — public JSON-LD contract and auth boundaries.
-- [`docs/ADRs/`](docs/ADRs/) — design decisions, starting with the auth stack.
+- [`docs/ADRs/`](docs/ADRs/) — design decisions: auth stack, planning profiles.

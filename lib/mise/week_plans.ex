@@ -1,0 +1,329 @@
+defmodule Mise.WeekPlans do
+  @moduledoc """
+  Household week plans and their slots.
+
+  This context owns `week_plans` and `week_plan_slots`. Users are read through
+  `Mise.Accounts`, planning defaults through `Mise.Planning.InternalApi`, and
+  recipes by id through `Mise.Recipes.InternalApi`; it never writes those
+  tables.
+
+  ## Authorization model
+
+  A week plan is household-scoped: any signed-in member may create one and read
+  it. A single slot may be edited by its eater, its cook, or an administrator
+  (`authorize_slot_edit/2`); that covers "skip my breakfast on Friday" without
+  letting one partner silently rewrite the other's week.
+
+  ## Defaults vs. this week
+
+  Slot generation reads each user's `PlanningProfile` availability to decide
+  which slots exist. After that, every edit is local to the week: cook
+  assignment, source, leftover link, batch size and `override_notes` are slot
+  fields, and this context never writes planning profiles.
+  """
+
+  import Ecto.Query
+
+  alias Mise.Accounts
+  alias Mise.Planning.InternalApi, as: PlanningApi
+  alias Mise.Recipes.InternalApi, as: RecipesApi
+  alias Mise.Repo
+  alias Mise.Week
+  alias Mise.WeekPlans.{Slot, WeekPlan}
+
+  # ---------------------------------------------------------------------------
+  # Week plans
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Week plans with slot counts, newest week first.
+
+  Counts are aggregated in SQL: the index must not load every slot of every plan.
+  """
+  def list_week_plans do
+    WeekPlan
+    |> join(:left, [w], s in assoc(w, :slots))
+    |> group_by([w], w.id)
+    |> order_by([w], desc: w.week_start_date)
+    |> select([w, s], %{
+      w
+      | slot_count: count(s.id),
+        unassigned_count:
+          type(
+            coalesce(
+              sum(
+                fragment(
+                  "CASE WHEN ? = 'planned' AND ? IS NULL THEN 1 ELSE 0 END",
+                  s.source,
+                  s.cook_user_id
+                )
+              ),
+              0
+            ),
+            :integer
+          )
+    })
+    |> Repo.all()
+  end
+
+  def get_week_plan(id) when is_integer(id) do
+    WeekPlan |> Repo.get(id) |> Repo.preload(:slots)
+  end
+
+  def get_week_plan(_), do: nil
+
+  def get_week_plan_by_week_start(%Date{} = date) do
+    Repo.get_by(WeekPlan, week_start_date: date)
+  end
+
+  def create_week_plan(attrs) do
+    %WeekPlan{} |> WeekPlan.changeset(attrs) |> Repo.insert()
+  end
+
+  @doc """
+  Returns the plan for the given date's ISO week, creating it and generating
+  slots from every profile's default availability on first use.
+
+  Slot generation is idempotent: existing slots are left untouched, so calling
+  this again after a new household member fills in a profile only adds their
+  missing slots.
+  """
+  def ensure_week(%Date{} = date) do
+    week_start = Week.monday(date)
+
+    Repo.transaction(fn ->
+      week_plan = fetch_or_create_week(week_start)
+      {:ok, _count} = generate_slots(week_plan)
+      Repo.preload(week_plan, :slots)
+    end)
+  end
+
+  def ensure_week(_date), do: {:error, :invalid_date}
+
+  @doc """
+  Inserts the missing slots implied by each profile's default availability.
+
+  Cooks are intentionally left unassigned; the planner (or the household)
+  assigns them, and `readiness_blockers/1` reports what is still missing.
+  """
+  def generate_slots(%WeekPlan{} = week_plan) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    rows =
+      for profile <- PlanningApi.list_profiles(),
+          date <- Week.dates(week_plan.week_start_date),
+          slot_type <- Week.slot_types(),
+          PlanningApi.available?(profile, date, slot_type) do
+        %{
+          week_plan_id: week_plan.id,
+          date: date,
+          slot_type: slot_type,
+          user_id: profile.user_id,
+          source: :planned,
+          batch_size: 1,
+          inserted_at: now,
+          updated_at: now
+        }
+      end
+
+    case Repo.insert_all(Slot, rows, on_conflict: :nothing) do
+      {count, _} -> {:ok, count}
+    end
+  end
+
+  def delete_week_plan(%WeekPlan{} = week_plan), do: Repo.delete(week_plan)
+
+  # ---------------------------------------------------------------------------
+  # Slots
+  # ---------------------------------------------------------------------------
+
+  def get_slot(id) when is_integer(id), do: Repo.get(Slot, id)
+  def get_slot(_), do: nil
+
+  @doc """
+  Slots in the plan. Eaters and cooks are user ids; resolve names through
+  `Mise.Accounts` rather than preloading another context's table.
+  """
+  def list_slots(%WeekPlan{id: week_plan_id}) do
+    Slot
+    |> where([s], s.week_plan_id == ^week_plan_id)
+    |> order_by([s], asc: s.date, asc: s.slot_type, asc: s.user_id)
+    |> Repo.all()
+  end
+
+  def update_slot(%Slot{} = slot, attrs) do
+    week_plan = Repo.get!(WeekPlan, slot.week_plan_id)
+    changeset = Slot.changeset(slot, attrs, week_plan.week_start_date)
+
+    with {:ok, changeset} <- validate_leftover_link(changeset, slot),
+         {:ok, changeset} <- validate_user_reference(changeset, :cook_user_id),
+         {:ok, changeset} <- validate_recipe_reference(changeset, :recipe_id) do
+      Repo.update(changeset)
+    end
+  rescue
+    # Foreign keys are checked in the changeset, but a row can be deleted between
+    # that check and the update. Never crash the LiveView over it.
+    Ecto.ConstraintError -> {:error, :stale_reference}
+  end
+
+  def assign_cook(%Slot{} = slot, user_id), do: update_slot(slot, %{cook_user_id: user_id})
+
+  def assign_recipe(%Slot{} = slot, recipe_id),
+    do: update_slot(slot, %{recipe_id: recipe_id, source: :planned})
+
+  @doc """
+  Whether `user` may edit `slot`: the eater, the assigned cook, or an admin.
+  """
+  def authorize_slot_edit(%Slot{} = slot, %Accounts.User{} = user) do
+    cond do
+      user.id == slot.user_id -> :ok
+      not is_nil(slot.cook_user_id) and user.id == slot.cook_user_id -> :ok
+      Accounts.admin?(user) -> :ok
+      true -> {:error, :forbidden}
+    end
+  end
+
+  def authorize_slot_edit(_slot, _user), do: {:error, :forbidden}
+
+  @doc """
+  Slot-completeness problems, as `{slot, reason}` pairs.
+
+  A planned slot needs a cook and a recipe; a leftover slot needs a producer that
+  has a recipe. This is **necessary but not sufficient** for approval: the
+  planner wave must still resolve the perishable-waste audit before a plan can be
+  approved, and that gate does not exist yet.
+  """
+  def readiness_blockers(%WeekPlan{} = week_plan) do
+    week_plan |> list_slots() |> readiness_blockers()
+  end
+
+  def readiness_blockers(slots) when is_list(slots) do
+    by_id = Map.new(slots, &{&1.id, &1})
+    Enum.flat_map(slots, &slot_blockers(&1, by_id))
+  end
+
+  @doc "True when every slot is complete. Does not imply the waste gate passed."
+  def slots_ready?(week_plan_or_slots), do: readiness_blockers(week_plan_or_slots) == []
+
+  # ---------------------------------------------------------------------------
+  # Internals
+  # ---------------------------------------------------------------------------
+
+  defp fetch_or_create_week(week_start) do
+    case Repo.get_by(WeekPlan, week_start_date: week_start) do
+      nil ->
+        case create_week_plan(%{week_start_date: week_start}) do
+          {:ok, created} -> created
+          {:error, changeset} -> Repo.rollback(changeset)
+        end
+
+      existing ->
+        existing
+    end
+  end
+
+  defp slot_blockers(%Slot{source: :skip}, _by_id), do: []
+
+  defp slot_blockers(%Slot{source: :planned} = slot, _by_id) do
+    []
+    |> add_blocker(slot, is_nil(slot.cook_user_id), :no_cook)
+    |> add_blocker(slot, is_nil(slot.recipe_id), :no_recipe)
+  end
+
+  defp slot_blockers(%Slot{source: :leftover} = slot, by_id) do
+    producer = Map.get(by_id, slot.leftover_of_slot_id)
+
+    cond do
+      is_nil(producer) -> [{slot, :no_leftover_source}]
+      is_nil(producer.recipe_id) -> [{slot, :leftover_source_without_recipe}]
+      true -> []
+    end
+  end
+
+  defp add_blocker(blockers, _slot, false, _reason), do: blockers
+  defp add_blocker(blockers, slot, true, reason), do: blockers ++ [{slot, reason}]
+
+  defp validate_user_reference(changeset, field) do
+    case Ecto.Changeset.get_field(changeset, field) do
+      nil ->
+        {:ok, changeset}
+
+      user_id ->
+        if Accounts.get_user(user_id) do
+          {:ok, changeset}
+        else
+          {:error, Ecto.Changeset.add_error(changeset, field, "is not a household member")}
+        end
+    end
+  end
+
+  defp validate_recipe_reference(changeset, field) do
+    case Ecto.Changeset.get_field(changeset, field) do
+      nil ->
+        {:ok, changeset}
+
+      recipe_id ->
+        if RecipesApi.get_recipe(recipe_id) do
+          {:ok, changeset}
+        else
+          {:error, Ecto.Changeset.add_error(changeset, field, "does not exist")}
+        end
+    end
+  end
+
+  defp validate_leftover_link(changeset, %Slot{} = slot) do
+    if Ecto.Changeset.get_field(changeset, :source) == :leftover do
+      case Ecto.Changeset.get_field(changeset, :leftover_of_slot_id) do
+        nil ->
+          # The changeset already reports the missing required target.
+          {:ok, changeset}
+
+        target_id ->
+          check_leftover_target(changeset, slot, Repo.get(Slot, target_id))
+      end
+    else
+      {:ok, changeset}
+    end
+  end
+
+  defp check_leftover_target(changeset, _slot, nil) do
+    {:error, Ecto.Changeset.add_error(changeset, :leftover_of_slot_id, "does not exist")}
+  end
+
+  defp check_leftover_target(changeset, slot, %Slot{} = target) do
+    slot_date = Ecto.Changeset.get_field(changeset, :date)
+
+    cond do
+      target.id == slot.id ->
+        {:error,
+         Ecto.Changeset.add_error(changeset, :leftover_of_slot_id, "cannot point at itself")}
+
+      target.week_plan_id != slot.week_plan_id ->
+        {:error,
+         Ecto.Changeset.add_error(
+           changeset,
+           :leftover_of_slot_id,
+           "must come from the same week"
+         )}
+
+      Date.compare(target.date, slot_date) == :gt ->
+        {:error,
+         Ecto.Changeset.add_error(
+           changeset,
+           :leftover_of_slot_id,
+           "must not be after the leftover meal"
+         )}
+
+      target.source == :skip ->
+        {:error,
+         Ecto.Changeset.add_error(
+           changeset,
+           :leftover_of_slot_id,
+           "cannot come from a skipped slot"
+         )}
+
+      true ->
+        {:ok, changeset}
+    end
+  end
+end

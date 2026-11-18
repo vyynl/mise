@@ -74,6 +74,9 @@ defmodule MiseWeb.Router do
     live "/ingredients/scan", BarcodeLive, :scan
     live "/recipes", RecipesLive, :index
     live "/recipes/import", RecipeImportLive, :import
+    live "/plans", PlansLive, :index
+    live "/plans/:week_start", PlanLive, :show
+    live "/settings/planning", PlanningLive, :edit
 
     delete "/logout", SessionController, :delete
 

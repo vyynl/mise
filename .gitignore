@@ -26,11 +26,13 @@ config/runtime.secret.exs
 **/credentials/
 *.secrets.*
 
-# Token / API-key shaped filenames are ignored unless explicitly templated
+# Token / API-key shaped filenames are ignored unless explicitly templated.
+# Source modules named after tokens are code, not credentials.
 *token*
 *apikey*
 *api_key*
 !*.example
+!lib/**/*token*.ex
 
 # --- Databases, backups, dumps ---------------------------------------------
 *.db

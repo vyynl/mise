@@ -61,6 +61,28 @@ defmodule Mise.Recipes do
   def get_recipe_by_slug(slug) when is_binary(slug), do: Repo.get_by(Recipe, slug: slug)
   def get_recipe_by_slug(_), do: nil
 
+  @doc """
+  Recipes by id as a `%{id => recipe}` map.
+
+  Used by the week-plan grid (and later the planner) to render titles without
+  an N+1 query. Unknown ids are simply absent.
+  """
+  def list_recipes_by_ids(ids) when is_list(ids) do
+    ids
+    |> Enum.filter(&is_integer/1)
+    |> Enum.uniq()
+    |> case do
+      [] ->
+        %{}
+
+      ids ->
+        Recipe
+        |> where([r], r.id in ^ids)
+        |> Repo.all()
+        |> Map.new(fn recipe -> {recipe.id, recipe} end)
+    end
+  end
+
   @doc "Loads a recipe with the associations needed by detail/public pages."
   def get_recipe_by_slug!(slug) do
     Recipe

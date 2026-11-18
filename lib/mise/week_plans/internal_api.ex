@@ -1,0 +1,34 @@
+defmodule Mise.WeekPlans.InternalApi do
+  @moduledoc """
+  Typed boundary for the meal planner and shopping list.
+
+  The planner reads slots, assigns a recipe to a slot, and asks whether every
+  slot is complete. It never writes the tables directly. Slot readiness is not
+  approval: the waste audit gate belongs to the planner wave.
+  """
+
+  alias Mise.WeekPlans
+
+  def get_week_plan(id), do: WeekPlans.get_week_plan(id)
+  def get_week_plan_by_week_start(date), do: WeekPlans.get_week_plan_by_week_start(date)
+
+  def slots(week_plan), do: WeekPlans.list_slots(week_plan)
+  def get_slot(id), do: WeekPlans.get_slot(id)
+
+  @doc "Attaches a recipe to a slot and marks it `planned`."
+  def assign_recipe(slot, recipe_id), do: WeekPlans.assign_recipe(slot, recipe_id)
+
+  @doc "Assigns the cook whose skill and time budget filter candidates."
+  def assign_cook(slot, user_id), do: WeekPlans.assign_cook(slot, user_id)
+
+  @doc """
+  Slot-completeness problems as `{slot, reason}` pairs.
+
+  Necessary but **not sufficient** for approval: the meal planner must also
+  resolve the perishable-waste audit, which this context does not model yet.
+  """
+  def readiness_blockers(week_plan), do: WeekPlans.readiness_blockers(week_plan)
+
+  @doc "All slots complete. Does not imply the waste gate passed."
+  def slots_ready?(week_plan_or_slots), do: WeekPlans.slots_ready?(week_plan_or_slots)
+end

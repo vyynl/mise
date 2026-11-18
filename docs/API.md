@@ -102,9 +102,34 @@ exists.
 | `/` | Signed-in landing page. |
 | `/ingredients`, `/ingredients/scan` | Catalog curation and barcode confirmation. |
 | `/recipes`, `/recipes/import` | Recipe catalog, manual creation, URL import review. |
+| `/plans` | Week-plan list and "start a week". |
+| `/plans/:week_start` | Slot grid for one ISO week (any date resolves to its Monday). |
+| `/settings/planning` | Planning profile and preference-statement capture. |
 | `/settings/security` | Passkeys, TOTP enrolment, OAuth identities, profile (`show_nutrition`). |
 | `/admin/users` | Admin-only provisioning, roles, nutrition flag, setup links. |
 
 Nutrition fields are hidden throughout the UI when the signed-in user has
 `show_nutrition: false`. Imported provider macros are still stored for planning;
 they are never rendered to that user.
+
+### Planning and week plans
+
+- Profile fields: skill (1–5), per-weekday meal availability, per-weekday
+  cooking time budget, leftover preference, and per-meal-type variety tunables
+  (repeat window, protein variety, cuisine caps, soup cap, batch cooking).
+- Goals are opt-in per user and applied silently. The goals block is only
+  rendered for `show_nutrition: true`, but `Planning.macro_targets/1` keeps
+  producing targets after the flag is turned off, so hiding nutrition never
+  degrades the plan.
+- Composing a preference statement writes nothing. The statement is frozen only
+  by the owning user's explicit *Approve & freeze*, and the previous statement
+  is superseded in the same transaction. Statements describe food preferences
+  only; goal language is never composed into them, and a stored clause from an
+  earlier version is filtered out at read time if nutrition display is off.
+- Week plans are ISO weeks. Starting a week generates slots from each profile's
+  availability; cooks are assigned per slot. A slot is editable by its eater,
+  its cook, or an admin, and every submit re-authorizes.
+- Slot readiness is reported for planned slots without a cook or recipe, and
+  leftover slots whose producer has no recipe. Readiness is necessary but not
+  sufficient: the meal planner must still resolve the perishable-waste audit
+  before approval, and that gate ships with the planner wave.

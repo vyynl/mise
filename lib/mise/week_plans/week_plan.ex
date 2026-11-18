@@ -1,0 +1,49 @@
+defmodule Mise.WeekPlans.WeekPlan do
+  @moduledoc """
+  One planned week for the household.
+
+  `week_start_date` is always a Monday and unique: the product is a single
+  household, so two concurrent plans for the same week would only be a source of
+  drift. Slots are the plan's contents.
+  """
+
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  alias Mise.Week
+
+  schema "week_plans" do
+    field :week_start_date, :date
+    field :notes, :string
+
+    # Aggregated by `Mise.WeekPlans.list_week_plans/0`; never persisted.
+    field :slot_count, :integer, virtual: true, default: 0
+    field :unassigned_count, :integer, virtual: true, default: 0
+
+    has_many :slots, Mise.WeekPlans.Slot, foreign_key: :week_plan_id
+
+    timestamps(type: :utc_datetime)
+  end
+
+  def changeset(week_plan, attrs) do
+    week_plan
+    |> cast(attrs, [:week_start_date, :notes])
+    |> validate_required([:week_start_date])
+    |> validate_monday()
+    |> unique_constraint(:week_start_date)
+  end
+
+  defp validate_monday(changeset) do
+    case get_field(changeset, :week_start_date) do
+      %Date{} = date ->
+        if Week.monday?(date) do
+          changeset
+        else
+          add_error(changeset, :week_start_date, "must be a Monday")
+        end
+
+      _ ->
+        changeset
+    end
+  end
+end

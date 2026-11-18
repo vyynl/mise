@@ -1,7 +1,8 @@
 # Architecture
 
-**Status:** Auth, Ingredients and Recipes foundations are implemented. Planning,
-shopping list, router/LLM and PWA remain (see `mise-spec.md` §7).
+**Status:** Auth, Ingredients, Recipes, planning profiles and week plans are
+implemented. The planner solver, shopping list, router/LLM, nutrition filter and
+PWA remain (see `mise-spec.md` §7).
 
 Mise is a Phoenix 1.8 / LiveView / Ecto / SQLite application. Domain code is
 split into contexts that own their tables; cross-context writes go through
@@ -14,6 +15,8 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Accounts` | `users`, `passkeys`, `identities`, `user_tokens` | Public read/session API; `MiseWeb.UserAuth` and `MiseWeb.Auth` consume it |
 | `Mise.Ingredients` | `ingredients` | `Mise.Ingredients.InternalApi` for recipes/planner |
 | `Mise.Recipes` | `recipes`, `recipe_ingredients`, `recipe_links` | `Mise.Recipes.InternalApi` for planner/shopping |
+| `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements` | `Mise.Planning.InternalApi` (reads) for planner |
+| `Mise.WeekPlans` | `week_plans`, `week_plan_slots` | `Mise.WeekPlans.InternalApi` for planner/shopping |
 | `Mise` (web) | — | Controllers, LiveViews, plugs; no direct table writes |
 
 `Mise.Repo` is shared infrastructure, not a boundary. A context must not query
@@ -103,6 +106,52 @@ rate-limiting plug and only define GET routes. `public` controls whether a
 recipe is listed in `/browse`; every recipe still has a public URL at
 `/r/:slug`, as the spec requires.
 
+## Planning inputs
+
+```
+profile form ──▶ Mise.Planning ──▶ planning_profiles
+                                  planning_variety_tunables
+draft statement ──(explicit approve)──▶ planning_preference_statements
+
+availability ──▶ Mise.WeekPlans.ensure_week/1 ──▶ week_plans + slots
+                                                        │
+                                          slot edits (cook, source,
+                                          leftover, notes) stay per-week
+```
+
+- **A profile is optional.** The planner reads skill level, per-weekday
+  availability, per-weekday time budget and per-meal-type variety tunables
+  through `Mise.Planning.InternalApi`. A user without a profile is simply not
+  planned for.
+- **Cook assignment is the filter switch.** A slot names its eater and its cook;
+  the cook's profile decides which recipes are eligible (skill and time budget).
+  Slots are generated from availability with no cook assigned, and
+  `WeekPlans.readiness_blockers/1` reports what is still missing. Readiness is
+  necessary but not sufficient: the waste audit gate arrives with the planner.
+- **Preference capture is approval-only.** The draft is composed
+  deterministically from the profile (`PreferenceCapture.compose/2`) and kept in
+  the LiveView. Only the owner's explicit approval writes a statement; approval
+  supersedes the previous one atomically.
+- **Goals are opt-in and applied silently.** `Planning.macro_targets/1` produces
+  targets whenever the profile opted into goals; `show_nutrition` only controls
+  what is rendered. The goals block is absent for users who hide nutrition, goal
+  form fields are ignored rather than trusted, and frozen statements are
+  filtered at read time so an older goal clause cannot outlive an opt-out. A
+  user who hides nutrition keeps getting macro-aware plans without seeing any
+  macro content. A display-flag change is broadcast on
+  `planning:user:<id>`, so an open planning screen drops goal content
+  immediately instead of waiting for the next event. The planner wave adds the
+  shared `Nutrition.filter/2` layer and the narrative renderer; model prompts
+  use `Planning.InternalApi.current_statement_text/1`, never the raw struct.
+- **Per-week overrides never mutate defaults.** `override_notes`, source, cook
+  and batch size live on the slot. `Mise.WeekPlans` never writes
+  `planning_profiles`.
+- **Authorization.** Any signed-in member can create and read a week plan; a
+  slot may be edited by its eater, its cook, or an admin. Every LiveView write
+  handler re-authorizes against the database (`MiseWeb.LiveAuth`).
+
+See [`ADRs/0002-planning-profiles.md`](ADRs/0002-planning-profiles.md).
+
 ## Known limitations / follow-ups
 
 - Setup links are redeemed by GET. Mail-gateway link prefetchers could burn a
@@ -129,4 +178,4 @@ a follow-up when imports become long-running. Queues (`default`, `recipes`,
 
 Planner solver and waste audit, shopping list/co-presence, PWA offline outbox,
 router/LLM arm, nutrition filter, deployment hardening, and the documentation
-set listed in `mise-spec.md` §9 beyond the three documents here.
+set listed in `mise-spec.md` §9 beyond the four documents here and the two ADRs.

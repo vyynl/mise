@@ -1,0 +1,270 @@
+defmodule Mise.WeekPlansTest do
+  use Mise.DataCase, async: false
+
+  import Mise.AccountsFixtures
+  import Mise.PlanningFixtures
+
+  alias Mise.Recipes
+  alias Mise.Week
+  alias Mise.WeekPlans
+
+  setup do
+    %{user: user_fixture()}
+  end
+
+  describe "week plans" do
+    test "requires a Monday", %{user: _user} do
+      tuesday = Date.add(week_start_fixture(1), 1)
+
+      assert {:error, changeset} =
+               WeekPlans.create_week_plan(%{week_start_date: tuesday})
+
+      assert errors_on(changeset).week_start_date
+    end
+
+    test "is unique per week start", %{user: _user} do
+      week_start = week_start_fixture(1)
+      assert {:ok, _plan} = WeekPlans.create_week_plan(%{week_start_date: week_start})
+      assert {:error, changeset} = WeekPlans.create_week_plan(%{week_start_date: week_start})
+      assert errors_on(changeset).week_start_date
+    end
+
+    test "ensure_week normalizes any date to its Monday and is idempotent", %{user: user} do
+      profile_fixture(user, %{availability: availability(%{"mon" => ["dinner"]})})
+
+      monday = week_start_fixture(1)
+      wednesday = Date.add(monday, 2)
+
+      assert {:ok, plan} = WeekPlans.ensure_week(wednesday)
+      assert plan.week_start_date == monday
+      assert length(plan.slots) == 1
+
+      assert {:ok, again} = WeekPlans.ensure_week(Date.add(monday, 5))
+      assert again.id == plan.id
+      assert length(WeekPlans.list_slots(again)) == 1
+    end
+
+    test "generates one slot per available meal and skips users without profiles", %{
+      user: user
+    } do
+      profile_fixture(user, %{
+        availability: availability(%{"mon" => ["dinner"], "tue" => ["lunch"]})
+      })
+
+      _unprofiled = user_fixture()
+
+      assert {:ok, plan} = WeekPlans.ensure_week(week_start_fixture(1))
+      slots = WeekPlans.list_slots(plan)
+
+      assert length(slots) == 2
+      assert Enum.all?(slots, &(&1.user_id == user.id))
+      assert Enum.all?(slots, &(&1.source == :planned))
+      assert Enum.all?(slots, &is_nil(&1.cook_user_id))
+
+      dates = Enum.map(slots, & &1.date)
+      assert Week.date_for(plan.week_start_date, "mon") in dates
+      assert Week.date_for(plan.week_start_date, "tue") in dates
+    end
+
+    test "adding a profile later adds only the missing slots", %{user: user} do
+      monday = week_start_fixture(1)
+      profile_fixture(user, %{availability: availability(%{"mon" => ["dinner"]})})
+      assert {:ok, plan} = WeekPlans.ensure_week(monday)
+
+      partner = user_fixture()
+      profile_fixture(partner, %{availability: availability(%{"mon" => ["dinner"]})})
+
+      assert {:ok, reloaded} = WeekPlans.ensure_week(monday)
+      assert reloaded.id == plan.id
+      assert length(WeekPlans.list_slots(reloaded)) == 2
+    end
+  end
+
+  describe "slots" do
+    setup %{user: user} do
+      week_plan = week_plan_fixture()
+      %{week_plan: week_plan, user: user}
+    end
+
+    test "must fall inside the plan's week", %{week_plan: plan, user: user} do
+      slot = slot_fixture(plan, user)
+      outside = Date.add(plan.week_start_date, 7)
+
+      assert {:error, changeset} = WeekPlans.update_slot(slot, %{date: outside})
+      assert errors_on(changeset).date
+    end
+
+    test "skip clears the cook, recipe and leftover link", %{week_plan: plan, user: user} do
+      {:ok, recipe} = Recipes.create_recipe(%{title: "Soup", servings: 2}, user)
+      slot = slot_fixture(plan, user)
+
+      {:ok, assigned} =
+        WeekPlans.update_slot(slot, %{cook_user_id: user.id, recipe_id: recipe.id})
+
+      assert assigned.cook_user_id == user.id
+      assert assigned.recipe_id == recipe.id
+
+      assert {:ok, skipped} = WeekPlans.update_slot(assigned, %{source: :skip})
+      assert skipped.source == :skip
+      assert is_nil(skipped.cook_user_id)
+      assert is_nil(skipped.recipe_id)
+      assert is_nil(skipped.leftover_of_slot_id)
+    end
+
+    test "leftover requires a source slot", %{week_plan: plan, user: user} do
+      slot = slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 1)})
+
+      assert {:error, changeset} = WeekPlans.update_slot(slot, %{source: :leftover})
+      assert errors_on(changeset).leftover_of_slot_id
+    end
+
+    test "leftover points at an earlier slot in the same week", %{week_plan: plan, user: user} do
+      producer = slot_fixture(plan, user)
+
+      lunch =
+        slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 1), slot_type: :lunch})
+
+      assert {:ok, leftover} =
+               WeekPlans.update_slot(lunch, %{
+                 source: :leftover,
+                 leftover_of_slot_id: producer.id,
+                 batch_size: 2
+               })
+
+      assert leftover.leftover_of_slot_id == producer.id
+      assert leftover.batch_size == 2
+    end
+
+    test "leftover cannot point at itself, the future, or another week", %{
+      week_plan: plan,
+      user: user
+    } do
+      slot = slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 2)})
+      later = slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 3)})
+      other_plan = week_plan_fixture(%{week_start_date: week_start_fixture(2)})
+
+      other_user = user_fixture()
+      foreign = slot_fixture(other_plan, other_user, %{date: other_plan.week_start_date})
+
+      assert {:error, changeset} =
+               WeekPlans.update_slot(slot, %{
+                 source: :leftover,
+                 leftover_of_slot_id: slot.id
+               })
+
+      assert errors_on(changeset).leftover_of_slot_id
+
+      assert {:error, changeset} =
+               WeekPlans.update_slot(slot, %{
+                 source: :leftover,
+                 leftover_of_slot_id: later.id
+               })
+
+      assert errors_on(changeset).leftover_of_slot_id
+
+      assert {:error, changeset} =
+               WeekPlans.update_slot(slot, %{
+                 source: :leftover,
+                 leftover_of_slot_id: foreign.id
+               })
+
+      assert errors_on(changeset).leftover_of_slot_id
+    end
+
+    test "leftover cannot come from a skipped slot", %{week_plan: plan, user: user} do
+      producer = slot_fixture(plan, user)
+      {:ok, skipped} = WeekPlans.update_slot(producer, %{source: :skip})
+      lunch = slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 1)})
+
+      assert {:error, changeset} =
+               WeekPlans.update_slot(lunch, %{source: :leftover, leftover_of_slot_id: skipped.id})
+
+      assert errors_on(changeset).leftover_of_slot_id
+    end
+
+    test "a per-week override never mutates profile defaults", %{week_plan: plan, user: user} do
+      profile =
+        profile_fixture(user, %{availability: availability(%{"mon" => ["dinner"]})})
+
+      slot = slot_fixture(plan, user)
+
+      assert {:ok, updated} =
+               WeekPlans.update_slot(slot, %{
+                 override_notes: "eating out, skip the cook",
+                 cook_user_id: user.id
+               })
+
+      assert updated.override_notes == "eating out, skip the cook"
+
+      reloaded = Mise.Planning.get_profile(profile.id)
+      assert reloaded.availability["mon"] == ["dinner"]
+    end
+
+    test "readiness_blockers lists missing cooks and recipes", %{week_plan: plan, user: user} do
+      {:ok, recipe} = Recipes.create_recipe(%{title: "Soup", servings: 2}, user)
+      slot = slot_fixture(plan, user)
+
+      reasons =
+        plan
+        |> WeekPlans.readiness_blockers()
+        |> Enum.map(&elem(&1, 1))
+
+      assert :no_cook in reasons
+      assert :no_recipe in reasons
+      refute WeekPlans.slots_ready?(plan)
+
+      {:ok, _assigned} = WeekPlans.assign_cook(slot, user.id)
+      {:ok, _cooked} = WeekPlans.assign_recipe(slot, recipe.id)
+
+      assert WeekPlans.readiness_blockers(plan) == []
+      assert WeekPlans.slots_ready?(plan)
+    end
+
+    test "rejects an unknown cook or recipe without raising", %{week_plan: plan, user: user} do
+      slot = slot_fixture(plan, user)
+
+      assert {:error, changeset} = WeekPlans.update_slot(slot, %{cook_user_id: 999_999})
+      assert errors_on(changeset).cook_user_id
+
+      assert {:error, changeset} = WeekPlans.update_slot(slot, %{recipe_id: 999_999})
+      assert errors_on(changeset).recipe_id
+    end
+
+    test "the week list aggregates slot counts without loading slots", %{
+      week_plan: plan,
+      user: user
+    } do
+      profile =
+        profile_fixture(user, %{availability: availability(%{"mon" => ["dinner"]})})
+
+      _ = profile
+      {:ok, generated} = WeekPlans.ensure_week(week_start_fixture(3))
+
+      summary = Enum.find(WeekPlans.list_week_plans(), &(&1.id == generated.id))
+      assert summary.slot_count == 1
+      assert summary.unassigned_count == 1
+
+      [slot] = WeekPlans.list_slots(generated)
+      {:ok, _} = WeekPlans.assign_cook(slot, user.id)
+
+      updated = Enum.find(WeekPlans.list_week_plans(), &(&1.id == generated.id))
+      assert updated.unassigned_count == 0
+
+      # The setup plan is untouched.
+      assert Enum.find(WeekPlans.list_week_plans(), &(&1.id == plan.id)).slot_count == 0
+    end
+
+    test "authorizes the eater, the cook, and an admin", %{week_plan: plan, user: eater} do
+      slot = slot_fixture(plan, eater)
+      partner = user_fixture()
+      admin = admin_fixture()
+
+      assert :ok = WeekPlans.authorize_slot_edit(slot, eater)
+      assert {:error, :forbidden} = WeekPlans.authorize_slot_edit(slot, partner)
+
+      {:ok, cooked} = WeekPlans.update_slot(slot, %{cook_user_id: partner.id})
+      assert :ok = WeekPlans.authorize_slot_edit(cooked, partner)
+      assert :ok = WeekPlans.authorize_slot_edit(cooked, admin)
+    end
+  end
+end

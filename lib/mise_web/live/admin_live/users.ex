@@ -54,7 +54,9 @@ defmodule MiseWeb.AdminLive.Users do
          {:ok, target} <- fetch_user(id),
          :ok <- prevent_self_demotion(admin, target, params["role"]) do
       case Accounts.update_user_admin(target, update_attrs(params)) do
-        {:ok, _user} ->
+        {:ok, updated} ->
+          Mise.Planning.broadcast_nutrition_change(updated.id)
+
           {:noreply,
            socket
            |> load_users()
