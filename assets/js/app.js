@@ -116,6 +116,103 @@ window.addEventListener("phx:slot-saved", () => {
   document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close())
 })
 
+// Flash countdowns: auto-dismiss after the bar drains, pause while hovered or
+// focused, and clear the server flash so a re-render cannot bring it back.
+const flashStates = new WeakMap()
+
+const flashDuration = (el) => {
+  const value = Number.parseInt(el.dataset.flashDuration || "6000", 10)
+  return Number.isFinite(value) ? Math.max(value, 1000) : 6000
+}
+
+const createFlashState = (el) => {
+  let remaining = flashDuration(el)
+  let startedAt = 0
+  let timer = null
+  const bar = el.querySelector(".flash-progress")
+
+  const clear = () => {
+    if (timer) clearTimeout(timer)
+    timer = null
+  }
+
+  const dismiss = () => {
+    clear()
+    flashStates.delete(el)
+    const close = el.querySelector("button[aria-label]")
+    if (el.closest("[data-phx-main]") && close) {
+      close.click()
+    } else {
+      el.hidden = true
+    }
+  }
+
+  const schedule = () => {
+    startedAt = Date.now()
+    timer = setTimeout(dismiss, remaining)
+  }
+
+  const pause = () => {
+    if (!timer) return
+    clear()
+    remaining = Math.max(remaining - (Date.now() - startedAt), 0)
+    if (bar) bar.style.animationPlayState = "paused"
+  }
+
+  const resume = () => {
+    if (timer || remaining <= 0) return
+    if (bar) bar.style.animationPlayState = "running"
+    schedule()
+  }
+
+  const reset = () => {
+    clear()
+    remaining = flashDuration(el)
+    if (bar) {
+      bar.style.animation = "none"
+      void bar.offsetWidth
+      bar.style.animation = ""
+      bar.style.animationPlayState = "running"
+    }
+    schedule()
+  }
+
+  return {start: resume, pause, resume, reset, stop: clear}
+}
+
+const bindFlash = (el) => {
+  if (flashStates.has(el) || el.dataset.flashAutoHide !== "true") return
+
+  const state = createFlashState(el)
+  flashStates.set(el, state)
+  el.addEventListener("mouseenter", state.pause)
+  el.addEventListener("mouseleave", state.resume)
+  el.addEventListener("focusin", state.pause)
+  el.addEventListener("focusout", (event) => {
+    if (!el.contains(event.relatedTarget)) state.resume()
+  })
+  el.addEventListener("click", state.stop)
+  state.start()
+}
+
+const scanFlashes = () => {
+  document.querySelectorAll('[data-flash-auto-hide="true"]').forEach(bindFlash)
+}
+
+document.addEventListener("DOMContentLoaded", scanFlashes)
+window.addEventListener("phx:page-loading-stop", scanFlashes)
+
+new MutationObserver((mutations) => {
+  const changed = new Set()
+  for (const mutation of mutations) {
+    const node = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement
+    const flash = node && node.closest ? node.closest('[data-flash-auto-hide="true"]') : null
+    if (flash) changed.add(flash)
+  }
+  changed.forEach((el) => flashStates.get(el)?.reset())
+  scanFlashes()
+}).observe(document.body, {childList: true, subtree: true, characterData: true})
+
 // Keep the accessible theme toggle's pressed state in sync with the attribute
 // the root layout applies before paint. Feedback is local and instant.
 const syncThemeButtons = () => {

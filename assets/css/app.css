@@ -348,4 +348,33 @@
     .btn-sm, .btn-xs { min-height: 2.75rem; }
     .checkbox, .radio { width: 1.375rem; height: 1.375rem; }
   }
+
+  /* Flash countdown: the bar drains for the same window the client timer uses. */
+  .flash-progress {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    height: 3px;
+    background: currentColor;
+    opacity: 0.42;
+    transform-origin: left;
+    animation: mise-flash-countdown var(--flash-duration, 6000ms) linear forwards;
+  }
+
+  .flash-auto-hide:hover .flash-progress,
+  .flash-auto-hide:focus-within .flash-progress {
+    animation-play-state: paused;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .flash-progress {
+      animation: none;
+      transform: scaleX(1);
+    }
+  }
+
+  @keyframes mise-flash-countdown {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
+  }
 }

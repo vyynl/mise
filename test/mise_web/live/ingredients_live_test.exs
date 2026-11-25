@@ -29,6 +29,9 @@ defmodule MiseWeb.IngredientsLiveTest do
       |> render_submit()
 
     assert html =~ "Red Onion"
+    assert html =~ "flash-progress"
+    assert html =~ ~s(data-flash-auto-hide="true")
+
     ingredient = Ingredients.get_by_name("red onion")
     assert ingredient.default_unit == "each"
     assert ingredient.is_perishable

@@ -51,12 +51,16 @@ defmodule MiseWeb.CoreComponents do
   attr :flash, :map, default: %{}, doc: "the map of flash messages to display"
   attr :title, :string, default: nil
   attr :kind, :atom, values: [:info, :error], doc: "used for styling and flash lookup"
+  attr :auto_hide, :boolean, default: true, doc: "automatically hide after a countdown"
+  attr :auto_hide_ms, :integer, default: nil, doc: "override the countdown duration"
   attr :rest, :global, doc: "the arbitrary HTML attributes to add to the flash container"
 
   slot :inner_block, doc: "the optional inner block that renders the flash message"
 
   def flash(assigns) do
     assigns = assign_new(assigns, :id, fn -> "flash-#{assigns.kind}" end)
+    duration = assigns.auto_hide_ms || if(assigns.kind == :error, do: 9_000, else: 6_000)
+    assigns = assign(assigns, :duration, duration)
 
     ~H"""
     <div
@@ -64,11 +68,15 @@ defmodule MiseWeb.CoreComponents do
       id={@id}
       phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
       role="alert"
-      class="toast toast-top toast-end top-16 z-50"
+      data-flash-kind={to_string(@kind)}
+      data-flash-auto-hide={to_string(@auto_hide)}
+      data-flash-duration={to_string(@duration)}
+      style={"--flash-duration: #{@duration}ms"}
+      class={["toast toast-top toast-end top-16 z-50", @auto_hide && "flash-auto-hide"]}
       {@rest}
     >
       <div class={[
-        "alert w-[calc(100vw-2rem)] max-w-96 text-wrap",
+        "alert relative w-[calc(100vw-2rem)] max-w-96 overflow-hidden text-wrap",
         @kind == :info && "alert-info",
         @kind == :error && "alert-error"
       ]}>
@@ -82,6 +90,7 @@ defmodule MiseWeb.CoreComponents do
         <button type="button" class="group self-start cursor-pointer" aria-label={gettext("close")}>
           <.icon name="hero-x-mark" class="size-5 opacity-40 group-hover:opacity-70" />
         </button>
+        <div :if={@auto_hide} class="flash-progress" aria-hidden="true"></div>
       </div>
     </div>
     """
