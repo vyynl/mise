@@ -9,7 +9,10 @@ defmodule Mise.Ingredients.Ingredient do
 
   `serving_size_g` is the label serving size a human reads from a US Nutrition
   Facts panel. The editor accepts per-serving values and converts them to
-  per-100g on save, so planner math and stored fields stay per-100g.
+  per-100g on save, so planner math and stored fields stay per-100g. The
+  optional label sub-nutrients (`saturated_fat_g`, `trans_fat_g`,
+  `cholesterol_mg`, `sodium_mg`, `fiber_g`, `sugars_g`, `added_sugars_g`) are
+  display metadata only; planner math uses the four main macros.
 
   `is_perishable` describes the ingredient. `waste_tracked` is the household's
   planning policy: when false, leftover purchase units of this ingredient are
@@ -51,8 +54,16 @@ defmodule Mise.Ingredients.Ingredient do
     field :protein_g, :decimal
     field :carbs_g, :decimal
     field :fat_g, :decimal
+    field :saturated_fat_g, :decimal
+    field :trans_fat_g, :decimal
+    field :cholesterol_mg, :decimal
+    field :sodium_mg, :decimal
+    field :fiber_g, :decimal
+    field :sugars_g, :decimal
+    field :added_sugars_g, :decimal
     field :serving_size_g, :decimal
     field :serving_units, :decimal
+    field :servings_per_container, :decimal
     field :density_g_per_ml, :decimal
     field :source, Ecto.Enum, values: @sources, default: :manual
     field :default_unit, :string
@@ -79,8 +90,16 @@ defmodule Mise.Ingredients.Ingredient do
       :protein_g,
       :carbs_g,
       :fat_g,
+      :saturated_fat_g,
+      :trans_fat_g,
+      :cholesterol_mg,
+      :sodium_mg,
+      :fiber_g,
+      :sugars_g,
+      :added_sugars_g,
       :serving_size_g,
       :serving_units,
+      :servings_per_container,
       :density_g_per_ml,
       :source,
       :default_unit,
@@ -100,8 +119,16 @@ defmodule Mise.Ingredients.Ingredient do
     |> validate_number(:protein_g, greater_than_or_equal_to: 0)
     |> validate_number(:carbs_g, greater_than_or_equal_to: 0)
     |> validate_number(:fat_g, greater_than_or_equal_to: 0)
+    |> validate_number(:saturated_fat_g, greater_than_or_equal_to: 0)
+    |> validate_number(:trans_fat_g, greater_than_or_equal_to: 0)
+    |> validate_number(:cholesterol_mg, greater_than_or_equal_to: 0)
+    |> validate_number(:sodium_mg, greater_than_or_equal_to: 0)
+    |> validate_number(:fiber_g, greater_than_or_equal_to: 0)
+    |> validate_number(:sugars_g, greater_than_or_equal_to: 0)
+    |> validate_number(:added_sugars_g, greater_than_or_equal_to: 0)
     |> validate_number(:serving_size_g, greater_than: 0)
     |> validate_number(:serving_units, greater_than: 0)
+    |> validate_number(:servings_per_container, greater_than: 0)
     |> validate_number(:density_g_per_ml, greater_than: 0)
     |> validate_number(:default_grams_per_unit, greater_than: 0)
     |> validate_number(:grams_per_count_unit, greater_than: 0)

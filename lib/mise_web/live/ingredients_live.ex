@@ -11,7 +11,7 @@ defmodule MiseWeb.IngredientsLive do
   use MiseWeb, :live_view
 
   alias Mise.Ingredients
-  alias Mise.Ingredients.Ingredient
+  alias Mise.Ingredients.{Ingredient, NutritionLabel}
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
@@ -590,7 +590,7 @@ defmodule MiseWeb.IngredientsLive do
 
       <.drawer
         id="ingredient-editor"
-        title={if @editing, do: "Edit #{@editing.canonical_name}", else: "Add an ingredient"}
+        title={editor_title(@editing, @show_nutrition)}
       >
         <div
           :if={@editor_open}
@@ -717,6 +717,15 @@ defmodule MiseWeb.IngredientsLive do
 
   defp ingredient_fields(assigns) do
     ~H"""
+    <%= if @show_nutrition do %>
+      <.nutrition_facts
+        values={NutritionLabel.values(@ingredient)}
+        default_unit={@ingredient && @ingredient.default_unit}
+        class="sm:col-span-2"
+      />
+      <h3 class="eyebrow mt-2 sm:col-span-2">Ingredient details</h3>
+    <% end %>
+
     <label class="form-control sm:col-span-2">
       <span class="label-text">Name</span>
       <input
@@ -759,6 +768,9 @@ defmodule MiseWeb.IngredientsLive do
         value={@ingredient && decimal_input(@ingredient.default_grams_per_unit)}
         class="input input-bordered"
       />
+      <span class="mt-1 text-xs opacity-60">
+        Leave blank to derive container weight from serving size times servings per container.
+      </span>
     </label>
     <label class="label cursor-pointer justify-start gap-2">
       <input
@@ -785,91 +797,7 @@ defmodule MiseWeb.IngredientsLive do
         </span>
       </span>
     </label>
-    <%= if @show_nutrition do %>
-      <fieldset class="rounded-box border border-base-300 p-4 sm:col-span-2">
-        <legend class="px-1 font-display text-base font-semibold">Nutrition Facts</legend>
-        <p class="mb-3 text-xs opacity-60">
-          Copy the serving size and per-serving values from the panel. Mise stores
-          per-100g values underneath so planner math stays consistent.
-        </p>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <label class="form-control">
-            <span class="label-text">Units per serving</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[serving_units]"
-              value={@ingredient && decimal_input(@ingredient.serving_units)}
-              placeholder="e.g. 2"
-              class="input input-bordered"
-            />
-            <span class="mt-1 text-xs opacity-60">
-              How many default units make one label serving.
-            </span>
-          </label>
-          <label class="form-control">
-            <span class="label-text">Serving size (g)</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[serving_size_g]"
-              value={serving_size_input(@ingredient)}
-              placeholder="e.g. 56"
-              class="input input-bordered"
-            />
-            <span class="mt-1 text-xs opacity-60">
-              Optional. Leave blank for a count-only serving; per-serving macros need grams.
-            </span>
-          </label>
-          <label class="form-control">
-            <span class="label-text">Calories per serving</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[kcal_per_serving]"
-              value={per_serving_input(@ingredient, :kcal)}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Protein (g) per serving</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[protein_g_per_serving]"
-              value={per_serving_input(@ingredient, :protein_g)}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Carbs (g) per serving</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[carbs_g_per_serving]"
-              value={per_serving_input(@ingredient, :carbs_g)}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Fat (g) per serving</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[fat_g_per_serving]"
-              value={per_serving_input(@ingredient, :fat_g)}
-              class="input input-bordered"
-            />
-          </label>
-        </div>
-      </fieldset>
-    <% else %>
+    <%= unless @show_nutrition do %>
       <p class="text-xs opacity-60 sm:col-span-2">
         Nutrition fields are hidden because "show nutrition" is off for your account.
       </p>
@@ -880,6 +808,14 @@ defmodule MiseWeb.IngredientsLive do
   defp unauthenticated(socket) do
     {:noreply, put_flash(socket, :error, "Sign in to continue.")}
   end
+
+  defp editor_title(nil, true), do: "Nutrition Facts"
+  defp editor_title(nil, false), do: "Add an ingredient"
+
+  defp editor_title(%Ingredient{canonical_name: name}, true),
+    do: "#{name} Nutrition Facts"
+
+  defp editor_title(%Ingredient{canonical_name: name}, false), do: "Edit #{name}"
 
   defp maybe_assign_filter(socket, key, value) do
     if is_nil(value) do
@@ -960,85 +896,11 @@ defmodule MiseWeb.IngredientsLive do
     }
 
     if show_nutrition do
-      Map.merge(base, nutrition_attrs(params))
+      base
+      |> Map.merge(NutritionLabel.attrs(params))
+      |> NutritionLabel.with_derived_purchase_unit()
     else
       base
-    end
-  end
-
-  defp nutrition_attrs(params) do
-    serving = parse_decimal(params["serving_size_g"])
-    units = parse_decimal(params["serving_units"])
-
-    macros =
-      if serving do
-        %{
-          kcal: per_100g(params["kcal_per_serving"], serving),
-          protein_g: per_100g(params["protein_g_per_serving"], serving),
-          carbs_g: per_100g(params["carbs_g_per_serving"], serving),
-          fat_g: per_100g(params["fat_g_per_serving"], serving)
-        }
-      else
-        %{kcal: nil, protein_g: nil, carbs_g: nil, fat_g: nil}
-      end
-
-    Map.merge(%{serving_size_g: serving, serving_units: units}, macros)
-  end
-
-  defp per_100g(nil, _serving), do: nil
-
-  defp per_100g(value, serving) do
-    case parse_decimal(value) do
-      nil ->
-        nil
-
-      decimal ->
-        if Decimal.compare(serving, Decimal.new(0)) == :gt do
-          decimal
-          |> Decimal.mult(Decimal.div(Decimal.new(100), serving))
-          |> Decimal.round(3)
-        end
-    end
-  end
-
-  defp serving_size_input(nil), do: ""
-
-  defp serving_size_input(%Ingredient{serving_size_g: nil} = ingredient) do
-    if Enum.any?(
-         [ingredient.kcal, ingredient.protein_g, ingredient.carbs_g, ingredient.fat_g],
-         & &1
-       ) do
-      "100"
-    else
-      ""
-    end
-  end
-
-  defp serving_size_input(%Ingredient{serving_size_g: serving}),
-    do: decimal_input(serving)
-
-  defp per_serving_input(nil, _field), do: nil
-
-  defp per_serving_input(%Ingredient{} = ingredient, field) do
-    serving = ingredient.serving_size_g || Decimal.new(100)
-    value = Map.get(ingredient, field)
-
-    if value && Decimal.compare(serving, Decimal.new(0)) == :gt do
-      value
-      |> Decimal.mult(serving)
-      |> Decimal.div(Decimal.new(100))
-      |> Decimal.round(2)
-      |> decimal_input()
-    end
-  end
-
-  defp parse_decimal(nil), do: nil
-  defp parse_decimal(""), do: nil
-
-  defp parse_decimal(value) do
-    case Decimal.parse(to_string(value)) do
-      {decimal, _rest} -> decimal
-      :error -> nil
     end
   end
 

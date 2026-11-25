@@ -78,15 +78,21 @@ defmodule MiseWeb.IngredientsLiveTest do
         category: :snacks,
         kcal: 200,
         protein_g: 10,
-        serving_size_g: 50
+        saturated_fat_g: 4,
+        serving_size_g: 50,
+        servings_per_container: 8
       })
 
     {:ok, view, _html} = live(conn, ~p"/ingredients")
     view |> render_click("edit", %{"id" => ingredient.id})
 
     html = render(view)
+    assert html =~ "Serving Crackers Nutrition Facts"
+    assert html =~ "Nutrition Facts"
     assert html =~ ~s(name="ingredient[serving_size_g]" value="50")
     assert html =~ ~s(name="ingredient[kcal_per_serving]" value="100")
+    assert html =~ ~s(name="ingredient[saturated_fat_g_per_serving]" value="2")
+    assert html =~ ~s(name="ingredient[servings_per_container]" value="8")
 
     render_submit(view, "update", %{
       "ingredient" => %{
@@ -95,16 +101,41 @@ defmodule MiseWeb.IngredientsLiveTest do
         "is_perishable" => "true",
         "serving_size_g" => "50",
         "serving_units" => "2",
+        "servings_per_container" => "8",
         "kcal_per_serving" => "100",
-        "protein_g_per_serving" => "5"
+        "protein_g_per_serving" => "5",
+        "saturated_fat_g_per_serving" => "3"
       }
     })
 
     updated = Ingredients.get_ingredient!(ingredient.id)
     assert Decimal.equal?(updated.serving_size_g, Decimal.new(50))
     assert Decimal.equal?(updated.serving_units, Decimal.new(2))
+    assert Decimal.equal?(updated.servings_per_container, Decimal.new(8))
     assert Decimal.equal?(updated.kcal, Decimal.new(200))
     assert Decimal.equal?(updated.protein_g, Decimal.new(10))
+    assert Decimal.equal?(updated.saturated_fat_g, Decimal.new(6))
+  end
+
+  test "derives container weight from servings per container", %{conn: conn} do
+    conn = log_in(conn, user_fixture(%{show_nutrition: true}))
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    render_submit(view, "create", %{
+      "ingredient" => %{
+        "canonical_name" => "Yogurt Tub",
+        "category" => "cold",
+        "default_unit" => "container",
+        "serving_size_g" => "55",
+        "servings_per_container" => "8",
+        "kcal_per_serving" => "60"
+      }
+    })
+
+    ingredient = Ingredients.get_by_name("Yogurt Tub")
+    assert ingredient.default_unit == "container"
+    assert Decimal.equal?(ingredient.default_grams_per_unit, Decimal.new(440))
   end
 
   test "leaves a count-style serving without grams", %{conn: conn} do
