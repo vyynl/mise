@@ -29,6 +29,8 @@ defmodule MiseWeb.IngredientsLive do
       |> assign(:editing, nil)
       |> assign(:editor_open, false)
       |> assign(:editor_nonce, 0)
+      |> assign(:form_category, "produce")
+      |> assign(:show_spice_nutrition, false)
       |> assign(:merge_source, nil)
       |> assign(:merge_targets, [])
       |> assign(:merge_open, false)
@@ -130,7 +132,20 @@ defmodule MiseWeb.IngredientsLive do
      |> assign(:editing, nil)
      |> assign(:editor_open, true)
      |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
+     |> assign(:form_category, "produce")
+     |> assign(:show_spice_nutrition, false)
      |> assign(:form_errors, [])}
+  end
+
+  def handle_event("category_changed", %{"ingredient" => %{"category" => category}}, socket) do
+    {:noreply,
+     socket
+     |> assign(:form_category, category)
+     |> assign(:show_spice_nutrition, false)}
+  end
+
+  def handle_event("toggle_spice_nutrition", _params, socket) do
+    {:noreply, assign(socket, :show_spice_nutrition, not socket.assigns.show_spice_nutrition)}
   end
 
   def handle_event("edit", %{"id" => id}, socket) do
@@ -143,7 +158,9 @@ defmodule MiseWeb.IngredientsLive do
          socket
          |> assign(:editing, ingredient)
          |> assign(:editor_open, true)
-         |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)}
+         |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
+         |> assign(:form_category, Atom.to_string(ingredient.category))
+         |> assign(:show_spice_nutrition, false)}
     end
   end
 
@@ -590,7 +607,7 @@ defmodule MiseWeb.IngredientsLive do
 
       <.drawer
         id="ingredient-editor"
-        title={editor_title(@editing, @show_nutrition)}
+        title={editor_title(@editing, @show_nutrition, @form_category, @show_spice_nutrition)}
       >
         <div
           :if={@editor_open}
@@ -624,7 +641,12 @@ defmodule MiseWeb.IngredientsLive do
           phx-submit={if @editing, do: "update", else: "create"}
           class="grid gap-3 sm:grid-cols-2"
         >
-          <.ingredient_fields ingredient={@editing} show_nutrition={@show_nutrition} />
+          <.ingredient_fields
+            ingredient={@editing}
+            show_nutrition={@show_nutrition}
+            form_category={@form_category}
+            show_spice_nutrition={@show_spice_nutrition}
+          />
         </form>
         <:footer>
           <div class="flex justify-end gap-2">
@@ -714,17 +736,12 @@ defmodule MiseWeb.IngredientsLive do
 
   attr :ingredient, :any, default: nil
   attr :show_nutrition, :boolean, default: false
+  attr :form_category, :string, required: true
+  attr :show_spice_nutrition, :boolean, default: false
 
   defp ingredient_fields(assigns) do
     ~H"""
-    <%= if @show_nutrition do %>
-      <.nutrition_facts
-        values={NutritionLabel.values(@ingredient)}
-        default_unit={@ingredient && @ingredient.default_unit}
-        class="sm:col-span-2"
-      />
-      <h3 class="eyebrow mt-2 sm:col-span-2">Ingredient details</h3>
-    <% end %>
+    <h3 class="eyebrow sm:col-span-2">Ingredient details</h3>
 
     <label class="form-control sm:col-span-2">
       <span class="label-text">Name</span>
@@ -738,11 +755,15 @@ defmodule MiseWeb.IngredientsLive do
     </label>
     <label class="form-control">
       <span class="label-text">Category</span>
-      <select name="ingredient[category]" class="select select-bordered">
+      <select
+        name="ingredient[category]"
+        phx-change="category_changed"
+        class="select select-bordered"
+      >
         <option
           :for={category <- Ingredient.categories()}
           value={category}
-          selected={@ingredient && @ingredient.category == category}
+          selected={Atom.to_string(category) == @form_category}
         >
           {category_label(category)}
         </option>
@@ -797,7 +818,37 @@ defmodule MiseWeb.IngredientsLive do
         </span>
       </span>
     </label>
-    <%= unless @show_nutrition do %>
+
+    <%= if @show_nutrition do %>
+      <%= if nutrition_hidden_for_spice?(@form_category, @show_spice_nutrition) do %>
+        <div class="mt-2 space-y-2 rounded-field border border-base-300 bg-base-200/50 p-3 text-sm sm:col-span-2">
+          <p>
+            Spices are zeroed for planner math, so Nutrition Facts is hidden by default.
+          </p>
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs"
+            phx-click="toggle_spice_nutrition"
+          >
+            Show nutrition fields
+          </button>
+        </div>
+      <% else %>
+        <.nutrition_facts
+          values={NutritionLabel.values(@ingredient)}
+          default_unit={@ingredient && @ingredient.default_unit}
+          class="mt-2 sm:col-span-2"
+        />
+        <button
+          :if={@form_category == "spices"}
+          type="button"
+          class="btn btn-ghost btn-xs sm:col-span-2"
+          phx-click="toggle_spice_nutrition"
+        >
+          Hide nutrition fields
+        </button>
+      <% end %>
+    <% else %>
       <p class="text-xs opacity-60 sm:col-span-2">
         Nutrition fields are hidden because "show nutrition" is off for your account.
       </p>
@@ -805,17 +856,27 @@ defmodule MiseWeb.IngredientsLive do
     """
   end
 
+  defp nutrition_hidden_for_spice?("spices", false), do: true
+  defp nutrition_hidden_for_spice?(_category, _show), do: false
+
   defp unauthenticated(socket) do
     {:noreply, put_flash(socket, :error, "Sign in to continue.")}
   end
 
-  defp editor_title(nil, true), do: "Nutrition Facts"
-  defp editor_title(nil, false), do: "Add an ingredient"
+  defp editor_title(nil, false, _category, _show_spice_nutrition), do: "Add an ingredient"
 
-  defp editor_title(%Ingredient{canonical_name: name}, true),
+  defp editor_title(%Ingredient{canonical_name: name}, false, _category, _show_spice_nutrition),
+    do: "Edit #{name}"
+
+  defp editor_title(nil, true, "spices", false), do: "Add an ingredient"
+
+  defp editor_title(nil, true, _category, _show_spice_nutrition), do: "Nutrition Facts"
+
+  defp editor_title(%Ingredient{canonical_name: name}, true, "spices", false),
+    do: "Edit #{name}"
+
+  defp editor_title(%Ingredient{canonical_name: name}, true, _category, _show_spice_nutrition),
     do: "#{name} Nutrition Facts"
-
-  defp editor_title(%Ingredient{canonical_name: name}, false), do: "Edit #{name}"
 
   defp maybe_assign_filter(socket, key, value) do
     if is_nil(value) do
@@ -895,7 +956,7 @@ defmodule MiseWeb.IngredientsLive do
       default_grams_per_unit: decimal(params["default_grams_per_unit"])
     }
 
-    if show_nutrition do
+    if show_nutrition and NutritionLabel.params?(params) do
       base
       |> Map.merge(NutritionLabel.attrs(params))
       |> NutritionLabel.with_derived_purchase_unit()

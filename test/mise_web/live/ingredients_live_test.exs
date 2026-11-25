@@ -89,6 +89,7 @@ defmodule MiseWeb.IngredientsLiveTest do
     html = render(view)
     assert html =~ "Serving Crackers Nutrition Facts"
     assert html =~ "Nutrition Facts"
+    assert :binary.match(html, "Ingredient details") < :binary.match(html, "Amount per serving")
     assert html =~ ~s(name="ingredient[serving_size_g]" value="50")
     assert html =~ ~s(name="ingredient[kcal_per_serving]" value="100")
     assert html =~ ~s(name="ingredient[saturated_fat_g_per_serving]" value="2")
@@ -157,6 +158,48 @@ defmodule MiseWeb.IngredientsLiveTest do
     assert ingredient.serving_size_g == nil
     assert Decimal.equal?(ingredient.serving_units, Decimal.new(2))
     assert Ingredient.planner_macros(ingredient) == :unknown
+  end
+
+  test "details come before the label and spice labels are hidden by default", %{conn: conn} do
+    conn = log_in(conn, user_fixture(%{show_nutrition: true}))
+
+    {:ok, spice} =
+      Ingredients.create_ingredient(%{canonical_name: "Cumin", category: :spices})
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+    view |> render_click("edit", %{"id" => spice.id})
+
+    html = render(view)
+    assert html =~ "Edit Cumin"
+    assert html =~ "Ingredient details"
+    assert html =~ "Spices are zeroed for planner math"
+    assert html =~ "Show nutrition fields"
+    refute html =~ "Amount per serving"
+
+    # Toggle the label open for a spice.
+    html = view |> render_click("toggle_spice_nutrition", %{})
+    assert html =~ "Cumin Nutrition Facts"
+    assert html =~ "Nutrition Facts"
+    assert html =~ "Hide nutrition fields"
+
+    # Changing away from spices shows the label without a toggle.
+    html =
+      view
+      |> element("select[name='ingredient[category]']")
+      |> render_change(%{"ingredient" => %{"category" => "produce"}})
+
+    assert html =~ "Cumin Nutrition Facts"
+    refute html =~ "Spices are zeroed for planner math"
+
+    # Changing back hides it again.
+    html =
+      view
+      |> element("select[name='ingredient[category]']")
+      |> render_change(%{"ingredient" => %{"category" => "spices"}})
+
+    assert html =~ "Spices are zeroed for planner math"
+    refute html =~ "Cumin Nutrition Facts"
+    refute html =~ "Amount per serving"
   end
 
   test "shows validation errors without crashing", %{conn: conn} do

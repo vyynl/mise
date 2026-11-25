@@ -30,6 +30,11 @@ defmodule Mise.Ingredients.NutritionLabel do
   def fields, do: @fields
   def macro_fields, do: @macro_fields
 
+  @doc "True when the submitted form included label nutrition fields."
+  def params?(params) do
+    Map.has_key?(params, "serving_size_g") or Map.has_key?(params, "kcal_per_serving")
+  end
+
   @doc """
   Builds ingredient attrs from label params. Returns nil nutrient values when
   the serving size in grams is blank, which keeps a count-only ingredient

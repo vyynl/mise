@@ -24,6 +24,8 @@ defmodule MiseWeb.BarcodeLive do
      |> assign(:lookup_error, nil)
      |> assign(:form_params, %{})
      |> assign(:form_errors, [])
+     |> assign(:form_category, "produce")
+     |> assign(:show_spice_nutrition, false)
      |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)}
   end
 
@@ -33,12 +35,16 @@ defmodule MiseWeb.BarcodeLive do
 
     case Barcode.lookup(barcode) do
       {:ok, candidate} ->
+        params = prefill(candidate)
+
         {:noreply,
          socket
          |> assign(:barcode, barcode)
          |> assign(:candidate, candidate)
          |> assign(:lookup_error, nil)
-         |> assign(:form_params, prefill(candidate))
+         |> assign(:form_params, params)
+         |> assign(:form_category, params["category"] || "produce")
+         |> assign(:show_spice_nutrition, false)
          |> assign(:form_errors, [])}
 
       {:error, reason} ->
@@ -48,6 +54,8 @@ defmodule MiseWeb.BarcodeLive do
          |> assign(:candidate, nil)
          |> assign(:lookup_error, error_message(reason))
          |> assign(:form_params, %{"canonical_name" => ""})
+         |> assign(:form_category, "produce")
+         |> assign(:show_spice_nutrition, false)
          |> assign(:form_errors, [])}
     end
   end
@@ -57,6 +65,17 @@ defmodule MiseWeb.BarcodeLive do
       {:ok, _user} -> save_ingredient(socket, params)
       _ -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
     end
+  end
+
+  def handle_event("category_changed", %{"ingredient" => %{"category" => category}}, socket) do
+    {:noreply,
+     socket
+     |> assign(:form_category, category)
+     |> assign(:show_spice_nutrition, false)}
+  end
+
+  def handle_event("toggle_spice_nutrition", _params, socket) do
+    {:noreply, assign(socket, :show_spice_nutrition, not socket.assigns.show_spice_nutrition)}
   end
 
   defp save_ingredient(socket, params) do
@@ -142,11 +161,15 @@ defmodule MiseWeb.BarcodeLive do
             </label>
             <label class="form-control">
               <span class="label-text">Category</span>
-              <select name="ingredient[category]" class="select select-bordered">
+              <select
+                name="ingredient[category]"
+                phx-change="category_changed"
+                class="select select-bordered"
+              >
                 <option
                   :for={category <- Mise.Ingredients.Ingredient.categories()}
                   value={category}
-                  selected={@form_params["category"] == Atom.to_string(category)}
+                  selected={Atom.to_string(category) == @form_category}
                 >
                   {category_label(category)}
                 </option>
@@ -183,16 +206,39 @@ defmodule MiseWeb.BarcodeLive do
               <span class="label-text">Perishable</span>
             </label>
 
-            <.nutrition_facts
-              :if={@current_user.show_nutrition}
-              values={@form_params}
-              default_unit={@form_params["default_unit"]}
-              class="sm:col-span-3"
-            />
-            <p :if={!@current_user.show_nutrition} class="sm:col-span-3 text-xs muted">
-              Nutrition fields are hidden because nutrition display is off. The
-              ingredient still saves with whatever the lookup returned.
-            </p>
+            <%= if @current_user.show_nutrition do %>
+              <%= if @form_category == "spices" and not @show_spice_nutrition do %>
+                <div class="space-y-2 rounded-field border border-base-300 bg-base-200/50 p-3 text-sm sm:col-span-3">
+                  <p>Spices are zeroed for planner math, so Nutrition Facts is hidden by default.</p>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-xs"
+                    phx-click="toggle_spice_nutrition"
+                  >
+                    Show nutrition fields
+                  </button>
+                </div>
+              <% else %>
+                <.nutrition_facts
+                  values={@form_params}
+                  default_unit={@form_params["default_unit"]}
+                  class="sm:col-span-3"
+                />
+                <button
+                  :if={@form_category == "spices"}
+                  type="button"
+                  class="btn btn-ghost btn-xs sm:col-span-3"
+                  phx-click="toggle_spice_nutrition"
+                >
+                  Hide nutrition fields
+                </button>
+              <% end %>
+            <% else %>
+              <p class="sm:col-span-3 text-xs muted">
+                Nutrition fields are hidden because nutrition display is off. The
+                ingredient still saves with whatever the lookup returned.
+              </p>
+            <% end %>
 
             <div class="sm:col-span-3">
               <button type="submit" class="btn btn-primary">Save ingredient</button>
@@ -233,7 +279,7 @@ defmodule MiseWeb.BarcodeLive do
     }
 
     cond do
-      show_nutrition ->
+      show_nutrition and NutritionLabel.params?(params) ->
         base
         |> Map.merge(NutritionLabel.attrs(params))
         |> NutritionLabel.with_derived_purchase_unit()
@@ -270,7 +316,7 @@ defmodule MiseWeb.BarcodeLive do
     name_changed = blank_to_nil(params["canonical_name"]) != candidate.name
 
     macros_changed =
-      show_nutrition and
+      show_nutrition and NutritionLabel.params?(params) and
         Enum.any?(NutritionLabel.macro_fields(), fn key ->
           not same_decimal?(NutritionLabel.attrs(params)[key], candidate.per_100g[key])
         end)
