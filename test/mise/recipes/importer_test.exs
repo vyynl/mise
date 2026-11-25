@@ -1,7 +1,7 @@
 defmodule Mise.Recipes.ImporterTest do
-  use ExUnit.Case, async: false
+  use Mise.DataCase, async: false
 
-  alias Mise.Recipes.{Importer, IngredientParser, JsonLd, UrlGuard}
+  alias Mise.Recipes.{Duration, Importer, IngredientParser, JsonLd, UrlGuard}
 
   @json_ld_recipe """
   {
@@ -71,7 +71,7 @@ defmodule Mise.Recipes.ImporterTest do
       assert proposal.title == "Graph Recipe"
     end
 
-    test "proposes a component split from named HowToSections" do
+    test "keeps generic phase sections inline instead of splitting" do
       json = """
       {
         "@type": "Recipe",
@@ -80,22 +80,49 @@ defmodule Mise.Recipes.ImporterTest do
         "recipeInstructions": [
           {
             "@type": "HowToSection",
-            "name": "Koftas",
+            "name": "Cooking:",
             "itemListElement": [{"@type": "HowToStep", "text": "Roll and grill."}]
           },
           {
             "@type": "HowToSection",
-            "name": "Slaw",
-            "itemListElement": [{"@type": "HowToStep", "text": "Shred and dress."}]
+            "name": "Serving:",
+            "itemListElement": [{"@type": "HowToStep", "text": "Serve with slaw."}]
           }
         ]
       }
       """
 
       assert {:ok, proposal} = Importer.parse(html_with_json_ld(json))
-      assert length(proposal.components) == 2
-      assert Enum.map(proposal.components, & &1.title) == ["Koftas", "Slaw"]
-      assert proposal.instructions =~ "Koftas"
+      assert proposal.components == []
+      assert proposal.instructions =~ "Cooking:"
+      assert proposal.instructions =~ "Serving:"
+      assert "section headings kept inline; no component split detected" in proposal.warnings
+    end
+
+    test "proposes a component only when a section owns ingredient data" do
+      json = """
+      {
+        "@type": "Recipe",
+        "name": "Koftas with Slaw",
+        "recipeIngredient": ["500 g lamb mince"],
+        "recipeInstructions": [
+          {
+            "@type": "HowToSection",
+            "name": "Koftas",
+            "recipeIngredient": ["500 g lamb mince"],
+            "itemListElement": [{"@type": "HowToStep", "text": "Roll and grill."}]
+          },
+          {
+            "@type": "HowToSection",
+            "name": "Serving:",
+            "itemListElement": [{"@type": "HowToStep", "text": "Serve."}]
+          }
+        ]
+      }
+      """
+
+      assert {:ok, proposal} = Importer.parse(html_with_json_ld(json))
+      assert Enum.map(proposal.components, & &1.title) == ["Koftas"]
     end
   end
 
@@ -213,14 +240,14 @@ defmodule Mise.Recipes.ImporterTest do
       assert %{quantity: grams, unit: "g", name: "butter"} = IngredientParser.parse("250g butter")
       assert Decimal.equal?(grams, Decimal.new(250))
 
-      assert %{quantity: kg, unit: "kg", name: "potatoes"} =
+      assert %{quantity: grams, unit: "g", name: "potatoes", grams: grams} =
                IngredientParser.parse("1,5 kg potatoes")
 
-      assert Decimal.equal?(kg, Decimal.new("1.5"))
+      assert Decimal.equal?(grams, Decimal.new("1500"))
     end
 
     test "handles adjective-led lines and articles" do
-      assert %{quantity: two, unit: nil, name: "large eggs"} =
+      assert %{quantity: two, unit: "each", name: "eggs", notes: "large"} =
                IngredientParser.parse("2 large eggs")
 
       assert Decimal.equal?(two, Decimal.new(2))
@@ -233,6 +260,96 @@ defmodule Mise.Recipes.ImporterTest do
 
     test "never raises on unparseable lines" do
       assert %{quantity: nil, name: "salt to taste"} = IngredientParser.parse("salt to taste")
+    end
+
+    test "keeps count amounts in count units and moves size into notes" do
+      assert %{quantity: half, unit: "each", name: "onion", notes: "large"} =
+               IngredientParser.parse("1/2 large onion")
+
+      assert Decimal.equal?(half, Decimal.new("0.5"))
+
+      assert %{quantity: two, unit: "clove", name: "garlic", amount_dimension: :count} =
+               IngredientParser.parse("2 cloves garlic")
+
+      assert Decimal.equal?(two, Decimal.new(2))
+
+      assert %{quantity: one, unit: "breast", name: "chicken breast"} =
+               IngredientParser.parse("1 chicken breast")
+
+      assert Decimal.equal?(one, Decimal.new(1))
+    end
+
+    test "uses explicit grams for equivalents and never sums alternatives" do
+      assert %{
+               quantity: grams,
+               unit: "g",
+               name: "lamb mince",
+               notes: "ground lamb",
+               amount_dimension: :mass,
+               measurement_kind: :equivalent,
+               measurement_components: components
+             } = IngredientParser.parse("1 lb / 500 g   lamb mince ((ground lamb))")
+
+      assert Decimal.equal?(grams, Decimal.new(500))
+      assert length(components) == 2
+
+      assert %{grams: cup_grams, measurement_kind: :equivalent} =
+               IngredientParser.parse("1½ cups (225g) all-purpose flour")
+
+      assert Decimal.equal?(cup_grams, Decimal.new(225))
+    end
+
+    test "keeps additive components and the explicit total" do
+      assert %{
+               grams: grams,
+               name: "water",
+               measurement_kind: :additive,
+               measurement_components: components
+             } = IngredientParser.parse("4 cups + 2½ Tbsp (1000g) water")
+
+      assert Decimal.equal?(grams, Decimal.new(1000))
+      assert Enum.map(components, & &1["role"]) == ["additive", "additive", "total"]
+    end
+
+    test "parses human and ISO durations, ranges and inactive suffixes" do
+      assert %{minutes: 20, note: "brine"} = Duration.parse("20 min + brine")
+      assert %{minutes: 45} = Duration.parse("45 min")
+      assert %{minutes: 65} = Duration.parse("1 hr 5 min")
+      assert %{minutes: 90} = Duration.parse("1½ hours")
+      assert %{minutes: 720} = Duration.parse("8-12 hr")
+      assert %{minutes: 15} = Duration.parse("PT15M")
+      assert %{minutes: 65} = Duration.parse("PT1H5M")
+    end
+  end
+
+  describe "fixture regressions" do
+    test "tonkatsu fills missing JSON-LD fields from the static HTML" do
+      html = File.read!("test/fixtures/imports/tonkatsu.html")
+      url = "https://www.joshuaweissman.com/recipes/tonkatsu"
+
+      assert {:ok, proposal} = Importer.parse(html, url)
+
+      assert length(proposal.ingredients) == 19
+      assert proposal.prep_minutes == 20
+      assert proposal.cook_minutes == 45
+      assert proposal.field_sources.ingredients == :html
+      assert proposal.field_sources.instructions == :html
+      assert proposal.instructions =~ "Pork:"
+      assert proposal.instructions =~ "Breading and Frying:"
+      assert Enum.any?(proposal.ingredients, &(&1.group_name == "Nama Panko"))
+    end
+
+    test "lamb phase headings stay inline and do not become components" do
+      html = File.read!("test/fixtures/imports/lamb-koftas.html")
+      url = "https://www.recipetineats.com/lamb-koftas-yoghurt-dressing-2/"
+
+      assert {:ok, proposal} = Importer.parse(html, url)
+
+      assert proposal.components == []
+      assert proposal.instructions =~ "Cooking:"
+      assert proposal.instructions =~ "Serving:"
+      refute Enum.any?(proposal.ingredients, &(&1.name in ["Cooking:", "Serving:"]))
+      assert Enum.any?(proposal.ingredients, &(&1.name == "lamb mince"))
     end
   end
 

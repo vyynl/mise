@@ -43,6 +43,7 @@ defmodule Mise.Planner.Waste do
   """
 
   alias Mise.Nutrition
+  alias Mise.Recipes.Measurement
 
   defmodule Entry do
     @moduledoc """
@@ -62,9 +63,13 @@ defmodule Mise.Planner.Waste do
             message: String.t(),
             ingredient_id: integer() | nil,
             ingredient_name: String.t() | nil,
+            dimension: :mass | :count | :volume | nil,
             required_g: Decimal.t() | nil,
             purchased_g: Decimal.t() | nil,
             waste_g: Decimal.t() | nil,
+            required_count: Decimal.t() | nil,
+            purchased_count: Decimal.t() | nil,
+            waste_count: Decimal.t() | nil,
             unit: String.t() | nil,
             units: integer() | nil,
             producer_slot_id: integer() | nil,
@@ -84,9 +89,13 @@ defmodule Mise.Planner.Waste do
       :message,
       :ingredient_id,
       :ingredient_name,
+      :dimension,
       :required_g,
       :purchased_g,
       :waste_g,
+      :required_count,
+      :purchased_count,
+      :waste_count,
       :unit,
       :units,
       :producer_slot_id,
@@ -107,6 +116,7 @@ defmodule Mise.Planner.Waste do
           blocking: [Entry.t()],
           warnings: [Entry.t()],
           waste_g: non_neg_integer(),
+          count_waste: Decimal.t(),
           surplus_portions: non_neg_integer()
         }
 
@@ -146,6 +156,7 @@ defmodule Mise.Planner.Waste do
       blocking: blocking,
       warnings: warnings,
       waste_g: waste_total(entries),
+      count_waste: count_waste_total(entries),
       surplus_portions: surplus_total(entries)
     }
   end
@@ -153,12 +164,21 @@ defmodule Mise.Planner.Waste do
   @doc "Total perishable waste in whole grams (rounded up, never negative)."
   def waste_total(entries) do
     entries
-    |> Enum.filter(&(&1.kind == :perishable_partial))
+    |> Enum.filter(&(&1.kind == :perishable_partial and &1.dimension != :count))
     |> Enum.reduce(Decimal.new(0), fn entry, acc ->
       Decimal.add(acc, entry.waste_g || Decimal.new(0))
     end)
     |> Decimal.round(0, :up)
     |> Decimal.to_integer()
+  end
+
+  @doc "Total count-unit waste (half an onion, a quarter head of cabbage)."
+  def count_waste_total(entries) do
+    entries
+    |> Enum.filter(&(&1.kind == :perishable_partial and &1.dimension == :count))
+    |> Enum.reduce(Decimal.new(0), fn entry, acc ->
+      Decimal.add(acc, entry.waste_count || Decimal.new(0))
+    end)
   end
 
   @doc "Total unclaimed surplus portions across producing slots."
@@ -177,8 +197,8 @@ defmodule Mise.Planner.Waste do
   Waste comes first, then surplus, then the number of blocking rows. Callers add
   their own tie-breakers (overlap, variety, time).
   """
-  def objective(%{waste_g: waste_g, surplus_portions: surplus}) do
-    {waste_g, surplus, 0}
+  def objective(%{waste_g: waste_g, surplus_portions: surplus} = audit) do
+    {waste_g, surplus, audit[:count_waste] || Decimal.new(0), 0}
   end
 
   defp producers(slots) do
@@ -313,9 +333,7 @@ defmodule Mise.Planner.Waste do
 
     partials =
       requirements
-      |> Enum.map(fn {_id, %{ingredient: ingredient, required: required}} ->
-        purchase_partial(ingredient, required)
-      end)
+      |> Enum.map(fn {_key, requirement} -> purchase_partial(requirement) end)
       |> Enum.reject(&is_nil/1)
 
     partials ++ Map.values(unknown)
@@ -338,9 +356,17 @@ defmodule Mise.Planner.Waste do
   end
 
   defp add_line(%{ingredient: ingredient} = line, batch_size, reqs, unknown) do
+    if not ingredient.is_perishable or not ingredient.waste_tracked do
+      {reqs, unknown}
+    else
+      dispatch_line(line, ingredient, batch_size, reqs, unknown)
+    end
+  end
+
+  defp dispatch_line(line, ingredient, batch_size, reqs, unknown) do
     cond do
-      not ingredient.is_perishable or not ingredient.waste_tracked ->
-        {reqs, unknown}
+      Map.get(line, :amount_dimension) == :count and not is_nil(Map.get(line, :quantity)) ->
+        add_count_line(line, ingredient, batch_size, reqs, unknown)
 
       is_nil(line.grams) ->
         {reqs, put_unknown(unknown, ingredient, "has no gram amount")}
@@ -352,19 +378,81 @@ defmodule Mise.Planner.Waste do
         {reqs, unknown}
 
       true ->
-        required = Decimal.mult(line.grams, Decimal.new(batch_size))
+        add_mass_line(line, ingredient, batch_size, reqs, unknown)
+    end
+  end
+
+  defp add_mass_line(line, ingredient, batch_size, reqs, unknown) do
+    required = Decimal.mult(line.grams, Decimal.new(batch_size))
+    key = {:mass, ingredient.id}
+
+    updated =
+      Map.update(
+        reqs,
+        key,
+        %{
+          ingredient: ingredient,
+          dimension: :mass,
+          unit: ingredient.default_unit,
+          required_g: required
+        },
+        fn existing ->
+          %{existing | required_g: Decimal.add(existing.required_g, required)}
+        end
+      )
+
+    {updated, unknown}
+  end
+
+  defp add_count_line(line, ingredient, batch_size, reqs, unknown) do
+    unit = Map.get(line, :unit) || ingredient.default_unit
+    per_unit = count_per_purchase_unit(ingredient, unit)
+
+    cond do
+      is_nil(per_unit) ->
+        {reqs, put_unknown(unknown, ingredient, "has no count purchase unit")}
+
+      Decimal.compare(per_unit, Decimal.new(0)) != :gt ->
+        {reqs, put_unknown(unknown, ingredient, "has an invalid count purchase unit")}
+
+      true ->
+        required = Decimal.mult(line.quantity, Decimal.new(batch_size))
+        key = {:count, ingredient.id, unit}
 
         updated =
           Map.update(
             reqs,
-            ingredient.id,
-            %{ingredient: ingredient, required: required},
+            key,
+            %{
+              ingredient: ingredient,
+              dimension: :count,
+              unit: unit,
+              required_count: required,
+              count_per_purchase_unit: per_unit
+            },
             fn existing ->
-              %{existing | required: Decimal.add(existing.required, required)}
+              %{
+                existing
+                | required_count: Decimal.add(existing.required_count, required)
+              }
             end
           )
 
         {updated, unknown}
+    end
+  end
+
+  defp count_per_purchase_unit(ingredient, unit) do
+    cond do
+      not is_nil(ingredient.count_per_purchase_unit) and
+          Decimal.compare(ingredient.count_per_purchase_unit, Decimal.new(0)) == :gt ->
+        ingredient.count_per_purchase_unit
+
+      ingredient.default_unit == unit and Measurement.dimension(unit) == :count ->
+        Decimal.new(1)
+
+      true ->
+        nil
     end
   end
 
@@ -381,7 +469,11 @@ defmodule Mise.Planner.Waste do
     })
   end
 
-  defp purchase_partial(ingredient, required) do
+  defp purchase_partial(%{dimension: :count} = requirement) do
+    count_partial(requirement)
+  end
+
+  defp purchase_partial(%{ingredient: ingredient, required_g: required}) do
     per_unit = ingredient.default_grams_per_unit
     ratio = Decimal.div(required, per_unit)
     units = ratio |> Decimal.round(0, :up) |> Decimal.to_integer()
@@ -397,6 +489,7 @@ defmodule Mise.Planner.Waste do
         blocking?: true,
         ingredient_id: ingredient.id,
         ingredient_name: name,
+        dimension: :mass,
         required_g: required,
         purchased_g: purchased,
         waste_g: waste,
@@ -406,6 +499,43 @@ defmodule Mise.Planner.Waste do
           "#{name}: needs #{format_g(required)} g, " <>
             "buys #{units} #{ingredient.default_unit}(s) = #{format_g(purchased)} g, " <>
             "#{format_g(waste)} g wasted"
+      }
+    end
+  end
+
+  defp count_partial(requirement) do
+    %{
+      ingredient: ingredient,
+      required_count: required,
+      unit: unit,
+      count_per_purchase_unit: per_unit
+    } =
+      requirement
+
+    ratio = Decimal.div(required, per_unit)
+    units = ratio |> Decimal.round(0, :up) |> Decimal.to_integer()
+    purchased = Decimal.mult(per_unit, Decimal.new(units))
+    waste = Decimal.sub(purchased, required)
+
+    if Decimal.compare(waste, Decimal.new(0)) == :gt do
+      name = safe_name(ingredient.canonical_name)
+
+      %Entry{
+        kind: :perishable_partial,
+        fingerprint: "ingredient:#{ingredient.id}:#{unit}:#{format_count(waste)}",
+        blocking?: true,
+        ingredient_id: ingredient.id,
+        ingredient_name: name,
+        dimension: :count,
+        required_count: required,
+        purchased_count: purchased,
+        waste_count: waste,
+        unit: unit,
+        units: units,
+        message:
+          "#{name}: needs #{format_count(required)} #{unit}, " <>
+            "buys #{format_count(purchased)} #{unit}, " <>
+            "#{format_count(waste)} #{unit} wasted"
       }
     end
   end
@@ -435,6 +565,13 @@ defmodule Mise.Planner.Waste do
   defp format_g(decimal) do
     decimal
     |> Decimal.round(1)
+    |> Decimal.normalize()
+    |> Decimal.to_string(:normal)
+  end
+
+  defp format_count(decimal) do
+    decimal
+    |> Decimal.round(2)
     |> Decimal.normalize()
     |> Decimal.to_string(:normal)
   end

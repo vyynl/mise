@@ -1228,7 +1228,7 @@ defmodule MiseWeb.PlanLive do
             Nothing to review — perishables are used fully and every portion has an eater.
           </p>
           <p :if={@audit.entries != []} class="text-sm muted">
-            {@audit.waste_g} g perishable waste · {@audit.surplus_portions} unclaimed portion(s).
+            {@audit.waste_g} g perishable waste{count_waste_text(@audit)} · {@audit.surplus_portions} unclaimed portion(s).
           </p>
         </div>
         <.badge :if={@audit.blocking == []} tone={:success}>clear</.badge>
@@ -2233,4 +2233,14 @@ defmodule MiseWeb.PlanLive do
   defp slot_updated_message(false), do: "Slot updated."
 
   defp unauthenticated(socket), do: {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+
+  defp count_waste_text(%{count_waste: %Decimal{} = count}) do
+    if Decimal.compare(count, Decimal.new(0)) == :gt do
+      " · #{count |> Decimal.normalize() |> Decimal.to_string(:normal)} count-unit waste"
+    else
+      ""
+    end
+  end
+
+  defp count_waste_text(_audit), do: ""
 end

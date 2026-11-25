@@ -3,6 +3,7 @@ defmodule MiseWeb.Public.RecipeHTML do
   use MiseWeb, :html
 
   alias Mise.Recipes.Recipe
+  alias Mise.Recipes.RecipeIngredient
 
   def show(assigns) do
     ~H"""
@@ -36,9 +37,19 @@ defmodule MiseWeb.Public.RecipeHTML do
 
         <section class="space-y-2">
           <h2 class="text-xl font-semibold">Ingredients</h2>
-          <ul class="list-disc space-y-1 pl-6">
-            <li :for={ingredient <- @ingredients}>{ingredient.raw_text}</li>
-          </ul>
+          <div :for={{group, lines} <- grouped(@ingredients)} class="space-y-1">
+            <h3 :if={group} class="text-sm font-semibold uppercase tracking-wide opacity-60">
+              {group}
+            </h3>
+            <ul class="list-disc space-y-1 pl-6">
+              <li :for={ingredient <- lines}>
+                {RecipeIngredient.display(ingredient)}
+                <span :if={ingredient.notes} class="text-sm opacity-60">
+                  ({ingredient.notes})
+                </span>
+              </li>
+            </ul>
+          </div>
           <p :if={@ingredients == []} class="text-sm opacity-70">No ingredient lines recorded.</p>
 
           <div :if={@components != []} class="pt-2">
@@ -114,6 +125,8 @@ defmodule MiseWeb.Public.RecipeHTML do
   defp steps(text) do
     text |> String.split(~r/\n\s*\n/, trim: true) |> Enum.map(&String.trim/1)
   end
+
+  defp grouped(lines), do: RecipeIngredient.grouped(lines)
 
   defp target(%{target: %Mise.Recipes.Recipe{} = recipe}) do
     assigns = %{recipe: recipe}

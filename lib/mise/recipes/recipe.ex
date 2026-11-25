@@ -45,6 +45,8 @@ defmodule Mise.Recipes.Recipe do
     field :prep_minutes, :integer
     field :cook_minutes, :integer
     field :active_minutes, :integer
+    field :passive_minutes, :integer
+    field :passive_note, :string
     field :instructions, :string
     field :image_url, :string
     field :notes, :string
@@ -84,6 +86,8 @@ defmodule Mise.Recipes.Recipe do
       :prep_minutes,
       :cook_minutes,
       :active_minutes,
+      :passive_minutes,
+      :passive_note,
       :instructions,
       :image_url,
       :notes,
@@ -102,6 +106,8 @@ defmodule Mise.Recipes.Recipe do
     |> validate_number(:prep_minutes, greater_than_or_equal_to: 0)
     |> validate_number(:cook_minutes, greater_than_or_equal_to: 0)
     |> validate_number(:active_minutes, greater_than_or_equal_to: 0)
+    |> validate_number(:passive_minutes, greater_than_or_equal_to: 0)
+    |> validate_length(:passive_note, max: 200)
     |> validate_number(:yield_multiplier_cooked, greater_than: 0)
     |> validate_number(:cooked_weight_per_serving_g, greater_than: 0)
     |> validate_number(:raw_weight_per_serving_g, greater_than: 0)

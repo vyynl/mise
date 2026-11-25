@@ -752,6 +752,7 @@ defmodule Mise.ShoppingList do
       mode: :line,
       grams: nil,
       grams_per_unit: nil,
+      count_per_purchase_unit: nil,
       quantity: multiplied(Map.get(line, :quantity), batch)
     }
 
@@ -766,8 +767,17 @@ defmodule Mise.ShoppingList do
     quantity = Map.get(line, :quantity)
     line_unit = clean_text(Map.get(line, :unit))
 
-    cond do
-      purchase_unit?(ingredient) and not is_nil(grams) ->
+    case entry_mode(ingredient, line) do
+      :count ->
+        count_entry(
+          base,
+          ingredient,
+          multiplied(quantity, batch),
+          line_unit || ingredient.default_unit,
+          line
+        )
+
+      :purchase_grams ->
         purchase_entry(
           base,
           ingredient,
@@ -776,8 +786,7 @@ defmodule Mise.ShoppingList do
           ingredient.default_grams_per_unit
         )
 
-      purchase_unit?(ingredient) and not is_nil(quantity) and
-          same_unit?(line_unit, ingredient.default_unit) ->
+      :purchase_quantity ->
         purchase_entry(
           base,
           ingredient,
@@ -787,12 +796,39 @@ defmodule Mise.ShoppingList do
           ingredient.default_grams_per_unit
         )
 
-      not is_nil(grams) ->
+      :grams ->
         grams_entry(base, ingredient, multiplied(grams, batch), line)
 
-      true ->
+      :line ->
         line_entry(base, ingredient, multiplied(quantity, batch), line_unit, line)
     end
+  end
+
+  defp entry_mode(ingredient, line) do
+    cond do
+      count_amount?(line) -> :count
+      purchase_unit?(ingredient) -> purchase_mode(ingredient, line)
+      not is_nil(Map.get(line, :grams)) -> :grams
+      true -> :line
+    end
+  end
+
+  defp purchase_mode(ingredient, line) do
+    cond do
+      not is_nil(Map.get(line, :grams)) ->
+        :purchase_grams
+
+      not is_nil(Map.get(line, :quantity)) and
+          same_unit?(clean_text(Map.get(line, :unit)), ingredient.default_unit) ->
+        :purchase_quantity
+
+      true ->
+        :line
+    end
+  end
+
+  defp count_amount?(line) do
+    Map.get(line, :amount_dimension) == :count and not is_nil(Map.get(line, :quantity))
   end
 
   defp base_entry(ingredient, line) do
@@ -807,6 +843,7 @@ defmodule Mise.ShoppingList do
       mode: :line,
       grams: nil,
       grams_per_unit: nil,
+      count_per_purchase_unit: nil,
       quantity: nil
     }
   end
@@ -820,6 +857,32 @@ defmodule Mise.ShoppingList do
         grams: grams,
         grams_per_unit: grams_per_unit
     }
+  end
+
+  defp count_entry(base, ingredient, quantity, unit, line) do
+    %{
+      base
+      | key: "ingredient:#{ingredient.id}:count:#{unit}",
+        unit: unit,
+        mode: :count,
+        quantity: quantity,
+        notes: Map.get(line, :raw_text),
+        count_per_purchase_unit: count_per_purchase_unit(ingredient, unit)
+    }
+  end
+
+  defp count_per_purchase_unit(ingredient, unit) do
+    cond do
+      not is_nil(ingredient.count_per_purchase_unit) and
+          Decimal.compare(ingredient.count_per_purchase_unit, Decimal.new(0)) == :gt ->
+        ingredient.count_per_purchase_unit
+
+      ingredient.default_unit == unit ->
+        Decimal.new(1)
+
+      true ->
+        nil
+    end
   end
 
   defp grams_entry(base, ingredient, grams, line) do
@@ -855,16 +918,23 @@ defmodule Mise.ShoppingList do
   defp finalize(%{mode: :purchase} = entry) do
     entry
     |> Map.put(:quantity, purchase_units(entry.grams, entry.grams_per_unit))
-    |> Map.drop([:mode, :grams, :grams_per_unit])
+    |> Map.drop([:mode, :grams, :grams_per_unit, :count_per_purchase_unit])
+  end
+
+  defp finalize(%{mode: :count} = entry) do
+    entry
+    |> Map.put(:quantity, count_units(entry.quantity, entry.count_per_purchase_unit))
+    |> Map.drop([:mode, :grams, :grams_per_unit, :count_per_purchase_unit])
   end
 
   defp finalize(%{mode: :grams} = entry) do
     entry
     |> Map.put(:quantity, entry.grams)
-    |> Map.drop([:mode, :grams, :grams_per_unit])
+    |> Map.drop([:mode, :grams, :grams_per_unit, :count_per_purchase_unit])
   end
 
-  defp finalize(entry), do: Map.drop(entry, [:mode, :grams, :grams_per_unit])
+  defp finalize(entry),
+    do: Map.drop(entry, [:mode, :grams, :grams_per_unit, :count_per_purchase_unit])
 
   defp purchase_units(grams, grams_per_unit) do
     grams
@@ -872,6 +942,17 @@ defmodule Mise.ShoppingList do
     |> Decimal.round(0, :up)
     |> Decimal.to_integer()
     |> Decimal.new()
+  end
+
+  defp count_units(nil, _per_unit), do: nil
+
+  defp count_units(quantity, nil), do: quantity
+
+  defp count_units(quantity, per_unit) do
+    quantity
+    |> Decimal.div(per_unit)
+    |> Decimal.round(0, :up)
+    |> Decimal.mult(per_unit)
   end
 
   defp multiplied(nil, _batch), do: nil
@@ -887,12 +968,16 @@ defmodule Mise.ShoppingList do
         quantity: add_quantities(existing.quantity, incoming.quantity),
         grams: add_quantities(existing.grams, incoming.grams),
         grams_per_unit: existing.grams_per_unit || incoming.grams_per_unit,
+        count_per_purchase_unit:
+          existing.count_per_purchase_unit || incoming.count_per_purchase_unit,
         notes: existing.notes || incoming.notes
     }
   end
 
   defp preferred_mode(:purchase, _mode), do: :purchase
   defp preferred_mode(_mode, :purchase), do: :purchase
+  defp preferred_mode(:count, _mode), do: :count
+  defp preferred_mode(_mode, :count), do: :count
   defp preferred_mode(:grams, _mode), do: :grams
   defp preferred_mode(_mode, :grams), do: :grams
   defp preferred_mode(mode, _incoming), do: mode

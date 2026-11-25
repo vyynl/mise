@@ -2,15 +2,16 @@ defmodule MiseWeb.RecipeImportLive do
   @moduledoc """
   URL import confirmation screen.
 
-  Nothing is written until the user submits the reviewed proposal. A component
-  split is only offered when the importer found named sections, and it is
-  opt-in.
+  Nothing is written until the user submits the reviewed proposal. The review
+  is structured (group, quantity, measure, ingredient, notes, match) with the
+  raw line kept visible for auditing. A component split is only offered when the
+  importer found a section that owns ingredients, and it is opt-in.
   """
 
   use MiseWeb, :live_view
 
   alias Mise.Recipes
-  alias Mise.Recipes.{Importer, Recipe}
+  alias Mise.Recipes.{Importer, Measurement, Recipe}
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
@@ -107,15 +108,15 @@ defmodule MiseWeb.RecipeImportLive do
       <.page_header>
         Import a recipe
         <:subtitle>
-          JSON-LD first, then a heuristic fallback. You review every field before
-          anything is written.
+          JSON-LD and static HTML are merged field by field. You review every
+          ingredient and time before anything is written.
         </:subtitle>
         <:actions>
           <.link navigate={~p"/recipes"} class="btn btn-ghost btn-sm">Back to recipes</.link>
         </:actions>
       </.page_header>
 
-      <div class="mx-auto mt-6 max-w-3xl space-y-4">
+      <div class="mx-auto mt-6 max-w-4xl space-y-4">
         <.section_card title="Recipe URL">
           <form id="import-url" phx-submit="preview" class="space-y-3">
             <.field for="import-url-field" label="Recipe URL" hint="Public http(s) pages only.">
@@ -147,13 +148,27 @@ defmodule MiseWeb.RecipeImportLive do
         <section :if={@proposal} class="space-y-4" aria-labelledby="import-review-heading">
           <.section_card title="Review before saving" id="import-review">
             <div class="mb-3 flex flex-wrap items-center gap-2">
-              <.badge tone={:muted}>{length(@proposal.raw_ingredients)} ingredients</.badge>
+              <.badge tone={:muted}>{length(@proposal.ingredients)} ingredients</.badge>
               <.badge :if={@proposal.components != []} tone={:info}>
                 {length(@proposal.components)} component(s) proposed
               </.badge>
             </div>
 
-            <p :for={warning <- @proposal.warnings} class="text-sm text-warning">{warning}</p>
+            <div class="mb-3 flex flex-wrap gap-2">
+              <.source_badge label="title" source={@proposal.field_sources.title} />
+              <.source_badge label="ingredients" source={@proposal.field_sources.ingredients} />
+              <.source_badge label="instructions" source={@proposal.field_sources.instructions} />
+              <.source_badge label="prep" source={@proposal.field_sources.prep_minutes} />
+              <.source_badge label="cook" source={@proposal.field_sources.cook_minutes} />
+            </div>
+
+            <p
+              :for={warning <- @proposal.warnings}
+              class="flex items-start gap-2 text-sm text-warning"
+            >
+              <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0" />
+              <span>{warning}</span>
+            </p>
             <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
 
             <form id="import-commit" phx-submit="commit" class="mt-3 space-y-5">
@@ -207,7 +222,7 @@ defmodule MiseWeb.RecipeImportLive do
                   </.field>
                 </div>
                 <div class="grid gap-3 sm:grid-cols-3">
-                  <.field for="import-prep" label="Prep minutes (elapsed)">
+                  <.field for="import-prep" label="Prep minutes (hands-on)">
                     <input
                       id="import-prep"
                       type="number"
@@ -238,6 +253,9 @@ defmodule MiseWeb.RecipeImportLive do
                     />
                   </.field>
                 </div>
+                <p :if={@proposal.passive_note} class="text-sm muted">
+                  Inactive time: {@proposal.passive_note}
+                </p>
               </fieldset>
 
               <fieldset class="space-y-1 border-t border-base-200 pt-4">
@@ -254,16 +272,170 @@ defmodule MiseWeb.RecipeImportLive do
               </fieldset>
 
               <fieldset class="space-y-3 border-t border-base-200 pt-4">
-                <legend class="eyebrow mb-2">Content</legend>
-                <.field for="import-ingredients" label="Ingredients (one per line)">
-                  <textarea
-                    id="import-ingredients"
-                    name="import[raw_ingredients]"
-                    rows="8"
-                    class="textarea textarea-bordered w-full"
-                  >{Enum.join(@proposal.raw_ingredients, "\n")}</textarea>
-                </.field>
-                <.field for="import-instructions" label="Instructions">
+                <legend class="eyebrow mb-2">Ingredients</legend>
+                <p class="text-sm muted">
+                  Raw lines stay visible. Edit quantity, measure, name, or notes
+                  without re-importing; the match column learns an alias on save.
+                </p>
+                <div class="overflow-x-auto">
+                  <table class="table table-sm">
+                    <thead>
+                      <tr>
+                        <th scope="col">Group</th>
+                        <th scope="col">Quantity</th>
+                        <th scope="col">Measure</th>
+                        <th scope="col">Ingredient</th>
+                        <th scope="col">Notes</th>
+                        <th scope="col">Match</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr :for={{row, index} <- Enum.with_index(@proposal.ingredients)}>
+                        <td class="min-w-24">
+                          <input
+                            type="text"
+                            name={"import[ingredients][#{index}][group_name]"}
+                            value={row.group_name}
+                            placeholder="—"
+                            class="input input-bordered input-xs w-full"
+                            aria-label={"Ingredient group #{index + 1}"}
+                          />
+                        </td>
+                        <td class="min-w-20">
+                          <input
+                            type="text"
+                            name={"import[ingredients][#{index}][quantity]"}
+                            value={decimal(row.quantity)}
+                            placeholder="—"
+                            class="input input-bordered input-xs w-full"
+                            aria-label={"Quantity #{index + 1}"}
+                          />
+                        </td>
+                        <td class="min-w-20">
+                          <input
+                            type="text"
+                            name={"import[ingredients][#{index}][unit]"}
+                            value={row.unit}
+                            placeholder="each"
+                            class="input input-bordered input-xs w-full"
+                            aria-label={"Measure #{index + 1}"}
+                          />
+                        </td>
+                        <td class="min-w-36">
+                          <input
+                            type="text"
+                            name={"import[ingredients][#{index}][name]"}
+                            value={row.name}
+                            class="input input-bordered input-xs w-full"
+                            aria-label={"Ingredient #{index + 1}"}
+                          />
+                        </td>
+                        <td class="min-w-36">
+                          <input
+                            type="text"
+                            name={"import[ingredients][#{index}][notes]"}
+                            value={row.notes}
+                            placeholder="—"
+                            class="input input-bordered input-xs w-full"
+                            aria-label={"Notes #{index + 1}"}
+                          />
+                        </td>
+                        <td class="min-w-48">
+                          <select
+                            name={"import[ingredients][#{index}][match_id]"}
+                            class="select select-bordered select-xs w-full"
+                            aria-label={"Ingredient match #{index + 1}"}
+                          >
+                            <option value="new" selected={is_nil(match_id(row))}>
+                              Create new ingredient
+                            </option>
+                            <option
+                              :for={candidate <- match_candidates(row)}
+                              value={candidate.ingredient_id}
+                              selected={match_id(row) == candidate.ingredient_id}
+                            >
+                              {candidate.name} — {percent(candidate.score)}
+                            </option>
+                          </select>
+                          <p class="mt-1 text-xs muted">{match_hint(row)}</p>
+                        </td>
+                        <td class="hidden">
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][raw]"}
+                            value={row.raw}
+                          />
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][original_name]"}
+                            value={row.name}
+                          />
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][original_quantity]"}
+                            value={decimal(row.quantity)}
+                          />
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][original_unit]"}
+                            value={row.unit}
+                          />
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][amount_dimension]"}
+                            value={row.amount_dimension}
+                          />
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][measurement_kind]"}
+                            value={row.measurement_kind}
+                          />
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][measurement_components]"}
+                            value={Jason.encode!(row.measurement_components || [])}
+                          />
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][grams]"}
+                            value={decimal(row.grams)}
+                          />
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][conversion_source]"}
+                            value={row.conversion_source}
+                          />
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][match_confidence]"}
+                            value={match_confidence(row)}
+                          />
+                          <input
+                            type="hidden"
+                            name={"import[ingredients][#{index}][match_reason]"}
+                            value={match_reason(row)}
+                          />
+                        </td>
+                      </tr>
+                      <tr :for={{row, index} <- Enum.with_index(@proposal.ingredients)}>
+                        <td colspan="6" class="pt-0 text-xs muted">
+                          <span class="font-mono">raw:</span> {row.raw}
+                          <span :if={row.warnings != []}>
+                            · {Enum.join(row.warnings, "; ")}
+                          </span>
+                          <span :if={row.amount_dimension == :volume and is_nil(row.grams)}>
+                            · weight unknown (no density or per-unit conversion)
+                          </span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </fieldset>
+
+              <fieldset class="space-y-3 border-t border-base-200 pt-4">
+                <legend class="eyebrow mb-2">Instructions</legend>
+                <.field for="import-instructions" label="Method">
                   <textarea
                     id="import-instructions"
                     name="import[instructions]"
@@ -302,6 +474,23 @@ defmodule MiseWeb.RecipeImportLive do
     """
   end
 
+  attr :label, :string, required: true
+  attr :source, :atom, required: true
+
+  defp source_badge(assigns) do
+    ~H"""
+    <.badge tone={source_tone(@source)}>{@label}: {source_label(@source)}</.badge>
+    """
+  end
+
+  defp source_tone(:json_ld), do: :success
+  defp source_tone(:html), do: :info
+  defp source_tone(_source), do: :warning
+
+  defp source_label(:json_ld), do: "JSON-LD"
+  defp source_label(:html), do: "HTML fallback"
+  defp source_label(_source), do: "missing"
+
   defp import_tag_options do
     [
       {:meal_breakfast, "Breakfast"},
@@ -321,7 +510,7 @@ defmodule MiseWeb.RecipeImportLive do
         {field, params[Atom.to_string(field)] == "true"}
       end
 
-    %{
+    base = %{
       title: params["title"],
       role: role_atom(params["role"]),
       cuisine: blank_to_nil(params["cuisine"]),
@@ -332,20 +521,144 @@ defmodule MiseWeb.RecipeImportLive do
       instructions: blank_to_nil(params["instructions"]),
       raw_ingredients: split_lines(params["raw_ingredients"])
     }
-    |> Map.merge(tag_attrs)
+
+    base =
+      case ingredient_rows(params["ingredients"]) do
+        nil -> base
+        rows -> Map.put(base, :ingredients, rows)
+      end
+
+    Map.merge(base, tag_attrs)
   end
 
-  defp role_atom(role) when is_binary(role) do
-    Enum.find(Recipe.roles(), &(Atom.to_string(&1) == role)) || :entree
+  defp ingredient_rows(nil), do: nil
+
+  defp ingredient_rows(params) when is_map(params) do
+    params
+    |> Enum.sort_by(fn {key, _value} ->
+      case Integer.parse(to_string(key)) do
+        {index, _} -> index
+        :error -> 0
+      end
+    end)
+    |> Enum.map(fn {_index, row} -> ingredient_row(row) end)
+    |> Enum.reject(&(&1.name == "" and &1.raw == ""))
   end
 
-  defp role_atom(_), do: :entree
+  defp ingredient_rows(_params), do: nil
 
-  defp split_lines(nil), do: []
+  defp ingredient_row(params) do
+    original_name = text(params["original_name"])
+    name = text(params["name"])
 
-  defp split_lines(text) do
-    text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+    changed_core =
+      name != original_name or
+        text(params["quantity"]) != text(params["original_quantity"]) or
+        text(params["unit"]) != text(params["original_unit"])
+
+    unit = nil_if_blank(params["unit"])
+    quantity = quantity(params["quantity"])
+
+    dimension =
+      if changed_core, do: infer_dimension(unit, quantity), else: atom(params["amount_dimension"])
+
+    grams = if changed_core, do: nil, else: decimal_or_nil(params["grams"])
+
+    components =
+      if changed_core do
+        primary_components(quantity, unit)
+      else
+        decode_components(params["measurement_components"])
+      end
+
+    kind = if changed_core, do: :unknown, else: atom(params["measurement_kind"]) || :unknown
+
+    {selected_id, create_new, confidence, reason} =
+      match_from_params(params, name, original_name, changed_core)
+
+    %{
+      raw: text(params["raw"]),
+      name: name,
+      notes: nil_if_blank(params["notes"]),
+      group_name: nil_if_blank(params["group_name"]),
+      quantity: quantity,
+      unit: unit,
+      amount_dimension: dimension,
+      measurement_components: components,
+      measurement_kind: kind,
+      grams: grams,
+      conversion_source: if(changed_core, do: :none, else: atom(params["conversion_source"])),
+      match: %{
+        selected_id: selected_id,
+        confidence: confidence,
+        reason: reason
+      },
+      create_new: create_new
+    }
   end
+
+  defp match_from_params(params, name, _original_name, changed_core) do
+    if changed_core or name == "" do
+      {nil, false, nil, nil}
+    else
+      match_choice(text(params["match_id"]), params)
+    end
+  end
+
+  defp match_choice(choice, _params) when choice in ["new", ""],
+    do: {nil, true, nil, :created}
+
+  defp match_choice(choice, params) do
+    case Integer.parse(choice) do
+      {selected_id, _} ->
+        {selected_id, false, float(params["match_confidence"]), atom(params["match_reason"])}
+
+      :error ->
+        {nil, true, nil, :created}
+    end
+  end
+
+  defp primary_components(nil, _unit), do: []
+
+  defp primary_components(quantity, unit) do
+    [%{"value" => Decimal.to_string(quantity), "unit" => unit, "role" => "primary"}]
+  end
+
+  defp decode_components(nil), do: []
+  defp decode_components(""), do: []
+
+  defp decode_components(text) do
+    case Jason.decode(text) do
+      {:ok, list} when is_list(list) -> list
+      _ -> []
+    end
+  end
+
+  defp infer_dimension(nil, _quantity), do: nil
+
+  defp infer_dimension(unit, quantity) do
+    case Measurement.dimension(unit) do
+      nil -> if(quantity, do: :count, else: nil)
+      dimension -> dimension
+    end
+  end
+
+  defp quantity(nil), do: nil
+  defp quantity(""), do: nil
+  defp quantity(value), do: decimal_or_nil(value)
+
+  defp decimal_or_nil(nil), do: nil
+  defp decimal_or_nil(""), do: nil
+
+  defp decimal_or_nil(value) do
+    case Measurement.number(to_string(value)) do
+      {:ok, decimal} -> decimal
+      :error -> nil
+    end
+  end
+
+  defp decimal(nil), do: ""
+  defp decimal(%Decimal{} = value), do: Decimal.to_string(value)
 
   defp integer(nil), do: nil
   defp integer(""), do: nil
@@ -357,10 +670,83 @@ defmodule MiseWeb.RecipeImportLive do
     end
   end
 
+  defp float(nil), do: nil
+  defp float(""), do: nil
+
+  defp float(value) do
+    case Float.parse(to_string(value)) do
+      {number, _} -> number
+      :error -> nil
+    end
+  end
+
+  defp atom(nil), do: nil
+  defp atom(""), do: nil
+
+  defp atom(value) when is_binary(value) do
+    String.to_existing_atom(value)
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp atom(_value), do: nil
+
+  defp split_lines(nil), do: []
+
+  defp split_lines(text) do
+    text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+  end
+
+  defp blank_to_nil(nil), do: nil
   defp blank_to_nil(""), do: nil
-  defp blank_to_nil(value), do: value
+
+  defp blank_to_nil(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp nil_if_blank(value), do: blank_to_nil(value)
+
+  defp text(nil), do: ""
+  defp text(value), do: value |> to_string() |> String.trim()
+
+  defp role_atom(role) when is_binary(role) do
+    Enum.find(Recipe.roles(), &(Atom.to_string(&1) == role)) || :entree
+  end
+
+  defp role_atom(_), do: :entree
 
   defp label(atom), do: atom |> Atom.to_string() |> String.replace("_", " ")
+
+  defp match_id(%{match: %{selected_id: id}}) when is_integer(id), do: id
+  defp match_id(_row), do: nil
+
+  defp match_candidates(%{match: %{candidates: candidates}}) when is_list(candidates),
+    do: candidates
+
+  defp match_candidates(_row), do: []
+
+  defp match_confidence(%{match: %{confidence: confidence}}), do: confidence
+  defp match_confidence(_row), do: nil
+
+  defp match_reason(%{match: %{reason: reason}}), do: reason
+  defp match_reason(_row), do: nil
+
+  defp match_hint(%{match: %{status: :auto, confidence: confidence}}) do
+    "auto-linked at #{percent(confidence)}"
+  end
+
+  defp match_hint(%{match: %{status: :suggested, confidence: confidence}}) do
+    "suggested (#{percent(confidence)}); confirm or create new"
+  end
+
+  defp match_hint(_row), do: "no close match; a new generic ingredient will be created"
+
+  defp percent(nil), do: "—"
+  defp percent(score) when is_number(score), do: "#{round(score * 100)}%"
+  defp percent(_score), do: "—"
 
   defp error_message(:invalid_scheme), do: "Only http(s) URLs can be imported."
   defp error_message(:invalid_url), do: "That URL is not valid."

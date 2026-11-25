@@ -6,7 +6,7 @@ defmodule Mise.RecipesTest do
   alias Mise.Ingredients
   alias Mise.Ingredients.Ingredient
   alias Mise.Recipes
-  alias Mise.Recipes.Recipe
+  alias Mise.Recipes.{IngredientParser, Recipe}
 
   setup do
     Ingredients.seed_defaults()
@@ -304,6 +304,57 @@ defmodule Mise.RecipesTest do
 
       assert {:ok, recipe} = Recipes.commit_import(proposal, user, components: [])
       assert Recipes.components(recipe) == []
+    end
+
+    test "commits structured rows, resolves aliases, and keeps count amounts", %{user: user} do
+      {:ok, lamb} =
+        Ingredients.create_ingredient(%{canonical_name: "lamb mince", category: :meat})
+
+      {:ok, salt} =
+        Ingredients.create_ingredient(%{
+          canonical_name: "salt",
+          aliases: ["kosher salt"],
+          category: :spices
+        })
+
+      raw = [
+        "1 lb / 500 g   lamb mince ((ground lamb))",
+        "1 tsp cooking / kosher salt",
+        "1/2 large onion",
+        "2 cloves garlic"
+      ]
+
+      proposal = %{
+        title: "Structured Import",
+        raw_ingredients: raw,
+        ingredients: Enum.map(raw, &IngredientParser.parse/1)
+      }
+
+      assert {:ok, recipe} = Recipes.commit_import(proposal, user)
+      lines = Recipes.core_ingredients(recipe)
+
+      lamb_line = Enum.find(lines, &(&1.raw_text =~ "lamb mince"))
+      assert lamb_line.ingredient_id == lamb.id
+      assert Decimal.equal?(lamb_line.grams, Decimal.new(500))
+      assert lamb_line.amount_dimension == :mass
+      assert lamb_line.measurement_kind == :equivalent
+      assert lamb_line.notes == "ground lamb"
+      assert length(lamb_line.measurement_components) == 2
+
+      salt_line = Enum.find(lines, &(&1.raw_text =~ "kosher salt"))
+      assert salt_line.ingredient_id == salt.id
+
+      onion_line = Enum.find(lines, &(&1.raw_text =~ "onion"))
+      assert Decimal.equal?(onion_line.quantity, Decimal.new("0.5"))
+      assert onion_line.unit == "each"
+      assert onion_line.amount_dimension == :count
+      assert onion_line.notes == "large"
+
+      garlic_line = Enum.find(lines, &(&1.raw_text =~ "garlic"))
+      assert garlic_line.unit == "clove"
+      assert garlic_line.amount_dimension == :count
+
+      refute Ingredients.get_by_name("/ 500 g lamb mince ((ground lamb))")
     end
   end
 

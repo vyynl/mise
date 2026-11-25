@@ -120,11 +120,13 @@ defmodule Mise.Recipes do
 
   def update_recipe(%Recipe{} = recipe, attrs) do
     {raw_ingredients, attrs} = Map.pop(attrs, :raw_ingredients)
+    {structured, attrs} = Map.pop(attrs, :ingredients)
 
     Repo.transaction(fn ->
       with {:ok, updated} <-
              recipe |> Recipe.changeset(attrs) |> Repo.update(),
-           {:ok, updated} <- maybe_replace_ingredients(updated, raw_ingredients) do
+           {:ok, updated} <-
+             maybe_replace_ingredients(updated, raw_ingredients, structured) do
         updated
       else
         {:error, reason} -> Repo.rollback(reason)
@@ -232,10 +234,13 @@ defmodule Mise.Recipes do
         prep_minutes: proposal[:prep_minutes],
         cook_minutes: proposal[:cook_minutes],
         active_minutes: proposal[:active_minutes],
+        passive_minutes: proposal[:passive_minutes],
+        passive_note: proposal[:passive_note],
         instructions: proposal[:instructions],
         image_url: proposal[:image_url],
         source_url: proposal[:source_url],
         raw_ingredients: proposal[:raw_ingredients] || [],
+        ingredients: proposal[:ingredients],
         public: public
       }
       |> Map.merge(meal_tags)
@@ -265,7 +270,13 @@ defmodule Mise.Recipes do
   # ---------------------------------------------------------------------------
 
   defp do_create_recipe(attrs, user) do
-    raw_ingredients = normalize_raw_ingredients(Map.get(attrs, :raw_ingredients))
+    {structured, attrs} = Map.pop(attrs, :ingredients)
+
+    raw_ingredients =
+      case {normalize_raw_ingredients(Map.get(attrs, :raw_ingredients)), structured} do
+        {[], rows} when is_list(rows) and rows != [] -> Enum.map(rows, &row_raw_text/1)
+        {raw, _rows} -> raw
+      end
 
     attrs =
       attrs
@@ -273,7 +284,7 @@ defmodule Mise.Recipes do
       |> Map.put(:created_by, user.id)
 
     with {:ok, recipe} <- insert_with_unique_slug(attrs) do
-      replace_ingredients(recipe, raw_ingredients)
+      replace_ingredients(recipe, raw_ingredients, structured)
     end
   end
 
@@ -304,10 +315,10 @@ defmodule Mise.Recipes do
     end
   end
 
-  defp maybe_replace_ingredients(recipe, nil), do: {:ok, recipe}
+  defp maybe_replace_ingredients(recipe, nil, nil), do: {:ok, recipe}
 
-  defp maybe_replace_ingredients(recipe, raw_ingredients) do
-    replace_ingredients(recipe, normalize_raw_ingredients(raw_ingredients))
+  defp maybe_replace_ingredients(recipe, raw_ingredients, structured) do
+    replace_ingredients(recipe, normalize_raw_ingredients(raw_ingredients), structured)
   end
 
   defp normalize_raw_ingredients(nil), do: []
@@ -316,67 +327,297 @@ defmodule Mise.Recipes do
     text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
   end
 
-  defp normalize_raw_ingredients(list) when is_list(list), do: list
-
-  defp replace_ingredients(recipe, raw_ingredients) do
-    Repo.delete_all(from ri in RecipeIngredient, where: ri.recipe_id == ^recipe.id)
-
-    raw_ingredients
-    |> Enum.reject(&(to_string(&1) |> String.trim() == ""))
-    |> Enum.with_index()
-    |> Enum.reduce_while({:ok, recipe}, fn {raw_text, index}, {:ok, recipe} ->
-      case insert_ingredient_line(recipe, to_string(raw_text), index) do
-        {:ok, _line} -> {:cont, {:ok, recipe}}
-        {:error, changeset} -> {:halt, {:error, changeset}}
-      end
-    end)
+  defp normalize_raw_ingredients(list) when is_list(list) do
+    list
+    |> Enum.map(&to_string/1)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
   end
 
-  defp insert_ingredient_line(recipe, raw_text, index) do
-    parsed = IngredientParser.parse(raw_text)
-    {ingredient_id, grams} = resolve_ingredient(parsed)
+  defp replace_ingredients(recipe, raw_ingredients, structured) do
+    Repo.delete_all(from ri in RecipeIngredient, where: ri.recipe_id == ^recipe.id)
 
-    %RecipeIngredient{recipe_id: recipe.id}
-    |> RecipeIngredient.changeset(%{
-      ingredient_id: ingredient_id,
+    catalog = Mise.Ingredients.list_ingredients()
+    conversions = IngredientsApi.conversions_for(Enum.map(catalog, & &1.id))
+
+    recipe
+    |> insert_rows(ingredient_rows(raw_ingredients, structured), catalog, conversions)
+  end
+
+  defp ingredient_rows(raw_ingredients, structured) do
+    rows =
+      case structured do
+        list when is_list(list) and list != [] -> list
+        _ -> Enum.map(raw_ingredients, &%{raw: &1})
+      end
+
+    rows
+    |> Enum.reject(&(row_raw_text(&1) == "" and blank?(Map.get(&1, :name))))
+    |> Enum.with_index()
+  end
+
+  defp insert_rows(recipe, rows, catalog, conversions) do
+    rows
+    |> Enum.reduce_while({:ok, recipe, nil}, fn {row, index}, {:ok, recipe, group} ->
+      step_row(recipe, row, index, group, catalog, conversions)
+    end)
+    |> case do
+      {:ok, recipe, _group} -> {:ok, recipe}
+      {:error, changeset} -> {:error, changeset}
+    end
+  end
+
+  defp step_row(recipe, row, index, group, catalog, conversions) do
+    parsed = row_to_parsed(row)
+
+    if parsed.group? do
+      {:cont, {:ok, recipe, parsed.group_name}}
+    else
+      insert_row(recipe, parsed, parsed.group_name || group, index, catalog, conversions)
+    end
+  end
+
+  defp insert_row(recipe, parsed, group, index, catalog, conversions) do
+    case insert_ingredient_line(recipe, parsed, group, index, catalog, conversions) do
+      {:ok, _line} -> {:cont, {:ok, recipe, group}}
+      {:error, changeset} -> {:halt, {:error, changeset}}
+    end
+  end
+
+  defp row_to_parsed(row) do
+    parsed =
+      if Map.has_key?(row, :name) or Map.has_key?(row, "name") do
+        normalize_row(row)
+      else
+        IngredientParser.parse(row_raw_text(row))
+      end
+
+    %{
+      raw: parsed.raw,
+      name: parsed.name,
+      notes: parsed.notes,
+      group_name: parsed.group_name,
+      group?: parsed.group?,
+      quantity: parsed.quantity,
+      unit: parsed.unit,
+      amount_dimension: parsed.amount_dimension,
+      measurement_components: parsed.measurement_components,
+      measurement_kind: parsed.measurement_kind,
+      grams: parsed.grams,
+      conversion_source: parsed.conversion_source,
+      match: Map.get(parsed, :match),
+      create_new: Map.get(parsed, :create_new, false)
+    }
+  end
+
+  defp normalize_row(row) do
+    row = Map.new(row, fn {key, value} -> {normalize_key(key), value} end)
+    raw = row_raw_text(row)
+
+    %{
+      raw: raw,
+      name: to_string(row[:name] || ""),
+      notes: text_or_nil(row[:notes]),
+      group_name: text_or_nil(row[:group_name] || row[:group]),
+      group?: false,
+      quantity: decimal_or_nil(row[:quantity]),
+      unit: text_or_nil(row[:unit]),
+      amount_dimension: atom_or_nil(row[:amount_dimension]),
+      measurement_components: row[:measurement_components] || [],
+      measurement_kind: atom_or_nil(row[:measurement_kind]),
+      grams: decimal_or_nil(row[:grams]),
+      conversion_source: atom_or_nil(row[:conversion_source]),
+      match: row[:match],
+      create_new: truthy?(row[:create_new])
+    }
+  end
+
+  defp insert_ingredient_line(recipe, parsed, group, index, catalog, conversions) do
+    resolved = resolve_ingredient(parsed, catalog)
+    ingredient = resolved.ingredient
+
+    {grams, conversion_source} =
+      conversion(ingredient, parsed, conversions)
+
+    attrs = %{
+      ingredient_id: ingredient && ingredient.id,
       raw_text: parsed.raw,
+      notes: parsed.notes,
+      group_name: group,
       quantity: parsed.quantity,
       unit: parsed.unit,
       grams: grams,
+      amount_dimension: parsed.amount_dimension,
+      measurement_components: parsed.measurement_components,
+      measurement_kind: parsed.measurement_kind || :unknown,
+      conversion_source: conversion_source,
+      match_confidence: resolved.confidence,
+      match_reason: resolved.reason && to_string(resolved.reason),
       display_order: index
-    })
+    }
+
+    %RecipeIngredient{recipe_id: recipe.id}
+    |> RecipeIngredient.changeset(attrs)
     |> Repo.insert()
   end
 
-  defp resolve_ingredient(%{name: ""}), do: {nil, nil}
-
-  defp resolve_ingredient(%{name: name} = parsed) do
-    case IngredientsApi.find_or_create_stub(name) do
-      {:ok, ingredient} -> {ingredient.id, grams_for(parsed, ingredient)}
-      {:error, _changeset} -> {nil, nil}
-    end
+  defp resolve_ingredient(%{name: name}, _catalog) when name in [nil, ""] do
+    %{ingredient: nil, confidence: nil, reason: nil}
   end
 
-  defp grams_for(%{quantity: nil}, _ingredient), do: nil
+  defp resolve_ingredient(parsed, catalog) do
+    name = String.trim(parsed.name)
 
-  defp grams_for(%{quantity: quantity, unit: unit}, ingredient) do
     cond do
-      unit == "g" ->
-        quantity
+      parsed.create_new ->
+        case IngredientsApi.find_or_create_stub(name) do
+          {:ok, ingredient} -> %{ingredient: ingredient, confidence: nil, reason: :created}
+          {:error, _changeset} -> %{ingredient: nil, confidence: nil, reason: :unresolved}
+        end
 
-      unit == "kg" ->
-        Decimal.mult(quantity, Decimal.new(1000))
+      ingredient = selected_ingredient(parsed) ->
+        learn_alias(ingredient, name)
+        matched(ingredient, parsed, nil, :selected)
 
-      unit == "ml" and ingredient.density_g_per_ml ->
-        Decimal.mult(quantity, ingredient.density_g_per_ml)
-
-      unit == ingredient.default_unit and ingredient.default_grams_per_unit ->
-        Decimal.mult(quantity, ingredient.default_grams_per_unit)
+      match = IngredientsApi.auto_match(name, ingredients: catalog) ->
+        learn_alias(match.ingredient, name)
+        %{ingredient: match.ingredient, confidence: match.score, reason: match.reason}
 
       true ->
-        nil
+        case IngredientsApi.find_or_create_stub(name) do
+          {:ok, ingredient} -> %{ingredient: ingredient, confidence: nil, reason: :created}
+          {:error, _changeset} -> %{ingredient: nil, confidence: nil, reason: :unresolved}
+        end
     end
   end
+
+  defp selected_ingredient(%{match: %{selected_id: id}}) when is_integer(id) do
+    IngredientsApi.get_ingredient(id)
+  end
+
+  defp selected_ingredient(_parsed), do: nil
+
+  defp matched(ingredient, parsed, score, reason) do
+    match = Map.get(parsed, :match) || %{}
+
+    %{
+      ingredient: ingredient,
+      confidence: score || Map.get(match, :confidence),
+      reason: Map.get(match, :reason) || reason
+    }
+  end
+
+  defp learn_alias(nil, _name), do: :ok
+
+  defp learn_alias(ingredient, name) do
+    case IngredientsApi.learn_alias(ingredient, name) do
+      {:ok, _updated} -> :ok
+      _ -> :ok
+    end
+  end
+
+  defp conversion(nil, _parsed, _conversions), do: {nil, :none}
+
+  defp conversion(ingredient, parsed, conversions) do
+    if parsed.grams do
+      {parsed.grams, parsed.conversion_source || :explicit_grams}
+    else
+      IngredientsApi.grams_for(
+        ingredient,
+        parsed.quantity,
+        parsed.unit,
+        parsed.amount_dimension,
+        conversions: conversions
+      )
+    end
+  end
+
+  defp row_raw_text(row) when is_map(row) do
+    row
+    |> Map.new(fn {key, value} -> {normalize_key(key), value} end)
+    |> Map.get(:raw)
+    |> text_or_nil()
+    |> Kernel.||(row_raw_from_fields(row))
+  end
+
+  defp row_raw_text(raw) when is_binary(raw), do: String.trim(raw)
+  defp row_raw_text(_raw), do: ""
+
+  defp row_raw_from_fields(row) do
+    row = Map.new(row, fn {key, value} -> {normalize_key(key), value} end)
+
+    [row[:quantity], row[:unit], row[:name]]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
+    |> String.trim()
+  end
+
+  @row_keys %{
+    "raw" => :raw,
+    "raw_text" => :raw,
+    "name" => :name,
+    "notes" => :notes,
+    "group" => :group_name,
+    "group_name" => :group_name,
+    "quantity" => :quantity,
+    "unit" => :unit,
+    "amount_dimension" => :amount_dimension,
+    "measurement_components" => :measurement_components,
+    "measurement_kind" => :measurement_kind,
+    "grams" => :grams,
+    "conversion_source" => :conversion_source,
+    "match" => :match,
+    "create_new" => :create_new,
+    "ingredient_id" => :ingredient_id
+  }
+
+  defp normalize_key(key) when is_atom(key), do: key
+  defp normalize_key(key) when is_binary(key), do: Map.get(@row_keys, key, key)
+  defp normalize_key(key), do: key
+
+  defp text_or_nil(nil), do: nil
+
+  defp text_or_nil(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp text_or_nil(_value), do: nil
+
+  defp decimal_or_nil(nil), do: nil
+  defp decimal_or_nil(""), do: nil
+  defp decimal_or_nil(%Decimal{} = value), do: value
+
+  defp decimal_or_nil(value) when is_number(value), do: Decimal.new(value)
+
+  defp decimal_or_nil(value) when is_binary(value) do
+    case Decimal.parse(String.replace(value, ",", ".")) do
+      {decimal, ""} -> decimal
+      _ -> nil
+    end
+  end
+
+  defp decimal_or_nil(_value), do: nil
+
+  defp atom_or_nil(nil), do: nil
+  defp atom_or_nil(value) when is_atom(value), do: value
+
+  defp atom_or_nil(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      text -> String.to_existing_atom(text)
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp atom_or_nil(_value), do: nil
+
+  defp truthy?(value), do: value in [true, "true", "1", 1]
+
+  defp blank?(value), do: text_or_nil(value) == nil
 
   defp do_attach_components(recipe, [], _user), do: {:ok, recipe}
 

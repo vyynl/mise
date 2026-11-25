@@ -15,6 +15,23 @@ defmodule Mise.Ingredients.InternalApi do
   @doc "Finds or generic-seeds an ingredient referenced by a recipe."
   def find_or_create_stub(name, opts \\ []), do: Ingredients.find_or_create_stub(name, opts)
 
+  @doc "Ranked match candidates for an imported name (max 3, best first)."
+  def match_candidates(name, opts \\ []), do: Ingredients.match_candidates(name, opts)
+
+  @doc "Best ranked match above the auto-link threshold, or nil."
+  def auto_match(name, opts \\ []), do: Ingredients.auto_match(name, opts)
+
+  @doc "Adds a cleaned import name as an alias on a confirmed match."
+  def learn_alias(ingredient, name), do: Ingredients.learn_alias(ingredient, name)
+
+  @doc "Converts an entered amount to grams through a known table or density."
+  def grams_for(ingredient, quantity, unit, dimension, opts \\ []) do
+    Ingredients.grams_for(ingredient, quantity, unit, dimension, opts)
+  end
+
+  @doc "Batch conversion rows keyed by ingredient id."
+  def conversions_for(ingredient_ids), do: Ingredients.conversions_for(ingredient_ids)
+
   @doc "Returns `{unit, grams_per_unit}` purchase defaults for waste math."
   def purchase_unit(%Ingredient{} = ingredient) do
     {ingredient.default_unit, ingredient.default_grams_per_unit}

@@ -12,7 +12,7 @@ defmodule MiseWeb.RecipeLive do
   use MiseWeb, :live_view
 
   alias Mise.Recipes
-  alias Mise.Recipes.Recipe
+  alias Mise.Recipes.{Recipe, RecipeIngredient}
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
@@ -211,12 +211,23 @@ defmodule MiseWeb.RecipeLive do
         </section>
 
         <.section_card title="Ingredients" subtitle={"#{length(@ingredients)} lines"}>
-          <ul class="divide-y divide-base-200">
-            <li :for={line <- @ingredients} class="flex items-center justify-between gap-3 py-2">
-              <span>{line.raw_text}</span>
-              <span :if={line.grams} class="shrink-0 text-xs muted">{format_grams(line.grams)}</span>
-            </li>
-          </ul>
+          <div :if={@ingredients != []} class="space-y-4">
+            <div :for={{group, lines} <- grouped_ingredients(@ingredients)} class="space-y-1">
+              <h3 :if={group} class="eyebrow">{group}</h3>
+              <ul class="divide-y divide-base-200">
+                <li
+                  :for={line <- lines}
+                  class="flex flex-wrap items-baseline justify-between gap-2 py-2"
+                >
+                  <span>{RecipeIngredient.display(line)}</span>
+                  <span :if={line.notes} class="text-xs muted">{line.notes}</span>
+                  <span :if={line.grams} class="shrink-0 text-xs muted">
+                    {format_grams(line.grams)}
+                  </span>
+                </li>
+              </ul>
+            </div>
+          </div>
           <.empty_state :if={@ingredients == []} icon="hero-list-bullet" title="No ingredients yet">
             Edit the recipe to add one line per ingredient.
           </.empty_state>
@@ -734,6 +745,8 @@ defmodule MiseWeb.RecipeLive do
 
   defp steps(nil), do: []
   defp steps(text), do: text |> String.split(~r/\n\s*\n/, trim: true) |> Enum.map(&String.trim/1)
+
+  defp grouped_ingredients(lines), do: RecipeIngredient.grouped(lines)
 
   defp portion_weight(recipe) do
     case Recipes.portion_weight(recipe) do

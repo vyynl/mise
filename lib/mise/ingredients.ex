@@ -22,7 +22,15 @@ defmodule Mise.Ingredients do
 
   import Ecto.Query
 
-  alias Mise.Ingredients.{Categories, Ingredient, PurchaseUnits}
+  alias Mise.Ingredients.{
+    Categories,
+    Ingredient,
+    IngredientUnitConversion,
+    Matcher,
+    PurchaseUnits
+  }
+
+  alias Mise.Recipes.Measurement
   alias Mise.Repo
 
   # ---------------------------------------------------------------------------
@@ -75,6 +83,158 @@ defmodule Mise.Ingredients do
   end
 
   def get_by_name(_), do: nil
+
+  @doc """
+  Ranked import candidates for a cleaned ingredient name (best first, max 3).
+
+  Options: `:ingredients` to reuse one preloaded catalog for a batch import.
+  """
+  def match_candidates(name, opts \\ []), do: Matcher.candidates(name, opts)
+
+  @doc "Best ranked match, or nil."
+  def match_ingredient(name, opts \\ []), do: Matcher.best(name, opts)
+
+  @doc "Best match above the auto-link threshold, or nil."
+  def auto_match(name, opts \\ []), do: Matcher.auto(name, opts)
+
+  @doc """
+  Adds a cleaned import name as an alias. Idempotent; ignores the canonical
+  name and aliases that already exist. Returns `{:ok, ingredient}`.
+  """
+  def learn_alias(%Ingredient{} = ingredient, name) do
+    alias_name = String.trim(to_string(name))
+    key = Ingredient.normalize_name(alias_name)
+
+    cond do
+      key == "" ->
+        {:ok, ingredient}
+
+      key == ingredient.name_key ->
+        {:ok, ingredient}
+
+      Enum.any?(ingredient.aliases, &(Ingredient.normalize_name(&1) == key)) ->
+        {:ok, ingredient}
+
+      true ->
+        update_ingredient(ingredient, %{aliases: ingredient.aliases ++ [alias_name]})
+    end
+  end
+
+  @doc "Per-ingredient grams-per-unit rows. Pass `:conversions` to reuse a batch."
+  def unit_conversions(%Ingredient{id: id}, opts \\ []) do
+    case Keyword.get(opts, :conversions) do
+      nil ->
+        Repo.all(
+          from c in IngredientUnitConversion,
+            where: c.ingredient_id == ^id,
+            order_by: [asc: c.unit]
+        )
+
+      map when is_map(map) ->
+        Map.get(map, id, [])
+
+      list when is_list(list) ->
+        Enum.filter(list, &(&1.ingredient_id == id))
+    end
+  end
+
+  @doc """
+  Converts an entered amount to grams through explicit mass units, a density, a
+  per-ingredient conversion row, or a count conversion. Returns
+  `{grams | nil, source}`; it never guesses.
+  """
+  def grams_for(%Ingredient{} = ingredient, quantity, unit, dimension, opts \\ []) do
+    cond do
+      is_nil(quantity) ->
+        {nil, :none}
+
+      Measurement.dimension(unit) == :mass ->
+        {Measurement.mass_in_grams(quantity, unit), :unit_table}
+
+      dimension == :volume or Measurement.dimension(unit) == :volume ->
+        volume_grams(ingredient, quantity, unit, opts)
+
+      dimension == :count ->
+        count_grams(ingredient, quantity, unit, opts)
+
+      true ->
+        {nil, :none}
+    end
+  end
+
+  defp volume_grams(ingredient, quantity, unit, opts) do
+    conversion = find_conversion(ingredient, unit, opts)
+
+    cond do
+      conversion ->
+        {Decimal.mult(quantity, conversion.grams_per_unit), :unit_table}
+
+      ingredient.density_g_per_ml && Measurement.volume_in_ml(quantity, unit) ->
+        {Decimal.mult(Measurement.volume_in_ml(quantity, unit), ingredient.density_g_per_ml),
+         :density}
+
+      unit == ingredient.default_unit && ingredient.default_grams_per_unit ->
+        {Decimal.mult(quantity, ingredient.default_grams_per_unit), :unit_table}
+
+      true ->
+        {nil, :none}
+    end
+  end
+
+  defp count_grams(ingredient, quantity, unit, opts) do
+    conversion = find_conversion(ingredient, unit, opts)
+
+    cond do
+      ingredient.grams_per_count_unit ->
+        {Decimal.mult(quantity, ingredient.grams_per_count_unit), :unit_table}
+
+      conversion ->
+        {Decimal.mult(quantity, conversion.grams_per_unit), :unit_table}
+
+      unit == ingredient.default_unit && ingredient.default_grams_per_unit ->
+        {Decimal.mult(quantity, ingredient.default_grams_per_unit), :unit_table}
+
+      true ->
+        {nil, :none}
+    end
+  end
+
+  defp find_conversion(ingredient, unit, opts) do
+    ingredient
+    |> unit_conversions(opts)
+    |> Enum.find(&(&1.unit == unit))
+  end
+
+  @doc "Batch-loads conversion rows as `%{ingredient_id => [conversion]}`."
+  def conversions_for(ingredient_ids) when is_list(ingredient_ids) do
+    ids = Enum.filter(ingredient_ids, &is_integer/1)
+
+    if ids == [] do
+      %{}
+    else
+      Repo.all(
+        from c in IngredientUnitConversion,
+          where: c.ingredient_id in ^ids,
+          order_by: [asc: c.ingredient_id, asc: c.unit]
+      )
+      |> Enum.group_by(& &1.ingredient_id)
+    end
+  end
+
+  @doc "Creates or updates a per-ingredient grams-per-unit row."
+  def put_unit_conversion(%Ingredient{} = ingredient, unit, grams, source \\ :manual) do
+    attrs = %{ingredient_id: ingredient.id, unit: unit, grams_per_unit: grams, source: source}
+
+    case Repo.get_by(IngredientUnitConversion, ingredient_id: ingredient.id, unit: unit) do
+      nil ->
+        %IngredientUnitConversion{}
+        |> IngredientUnitConversion.changeset(attrs)
+        |> Repo.insert()
+
+      conversion ->
+        conversion |> IngredientUnitConversion.changeset(attrs) |> Repo.update()
+    end
+  end
 
   # ---------------------------------------------------------------------------
   # Writes

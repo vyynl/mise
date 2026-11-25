@@ -25,31 +25,58 @@ text). See `priv/repo/migrations/` for the authoritative definitions.
 | `kcal`, `protein_g`, `carbs_g`, `fat_g` | Per 100g. Nullable — `nil` means unknown, not zero. |
 | `density_g_per_ml` | Optional, for ml → grams conversion. |
 | `source` | `off`, `usda`, `manual`, `generic_pending_review`, `manual_over_off`. |
-| `default_unit`, `default_grams_per_unit` | Purchase unit for waste math (`each`/`head`/`bunch`/…). |
+| `default_unit`, `default_grams_per_unit` | **Purchase** unit for waste math (`each`/`head`/`bunch`/…). |
+| `display_unit` | Preferred recipe display unit (`tsp`, `cup`, `g`, `each`). Optional. |
+| `grams_per_count_unit` | Optional cross-dimension factor for a count unit. Absent means macros and waste stay unknown for count amounts; the importer never invents a clove or breast weight. |
+| `count_per_purchase_unit` | Count units per purchase unit (`each` → 1). Enables count-aware waste (`0.5 each` onion → buy 1, waste 0.5). |
 | `barcode` | Unique when present (8–14 digit GTIN/EAN). |
+
+`ingredient_unit_conversions` stores per-ingredient grams-per-unit factors for
+volume and count units (`unit`, `grams_per_unit`, `source`, unique
+`(ingredient_id, unit)`). It is deliberately separate from the purchase-unit
+columns: a spice can display in teaspoons while its purchase unit is a jar.
 
 **Invariants**
 
 1. `Ingredient.planner_macros/1` returns zero macros for every spice.
 2. A recipe import creates `generic_pending_review` stubs rather than failing.
 3. Rescanning a barcode updates the existing ingredient; it does not duplicate.
+4. Volume (`ml`, `cup`, `tbsp`, `tsp`) converts to grams only through
+   `density_g_per_ml` or a per-ingredient conversion row.
+5. Count units (`clove`, `breast`, `head`, `each`) convert to grams only through
+   `grams_per_count_unit`. No generic "one onion = 150 g" guess.
 
 ## Recipes
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `recipes` | `slug` (unique), `title`, `role`, `meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `active_minutes`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `created_by` | Every recipe has a public URL; `public` only gates `/browse`. |
-| `recipe_ingredients` | `recipe_id`, `ingredient_id` (nullable), `raw_text`, `quantity`, `unit`, `grams`, `display_order` | `raw_text` is always preserved; the catalog link may be a pending stub. |
+| `recipes` | `slug` (unique), `title`, `role`, `meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `active_minutes`, `passive_minutes`, `passive_note`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `created_by` | Every recipe has a public URL; `public` only gates `/browse`. |
+| `recipe_ingredients` | `recipe_id`, `ingredient_id` (nullable), `raw_text`, `notes`, `group_name`, `quantity`, `unit`, `grams`, `amount_dimension`, `measurement_components` (JSON), `measurement_kind`, `conversion_source`, `match_confidence`, `match_reason`, `display_order` | `raw_text` is always preserved; the catalog link may be a pending stub. |
 | `recipe_links` | `from_recipe_id`, `to_type` (`recipe`/`ingredient`), `to_id`, `link_type`, `display_order` | Unique per `(from, to_type, to_id, link_type)`. |
+
+**Ingredient amounts.** `amount_dimension` is `:mass` (grams), `:count` (the
+ingredient's count unit), or `:volume` (the source unit). `quantity`/`unit` hold
+the canonical display amount and `grams` is mass only when known.
+`measurement_components` keeps the original expression as JSON
+(`4 cups + 2½ Tbsp (1000g)` → additive components plus the explicit total),
+and `measurement_kind` distinguishes `:additive`, `:equivalent`, `:range` and
+`:unknown`. Alternatives are never summed. `notes` carries size/prep qualifiers
+(`large`, `grated`, `to taste`) instead of polluting the name. `group_name`
+keeps ingredient headings (`Pork`, `Nama Panko`, `Serving`) inside one recipe.
+`conversion_source` records `:explicit_grams`, `:density`, `:unit_table` or
+`:none`; `:none` means grams are unknown, not zero. `match_confidence` and
+`match_reason` record the ranked-matcher decision for the review screen.
 
 **Role values:** `entree`, `side`, `snack`, `breakfast`, `dessert`, `sauce`,
 `bread`, `drink`, `component`.
 
-**Time values.** `prep_minutes + cook_minutes` is elapsed time for scheduling
-and display. `active_minutes` is hands-on time for one batch; when absent the
-normalizer uses `prep_minutes`, then elapsed time. Import maps schema.org
-`prepTime` to both. A batch scales either value by `batch_size`. Active minutes
-are capacity; elapsed minutes are not.
+**Time values.** Legacy rows use `prep_minutes + cook_minutes` as elapsed time
+for scheduling and display. `active_minutes` is hands-on time for one batch;
+when absent the normalizer uses `prep_minutes`, then cook time. Import maps
+schema.org `prepTime` to prep and `cookTime` to cook, and parses human durations
+(`20 min + brine`, `1 hr 5 min`, ranges) as well as ISO 8601. `passive_minutes`
+and `passive_note` are display-only (oven/simmer/marinate); they are never
+capacity. A batch scales hands-on values by `batch_size`.
 
 **Meal tags.** The four `meal_*` booleans answer "when may the planner use
 this recipe". They are separate from `role`: `role` still describes the dish and
@@ -74,8 +101,10 @@ then never auto-planned.
    `component_of` link only after confirmation.
 3. `Recipes.portion_weight/1` returns `:unknown` when neither the cooked
    override nor raw × yield is available.
-4. Recipe writes never touch `ingredients`; they call
-   `Ingredients.InternalApi.find_or_create_stub/2`.
+4. Recipe writes never touch `ingredients`; they resolve through
+   `Ingredients.InternalApi.match_candidates/2` and
+   `find_or_create_stub/2`. An import never accepts an ingredient id from model
+   output.
 
 ## Nutrition visibility
 

@@ -4,6 +4,51 @@ defmodule Mise.IngredientsTest do
   alias Mise.Ingredients
   alias Mise.Ingredients.Ingredient
 
+  describe "conversion" do
+    test "converts a volume unit through a per-ingredient table" do
+      {:ok, flour} =
+        Ingredients.create_ingredient(%{
+          canonical_name: "test flour",
+          category: :baking,
+          display_unit: "cup"
+        })
+
+      {:ok, _} = Ingredients.put_unit_conversion(flour, "cup", Decimal.new(120))
+      flour = Ingredients.get_ingredient!(flour.id)
+
+      assert {grams, :unit_table} =
+               Ingredients.grams_for(flour, Decimal.new("1.5"), "cup", :volume)
+
+      assert Decimal.equal?(grams, Decimal.new(180))
+    end
+
+    test "converts millilitres through density" do
+      {:ok, milk} =
+        Ingredients.create_ingredient(%{
+          canonical_name: "test milk",
+          category: :cold,
+          density_g_per_ml: Decimal.new("1.03")
+        })
+
+      {grams, :density} =
+        Ingredients.grams_for(milk, Decimal.new(1), "cup", :volume)
+
+      assert Decimal.compare(grams, Decimal.new(240)) == :gt
+    end
+
+    test "leaves a count amount without a conversion as unknown" do
+      {:ok, chicken} =
+        Ingredients.create_ingredient(%{
+          canonical_name: "test chicken breast",
+          category: :meat,
+          default_unit: "pack",
+          default_grams_per_unit: Decimal.new(500)
+        })
+
+      assert {nil, :none} = Ingredients.grams_for(chicken, Decimal.new(1), "breast", :count)
+    end
+  end
+
   describe "changesets" do
     test "creates a manual ingredient and derives perishability" do
       assert {:ok, ingredient} =

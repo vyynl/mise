@@ -31,6 +31,35 @@ defmodule Mise.Planner.WasteTest do
       assert [%{kind: :perishable_partial}] = audit.blocking
     end
 
+    test "flags a half onion entered as a count amount", %{user: user, plan: plan} do
+      recipe = recipe_fixture(user, %{servings: 1}, ["1/2 each onion"])
+      slot = producer_slot(plan, user, recipe)
+      %{recipes: recipes, ingredients: ingredients} = audit_context(recipe)
+
+      audit = Waste.audit([slot], recipes: recipes, ingredients: ingredients)
+
+      entry = find(audit.entries, :perishable_partial)
+      assert entry.dimension == :count
+      assert entry.unit == "each"
+      assert Decimal.equal?(entry.waste_count, Decimal.new("0.5"))
+      assert Decimal.equal?(audit.count_waste, Decimal.new("0.5"))
+      assert audit.waste_g == 0
+    end
+
+    test "a count amount on an untracked staple stays suppressed", %{user: user, plan: plan} do
+      ingredient = PlannerFixtures.catalog_ingredient("onion")
+      {:ok, _ingredient} = Mise.Ingredients.update_ingredient(ingredient, %{waste_tracked: false})
+
+      recipe = recipe_fixture(user, %{servings: 1}, ["1/2 each onion"])
+      slot = producer_slot(plan, user, recipe)
+      %{recipes: recipes, ingredients: ingredients} = audit_context(recipe)
+
+      audit = Waste.audit([slot], recipes: recipes, ingredients: ingredients)
+
+      assert audit.entries == []
+      assert audit.blocking == []
+    end
+
     test "two recipes sharing the onion have no partial", %{user: user, plan: plan} do
       first = recipe_fixture(user, %{servings: 1, title: "Onion tart"}, ["75 g onion"])
       second = recipe_fixture(user, %{servings: 1, title: "Onion soup"}, ["75 g onion"])

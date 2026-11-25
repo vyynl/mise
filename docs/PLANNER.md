@@ -163,10 +163,17 @@ audit (`Selection.attempts == 2`).
 | Batch size | `max(1, ceil(eaters / servings))`. |
 | Active time | `active_minutes * batch_size`; elapsed = `(prep + cook) * batch_size`. |
 | Surplus | `batch_size * servings - eaters`. `> 0` blocks; `< 0` is overbooked. |
-| Shopping grams | `recipe_ingredient.grams * batch_size`. |
-| Purchase units | `ceil(required_g / default_grams_per_unit)`. |
-| Waste | `units * grams_per_unit - required_g`. |
+| Shopping grams | `recipe_ingredient.grams * batch_size` when the amount is mass. |
+| Count requirement | `recipe_ingredient.quantity * batch_size` when the amount dimension is `:count`. |
+| Purchase units | `ceil(required_g / default_grams_per_unit)` (mass) or `ceil(required_count / count_per_purchase_unit)` (count). |
+| Waste | `units * grams_per_unit - required_g` (mass) or `units * count_per_purchase_unit - required_count` (count). |
 | Cooked weight | `Recipes.portion_weight/1`; `:unknown` prints “weight unknown”. |
+
+Count and mass stay separate. `0.5 each` onion buys one onion and wastes half an
+onion; `75 g` onion keeps the gram path. A count line with no count purchase
+unit (for example a chicken breast when only a pack is known) is an
+`:unknown_quantity` warning, never a guessed weight. Volume converts to grams
+only through an ingredient density or a per-ingredient conversion row.
 
 ## Waste audit (`Mise.Planner.Waste`)
 
@@ -174,7 +181,7 @@ audit (`Selection.attempts == 2`).
 
 | Kind | Blocking? | Meaning |
 |---|---|---|
-| `:perishable_partial` | yes | The plan uses a fraction of a purchase unit. Skipped when the ingredient is not perishable or has `waste_tracked: false`. |
+| `:perishable_partial` | yes | The plan uses a fraction of a purchase unit. Skipped when the ingredient is not perishable or has `waste_tracked: false`. Entries carry `dimension: :mass` (`waste_g`) or `:count` (`waste_count`). |
 | `:batch_surplus` | yes | Cooked portions (including prep capacity) exceed eaters and no leftover claims them. |
 | `:overbooked_leftovers` | yes | Eaters claim more portions than the batch or prep session cooks. |
 | `:unknown_quantity` | no | A perishable line has no grams or purchase unit; weight unknown. |

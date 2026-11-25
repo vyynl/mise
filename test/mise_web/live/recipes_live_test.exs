@@ -13,13 +13,34 @@ defmodule MiseWeb.RecipesLiveTest do
       "name": "Imported Curry",
       "recipeIngredient": ["500 g chicken", "1 cup yogurt"],
       "recipeInstructions": [
-        {"@type": "HowToSection", "name": "Curry", "itemListElement": [{"@type": "HowToStep", "text": "Simmer."}]},
-        {"@type": "HowToSection", "name": "Rice", "itemListElement": [{"@type": "HowToStep", "text": "Steam."}]}
+        {"@type": "HowToSection", "name": "Cooking:", "itemListElement": [{"@type": "HowToStep", "text": "Simmer."}]},
+        {"@type": "HowToSection", "name": "Serving:", "itemListElement": [{"@type": "HowToStep", "text": "Serve."}]}
       ],
       "recipeYield": "2 servings"
     }
     </script>
   </body></html>
+  """
+
+  @structured_import_html """
+  <html>
+    <head><title>Onion Soup</title></head>
+    <body>
+      <script type="application/ld+json">
+      {
+        "@type": "Recipe",
+        "name": "Onion Soup",
+        "recipeInstructions": [
+          {"@type": "HowToStep", "text": "Simmer."}
+        ],
+        "recipeYield": "2 servings"
+      }
+      </script>
+      <ul class="recipe-ingredients">
+        <li>1/2 large onion</li>
+      </ul>
+    </body>
+  </html>
   """
 
   test "requires authentication", %{conn: conn} do
@@ -123,8 +144,8 @@ defmodule MiseWeb.RecipesLiveTest do
       |> render_submit()
 
     assert html =~ "Imported Curry"
-    assert html =~ "Imported Curry"
-    assert html =~ "component(s) proposed"
+    assert html =~ "2 ingredients"
+    refute html =~ "component(s) proposed"
     assert Recipes.list_recipes() == []
 
     assert {:error, {:live_redirect, %{to: "/recipes"}}} =
@@ -135,16 +156,14 @@ defmodule MiseWeb.RecipesLiveTest do
                  "import[title]" => "Imported Curry",
                  "import[role]" => "entree",
                  "import[servings]" => "2",
-                 "import[raw_ingredients]" => "500 g chicken\n1 cup yogurt",
-                 "import[instructions]" => "Simmer.",
-                 "import[include_components]" => "true"
+                 "import[instructions]" => "Simmer."
                }
              )
              |> render_submit()
 
     recipe = Recipes.get_recipe_by_slug("imported-curry")
     assert recipe
-    assert length(Recipes.components(recipe)) == 2
+    assert Recipes.components(recipe) == []
     assert length(Recipes.core_ingredients(recipe)) == 2
   end
 
@@ -158,5 +177,51 @@ defmodule MiseWeb.RecipesLiveTest do
       |> render_submit()
 
     assert html =~ "Private and loopback hosts are not importable"
+  end
+
+  test "shows provenance and commits a corrected structured ingredient", %{conn: conn} do
+    Req.Test.stub(:recipe_import, fn conn -> Req.Test.html(conn, @structured_import_html) end)
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/import")
+    Req.Test.allow(:recipe_import, self(), view.pid)
+
+    html =
+      view
+      |> form("form[phx-submit=preview]", %{"url" => "https://example.com/onion-soup"})
+      |> render_submit()
+
+    assert html =~ "ingredients: HTML fallback"
+    assert html =~ "ingredients read from the HTML fallback"
+    assert html =~ "raw:"
+    assert html =~ "1/2 large onion"
+    assert html =~ "Create new ingredient"
+
+    assert {:error, {:live_redirect, %{to: "/recipes"}}} =
+             view
+             |> form(
+               "form[phx-submit=commit]",
+               %{
+                 "import[title]" => "Onion Soup",
+                 "import[role]" => "entree",
+                 "import[servings]" => "2",
+                 "import[instructions]" => "Simmer.",
+                 "import[ingredients][0][raw]" => "1/2 large onion",
+                 "import[ingredients][0][name]" => "onion",
+                 "import[ingredients][0][quantity]" => "0.5",
+                 "import[ingredients][0][unit]" => "each",
+                 "import[ingredients][0][notes]" => "large",
+                 "import[ingredients][0][match_id]" => "new"
+               }
+             )
+             |> render_submit()
+
+    recipe = Recipes.get_recipe_by_slug("onion-soup")
+    assert recipe
+    assert [line] = Recipes.core_ingredients(recipe)
+    assert Decimal.equal?(line.quantity, Decimal.new("0.5"))
+    assert line.unit == "each"
+    assert line.amount_dimension == :count
+    assert line.notes == "large"
   end
 end

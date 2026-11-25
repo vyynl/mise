@@ -128,25 +128,40 @@ macros are genuinely absent.
 ## Recipe import and composition
 
 ```
-URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD parser
+URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + static HTML
                                                    │
-                                      JSON-LD missing? → Floki heuristic
+                                 merge field by field (provenance)
+                                                   │
+                                   ranked ingredient matching
                                                    │
                                             proposal (no writes)
                                                    │
-                                   user review / component opt-in
+                                   user review / structured corrections
                                                    │
                                         Recipes.commit_import/3
 ```
 
+- **Field-level extraction.** A JSON-LD `Recipe` node is input, not an
+  all-or-nothing answer. Missing ingredients, instructions or times fall back to
+  the static HTML; the proposal records `:json_ld`, `:html` or `:missing` per
+  field and shows warnings in the review screen. Human durations
+  (`20 min + brine`, `1 hr 5 min`, `8-12 hr`) parse alongside ISO 8601.
 - `raw_ingredients` preserves imported text; `recipe_ingredients` is the
-  structured projection (quantity, unit, resolved catalog ingredient, grams).
+  structured projection (group, quantity, measure, ingredient, notes, resolved
+  catalog ingredient, dimension, grams). Bulk/volume conversion happens only
+  through an ingredient density or conversion row.
+- **Ranked matching.** Imports use `Mise.Ingredients.Matcher`, which normalizes
+  prep words, tries exact names/aliases and singular/plural forms, then fuzzy
+  token/trigram similarity. It returns the top three with a score and reason,
+  prefers verified rows over pending stubs on ties, and learns the cleaned name
+  as an alias when a match is confirmed. Model output never supplies an id.
 - **Composition graph.** `RecipeLink` distinguishes genuine `component_of`
   children from `pairing` / `served_with` / `substitute` recommendations.
   Components appear in the parent's public JSON-LD by title; recommendations are
   excluded so an external importer picks up only the core dish.
-- **Decomposition never auto-commits.** A split is proposed only when the
-  JSON-LD has two or more named `HowToSection`s, and the user opts in.
+- **Decomposition never auto-commits.** A split is proposed only when a
+  `HowToSection` owns ingredient data or an adapter explicitly says so. Generic
+  phase headings (`Cooking:`, `Serving:`, `Notes:`) stay inline in the parent.
 - **Weight model.** `cooked_weight_per_serving_g` wins; otherwise
   `raw_weight_per_serving_g * yield_multiplier_cooked`; otherwise `:unknown` —
   never guessed.

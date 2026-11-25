@@ -91,6 +91,25 @@ defmodule Mise.ShoppingListTest do
       refute item.checked
     end
 
+    test "rounds fractional count amounts up to a whole purchase unit", %{
+      user: user,
+      plan: plan
+    } do
+      recipe = recipe_fixture(user, %{servings: 1}, ["1/2 each onion"])
+      planned_slot(plan, recipe, user)
+
+      onion = Mise.Ingredients.get_by_name("onion")
+      {:ok, _} = Mise.Ingredients.update_ingredient(onion, %{waste_tracked: false})
+
+      assert {:ok, approved} = Planner.approve(plan, user)
+      assert {:ok, %{added: 1}} = ShoppingList.sync_for_plan(approved)
+
+      assert [item] = ShoppingList.plan_items(approved)
+      assert item.name == "onion"
+      assert item.quantity == Decimal.new(1)
+      assert item.unit == "each"
+    end
+
     test "counts a prep session's batch once, not once per leftover consumer", %{
       user: user,
       plan: plan

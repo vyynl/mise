@@ -16,7 +16,10 @@ defmodule Mise.Ingredients.Ingredient do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias Mise.Ingredients.AliasList
+  alias Mise.Ingredients.{AliasList, IngredientUnitConversion}
+
+  @count_units ~w(clove breast thigh head bunch slice can pack piece sprig stalk stick
+                  fillet leaf leaves chop rib ear sheet skewer knob)
 
   @categories [
     :produce,
@@ -48,7 +51,12 @@ defmodule Mise.Ingredients.Ingredient do
     field :source, Ecto.Enum, values: @sources, default: :manual
     field :default_unit, :string
     field :default_grams_per_unit, :decimal
+    field :display_unit, :string
+    field :grams_per_count_unit, :decimal
+    field :count_per_purchase_unit, :decimal
     field :barcode, :string
+
+    has_many :unit_conversions, IngredientUnitConversion
 
     timestamps(type: :utc_datetime)
   end
@@ -69,6 +77,9 @@ defmodule Mise.Ingredients.Ingredient do
       :source,
       :default_unit,
       :default_grams_per_unit,
+      :display_unit,
+      :grams_per_count_unit,
+      :count_per_purchase_unit,
       :barcode
     ])
     |> put_name_key()
@@ -76,12 +87,15 @@ defmodule Mise.Ingredients.Ingredient do
     |> validate_required([:canonical_name, :name_key, :category])
     |> validate_length(:canonical_name, min: 1, max: 120)
     |> validate_length(:default_unit, max: 40)
+    |> validate_length(:display_unit, max: 40)
     |> validate_number(:kcal, greater_than_or_equal_to: 0)
     |> validate_number(:protein_g, greater_than_or_equal_to: 0)
     |> validate_number(:carbs_g, greater_than_or_equal_to: 0)
     |> validate_number(:fat_g, greater_than_or_equal_to: 0)
     |> validate_number(:density_g_per_ml, greater_than: 0)
     |> validate_number(:default_grams_per_unit, greater_than: 0)
+    |> validate_number(:grams_per_count_unit, greater_than: 0)
+    |> validate_number(:count_per_purchase_unit, greater_than: 0)
     |> validate_format(:barcode, ~r/^\d{8,14}$/, message: "must be an 8–14 digit GTIN/EAN")
     |> unique_constraint(:name_key)
     |> unique_constraint(:barcode)
@@ -120,6 +134,11 @@ defmodule Mise.Ingredients.Ingredient do
 
   def categories, do: @categories
   def sources, do: @sources
+  def count_units, do: @count_units
+
+  @doc "True when `unit` is a count noun (clove, breast, head, …)."
+  def count_unit?(unit) when is_binary(unit), do: unit in @count_units
+  def count_unit?(_unit), do: false
 
   def normalize_name(name) when is_binary(name) do
     name |> String.trim() |> String.replace(~r/\s+/, " ") |> String.downcase()
