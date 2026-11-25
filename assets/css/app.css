@@ -130,8 +130,6 @@
     background-color: var(--color-base-100);
     color: var(--color-base-content);
     font-family: var(--font-sans);
-    /* A single hairline at the top of the page: the notebook spine. */
-    border-top: 3px solid var(--color-primary);
     overflow-x: clip;
   }
 
