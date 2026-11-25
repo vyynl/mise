@@ -52,7 +52,13 @@ It is also, deliberately, a **portfolio artifact**: a demonstration of macro-lev
 
 **Offline + live co-edit.**
 - **Online:** LiveView handles real-time shopping-list co-edit via PubSub. All user interactions use optimistic client-side updates; server reconciliation is async.
-- **Offline:** Service-worker cache (app shell + last-known lists/recipes). Writes go to an **IndexedDB outbox** with client-generated UUIDs (idempotent replay). On reconnect: replay outbox → LiveView resync. Conflict resolution is last-write-wins per item field (adequate for checkboxes and text items at 2-user scale).
+- **Offline:** Service-worker cache of the **static app shell only** — signed-in
+  lists, recipes, plans and chat are never cached, so a shared device cannot
+  show one user's data (or a nutrition-rendered summary) after logout. Writes go
+  to an **IndexedDB outbox** with client-generated UUIDs (idempotent replay). On
+  reconnect: replay outbox → LiveView resync. Conflict resolution is
+  last-write-wins per item field (adequate for checkboxes and text items at
+  2-user scale); the live checkbox keeps its compare-and-set.
 - **Perf target:** every interaction paints <16.7ms; server round-trip is invisible to the user.
 
 **Auth.**

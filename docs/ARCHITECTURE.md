@@ -2,10 +2,10 @@
 
 **Status:** Auth, Ingredients, Recipes, planning profiles, week plans, the
 meal planner (pool, solver, waste audit, approval gate, narrative), the planner
-UI with persisted approval, the shopping list, the nutrition-safety filter, the
-LLM boundary, the router/action pipeline, its production typed handlers and the
-chat surface are implemented. The PWA/offline outbox and deployment hardening
-remain (see `mise-spec.md` §7).
+UI with persisted approval, the shopping list with live co-edit and offline
+outbox replay, the nutrition-safety filter, the LLM boundary, the router/action
+pipeline, its production typed handlers, the chat surface and the PWA shell are
+implemented. Deployment hardening remains (see `mise-spec.md` §7).
 
 Mise is a Phoenix 1.8 / LiveView / Ecto / SQLite application. Domain code is
 split into contexts that own their tables; cross-context writes go through
@@ -21,7 +21,7 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements` | `Mise.Planning.InternalApi` (reads) for planner |
 | `Mise.WeekPlans` | `week_plans`, `week_plan_slots` | `Mise.WeekPlans.InternalApi` for planner/shopping |
 | `Mise.Planner` | `planner_waste_acknowledgements` | Pool, solver, waste audit, approval gate, narrative; slot writes go through `WeekPlans.InternalApi` |
-| `Mise.ShoppingList` | `shopping_lists`, `shopping_items` | Plan-derived and manual items; reads slots/approval through `WeekPlans.InternalApi` |
+| `Mise.ShoppingList` | `shopping_lists`, `shopping_items` | Plan-derived and manual items; offline replay through `replay_operation/2`/`replay_batch/2`; reads slots/approval through `WeekPlans.InternalApi` |
 | `Mise.Llm` (+ `Mise.Llm.Cache`) | `llm_cache` | The only provider caller; returns proposals, never writes domain tables |
 | `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
 | `Mise.Router.Handlers` | — | Production commit handlers for `plan.*` and `shopping.*`; no tables, no SQL |
@@ -395,9 +395,63 @@ shopping_items ── source: plan_generated | rolling | manual | chat
   are removed by unapproving or editing the plan. Per-row delete and category
   override are offered only for manual/rolling items so reconciliation cannot
   silently undo the user's action.
-- **Offline readiness.** Items have client-generatable UUIDs; the outbox handler
-  arrives with the PWA wave. See
-  [`ADRs/0008-shopping-list.md`](ADRs/0008-shopping-list.md).
+- **Offline replay.** Items are keyed by client-generated UUIDs. The PWA outbox
+  replays through one typed boundary, with explicit-state checks rather than the
+  live compare-and-set. See [Offline and PWA](#offline-and-pwa) and
+  [`ADRs/0010-offline-replay.md`](ADRs/0010-offline-replay.md).
+
+## Offline and PWA
+
+```
+browser offline ── hook intercepts ── IndexedDB outbox (per user)
+                                          │ reconnect, in order
+                                          ▼
+                          LiveView "replay_outbox" (re-authorize)
+                                          │
+                          ShoppingList.replay_batch/2
+                                          │
+                          shopping_items + one PubSub broadcast
+
+service worker ── static shell + /assets/* (stale-while-revalidate)
+              └── navigations: network only → /offline.html on failure
+```
+
+- **The manifest and worker are tracked source.** `priv/static/manifest.webmanifest`,
+  `priv/static/sw.js`, `priv/static/offline.html` and the icons are served by
+  `Plug.Static`. `priv/static/assets/` stays build output and is ignored.
+- **One replay boundary.** `Mise.ShoppingList.Replay` validates an op
+  (`add`/`check`/`update`/`delete`) against a UUID and a per-op field allowlist.
+  `replay_operation/2` and `replay_batch/2` re-authorize the actor on every call.
+  The LiveView event is only a transport; there is no JSON write API.
+- **Idempotent add.** A replayed add uses the client UUID; an existing row is
+  `:unchanged`, and a unique-index race resolves to the winner. Replaying the
+  same batch twice does not duplicate rows.
+- **Two conflict rules.** Live co-edit is a compare-and-set (`:stale` → revert
+  and reload). Offline replay `check` carries an explicit boolean and applies
+  last-write-wins per field in arrival order; it never toggles. `client_ts` is
+  advisory metadata, not a trusted clock. `update` is per-field
+  last-write-wins.
+- **Missing rows are superseded.** `sync_for_plan/1` may delete an unchecked
+  plan row an offline client still references; replay treats the missing UUID as
+  settled instead of recreating it.
+- **Plan rows stay check-only.** Replay refuses `delete` and `update` for
+  `:plan_generated` rows; the same guards exist in the context functions. A
+  checked plan row survives reconciliation and can be replayed idempotently.
+- **Ordered batches.** Up to 100 operations apply in order; one failure does not
+  stop the rest. Per-op results drive the client. The batch broadcasts once, and
+  the acting list reloads from the server.
+- **The shell only.** The worker caches the static offline document, manifest,
+  icons, public `/images/*` and `/assets/*`. Navigations are network-only; no
+  authenticated HTML, plan, chat or shopping page is ever cached. The browser
+  pipeline also sends `Cache-Control: no-store` on every HTML response. A cold
+  start offline shows the static shell, not a stale list.
+- **Sign-out clears state.** The client removes Cache Storage and every
+  `mise-outbox-*` database before submitting the logout form, then asks the
+  worker to re-prime the static, data-free shell. Outbox databases are scoped
+  by user id.
+- **Bounded retry.** The hook retries a transport failure with exponential
+  backoff up to eight attempts, then drops the batch with a visible note. A
+  server rejection is dropped immediately with a note; nothing retries forever.
 
 ## Known limitations / follow-ups
 
@@ -407,7 +461,9 @@ shopping_items ── source: plan_generated | rolling | manual | chat
   DNS rebinding after name resolution; network egress policy is the backstop.
 - Recipe fetching is synchronous in the import LiveView. Move it to the
   `recipes` queue once imports or OCR become slow.
-- Camera barcode scanning and recipe photo import are deferred to the PWA wave.
+- Camera barcode scanning and recipe photo import are not built yet; the PWA
+  shell added in this wave handles installation, caching and offline shopping
+  writes only.
 - `plan.edit_slot` is implemented for a validated payload, but the deterministic
   classifier cannot extract a changes map from free text, so a text turn asks
   which slot to change and points at the planner page. Proposal slot overrides,
@@ -430,9 +486,22 @@ shopping_items ── source: plan_generated | rolling | manual | chat
   re-read on approve, but an edit between the read and the write is not
   detected. Add an optimistic token if concurrent plan editing becomes a real
   workflow.
-- The shopping checkbox is optimistic at the socket level, not the client: the
-  first paint still waits for the LiveView round trip. The PWA wave can add a
-  client hook without changing the compare-and-set contract.
+- Offline writes work on an already-open shopping list. A cold start with no
+  network gets the static `/offline.html` shell; list HTML is deliberately never
+  cached. The connection badge reports `navigator.onLine`, which can be true on
+  a LAN with no internet; the outbox also checks the socket before queueing.
+- Two offline devices converge by server arrival order (last-write-wins per
+  field). Device timestamps are not used to reorder, so a slow clock cannot win
+  a conflict. This is acceptable at two-user scale; a CRDT is deferred by the
+  spec.
+- The service worker's cache version is a constant; bump it when the tracked
+  shell list changes. Static assets update through stale-while-revalidate.
+- The outbox hook has no automated browser test; replay, batching, cache headers
+  and the static shell are covered by ExUnit, and the hook is checked by
+  `mix assets.build`. A browser harness is a follow-up.
+- The shopping checkbox is optimistic at the socket level when online and at
+  the DOM level when offline. The offline paint does not regroup an item into
+  *Bought* until the server reload after replay.
 - Checked plan-generated items are preserved across unapproval and reapproval as
   purchase history. There is no "clear bought items" action yet.
 - `Secure` cookies are set in production builds; a plain-HTTP deployment on a
@@ -450,8 +519,8 @@ a follow-up when imports become long-running. Queues (`default`, `recipes`,
 
 ## What is not built yet
 
-The PWA offline outbox, deployment hardening, and the remaining §9 docs
-(DEPLOYMENT, CONTRIBUTING, SECURITY) plus ADRs for SQLite, the offline model and
-the public surface. The chat surface and its production handlers are implemented
-for `plan.*` and `shopping.*`; other chat intents still clarify until their
-owning context adds a handler and tests.
+Deployment hardening and the remaining §9 docs (DEPLOYMENT, CONTRIBUTING,
+SECURITY) plus ADRs for SQLite and the public surface. The PWA shell, offline
+outbox and its replay boundary are implemented (ADR 0010). The chat surface and
+its production handlers are implemented for `plan.*` and `shopping.*`; other
+chat intents still clarify until their owning context adds a handler and tests.

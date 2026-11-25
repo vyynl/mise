@@ -8,6 +8,9 @@ defmodule MiseWeb.Router do
     plug :put_root_layout, html: {MiseWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    # HTML is never stored by a browser or shared cache. The service worker also
+    # refuses to cache navigations; see docs/ADRs/0010-offline-replay.md.
+    plug :put_no_store
     plug MiseWeb.Plugs.FetchCurrentUser
   end
 
@@ -104,5 +107,11 @@ defmodule MiseWeb.Router do
       live_dashboard "/dashboard", metrics: MiseWeb.Telemetry
       forward "/mailbox", Plug.Swoosh.MailboxPreview
     end
+  end
+
+  # A page (especially a signed-in shopping list or plan) must not survive in a
+  # browser cache or shared proxy after logout. Static assets bypass the router.
+  defp put_no_store(conn, _opts) do
+    put_resp_header(conn, "cache-control", "no-store")
   end
 end

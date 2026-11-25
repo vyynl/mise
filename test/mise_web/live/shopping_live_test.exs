@@ -150,4 +150,86 @@ defmodule MiseWeb.ShoppingLiveTest do
     render_click(view, "toggle", %{"id" => to_string(item.id)})
     assert ShoppingList.get_item(item.id).checked
   end
+
+  test "replays an outbox batch in order, broadcasts, and reloads the list", %{conn: conn} do
+    user = user_fixture()
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/shopping")
+    ShoppingList.subscribe()
+
+    uuid = Ecto.UUID.generate()
+
+    operations = [
+      %{"op" => "add", "uuid" => uuid, "fields" => %{"name" => "oat milk"}},
+      %{"op" => "check", "uuid" => uuid, "fields" => %{"checked" => true}}
+    ]
+
+    render_hook(view, "replay_outbox", %{"operations" => operations})
+
+    assert_reply view, %{applied: 2, rejected: 0, results: results}
+    assert Enum.map(results, & &1.status) == ["applied", "applied"]
+    assert_receive {:shopping_list_changed, _actor_id}
+
+    assert [item] = ShoppingList.list_items()
+    assert item.uuid == uuid
+    assert item.checked
+
+    # The acting client reloaded from the server; a checked row is in "All".
+    html = render_click(view, "filter", %{"filter" => "all"})
+    assert html =~ "oat milk"
+  end
+
+  test "a duplicated outbox batch keeps one row and one written state", %{conn: conn} do
+    user = user_fixture()
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/shopping")
+
+    uuid = Ecto.UUID.generate()
+
+    operations = [
+      %{"op" => "add", "uuid" => uuid, "fields" => %{"name" => "queso"}},
+      %{"op" => "check", "uuid" => uuid, "fields" => %{"checked" => true}}
+    ]
+
+    render_hook(view, "replay_outbox", %{"operations" => operations})
+    assert_reply view, %{applied: 2}
+
+    # A second flush (for example a retry after a dropped reply) must converge.
+    render_hook(view, "replay_outbox", %{"operations" => operations})
+    assert_reply view, %{applied: 0, rejected: 0, results: results}
+    assert Enum.all?(results, &(&1.status == "unchanged"))
+
+    assert [item] = ShoppingList.list_items()
+    assert item.checked
+
+    html = render_click(view, "filter", %{"filter" => "all"})
+    assert length(String.split(html, "queso")) - 1 == 1
+  end
+
+  test "a revoked session cannot replay queued writes", %{conn: conn} do
+    user = user_fixture()
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/shopping")
+    Mise.Repo.delete!(user)
+
+    html =
+      render_hook(view, "replay_outbox", %{
+        "operations" => [
+          %{"op" => "add", "uuid" => Ecto.UUID.generate(), "fields" => %{"name" => "milk"}}
+        ]
+      })
+
+    assert html =~ "Sign in to continue."
+    assert_reply view, %{applied: 0, rejected: 1, results: [%{status: "forbidden"}]}
+    assert ShoppingList.list_items() == []
+  end
+
+  test "reports a rejected operation without crashing", %{conn: conn} do
+    user = user_fixture()
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/shopping")
+
+    render_hook(view, "replay_outbox", %{
+      "operations" => [%{"op" => "destroy", "uuid" => Ecto.UUID.generate(), "fields" => %{}}]
+    })
+
+    assert_reply view, %{applied: 0, rejected: 1, results: [%{reason: "invalid_operation"}]}
+    assert ShoppingList.list_items() == []
+  end
 end

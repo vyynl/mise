@@ -21,12 +21,13 @@ write; reading an empty list writes nothing.
 per-week lists later without a data migration. The current UI always resolves
 the default list.
 
-### 2. Client-generatable UUIDs now, outbox later
+### 2. Client-generatable UUIDs; offline replay by UUID
 
 Every item stores a unique `uuid` generated with `Ecto.UUID.generate/0` at
-insert. The integer id is the internal key; the UUID is what the offline wave
-will replay idempotently. No outbox handler exists in this wave — offline is
-explicitly out of scope — but the identifier does not need a later migration.
+insert; the offline client generates it for a queued add. The integer id is the
+internal key; the UUID is the replay identity. `get_item_by_uuid/1` and the
+typed replay boundary are specified in
+[ADR 0010](0010-offline-replay.md).
 
 ### 3. Plan items are derived, never duplicated by hand
 
@@ -85,10 +86,10 @@ The context's toggle is a single compare-and-set update (`WHERE id = ? AND
 checked = ?`), so a concurrent co-editor cannot be silently overwritten. Every
 handler still re-authorizes through `MiseWeb.LiveAuth`.
 
-**Limitation:** without a client hook the first paint still waits for the
+**Limitation:** without a client hook the online first paint still waits for the
 LiveView round trip; "optimistic" here means socket state changes before the
-write and is restored on rejection. The PWA wave can move the first paint
-client-side without changing the context contract.
+write and is restored on rejection. The offline hook (ADR 0010) paints from the
+queued operation while the socket is down without changing this live contract.
 
 ### 6. Grouping and presentation
 
@@ -114,7 +115,8 @@ rather than hard-delete the derived row.
   action, not a reconciliation side effect.
 - Plan deletion cascades plan-generated items (`week_plan_id` FK). Manual items
   are unaffected.
-- The offline outbox will replay by UUID and call the same write functions; it
-  must register handlers for add/toggle/update/delete, not bypass the context.
+- The offline outbox replays by UUID through
+  `ShoppingList.replay_operation/2` / `replay_batch/2`; it calls the same write
+  rules, not SQL. See [ADR 0010](0010-offline-replay.md).
 - No planner or recipe code learns about shopping; the UI orchestrates approval
   and reconciliation.

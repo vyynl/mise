@@ -47,6 +47,16 @@ defmodule Mise.ShoppingListTest do
       assert {:error, :name_required} = ShoppingList.add_item(%{name: "   "}, user)
     end
 
+    test "rejects a non-finite quantity", %{user: user} do
+      for value <- ["NaN", "Inf", "-Inf"] do
+        assert {:error, %Ecto.Changeset{errors: errors}} =
+                 ShoppingList.add_item(%{name: "milk", quantity: value}, user),
+               "expected #{value} to be rejected"
+
+        assert errors[:quantity]
+      end
+    end
+
     test "infers a category from the name", %{user: user} do
       assert {:ok, item} = ShoppingList.add_item(%{name: "onions"}, user)
       assert item.category == :produce

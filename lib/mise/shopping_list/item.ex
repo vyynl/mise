@@ -65,12 +65,30 @@ defmodule Mise.ShoppingList.Item do
     ])
     |> validate_required([:shopping_list_id, :uuid, :name, :category, :source])
     |> validate_length(:name, min: 1, max: 200)
+    |> validate_finite_quantity()
     |> validate_number(:quantity, greater_than_or_equal_to: 0)
     |> unique_constraint(:uuid)
     |> unique_constraint([:week_plan_id, :key], name: :shopping_items_plan_key_index)
     |> foreign_key_constraint(:shopping_list_id)
     |> foreign_key_constraint(:ingredient_id)
     |> foreign_key_constraint(:week_plan_id)
+  end
+
+  # `Ecto.Changeset.validate_number/3` uses Decimal comparisons that treat NaN
+  # and infinity as "not less than" rather than invalid. Reject them explicitly
+  # so a crafted replay or add cannot store a non-finite quantity.
+  defp validate_finite_quantity(changeset) do
+    case get_field(changeset, :quantity) do
+      %Decimal{} = quantity ->
+        if Decimal.nan?(quantity) or Decimal.inf?(quantity) do
+          add_error(changeset, :quantity, "must be a finite number")
+        else
+          changeset
+        end
+
+      _other ->
+        changeset
+    end
   end
 
   def categories, do: @categories

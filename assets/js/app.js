@@ -21,6 +21,10 @@
 import "phoenix_html"
 // WebAuthn passkey ceremonies (login + registration).
 import "./webauthn"
+// Offline shopping outbox (IndexedDB queue) and connection indicator.
+import {ShoppingOutbox, ConnectionStatus} from "./offline"
+// Service worker registration and sign-out cleanup of device-scoped state.
+import {registerServiceWorker, installLogoutCleanup} from "./pwa"
 // Establish Phoenix Socket and LiveView configuration.
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
@@ -31,7 +35,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks},
+  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus},
 })
 
 // Show progress bar on live navigation and form submits
@@ -47,6 +51,10 @@ liveSocket.connect()
 // >> liveSocket.enableLatencySim(1000)  // enabled for duration of browser session
 // >> liveSocket.disableLatencySim()
 window.liveSocket = liveSocket
+
+// PWA: cache the static shell; clear device state on sign-out.
+registerServiceWorker()
+installLogoutCleanup()
 
 // The lines below enable quality of life phoenix_live_reload
 // development features:

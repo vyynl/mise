@@ -114,8 +114,56 @@ to-buy/bought/all, and receive live updates over PubSub.
 - Item writes require a signed-in household member and re-authorize on every
   LiveView event. A checkbox write is a compare-and-set; a concurrent change
   returns `:stale` and the client state is reverted/reloaded.
-- Every item has a client-generatable UUID. The offline outbox and replay
-  handler are not implemented in this wave.
+- Every item has a client-generatable UUID. Offline writes replay through
+  `ShoppingList.replay_operation/2` / `replay_batch/2` over the LiveView socket;
+  there is still no HTTP write endpoint. See *Offline replay* below.
+
+## Offline replay (internal, LiveView transport)
+
+There is no JSON write API. The PWA outbox posts an ordered batch of operations
+to the authenticated LiveView event `replay_outbox`; the handler re-authorizes
+and calls the context's typed replay boundary. Nothing in a controller or
+LiveView writes around it.
+
+```elixir
+%{
+  op: "add" | "check" | "update" | "delete",
+  uuid: "client-generated shopping item UUID",
+  fields: %{"name" => "oat milk", "quantity" => "2", "unit" => "carton"},
+  client_ts: "2026-11-25T10:00:00.000Z"   # advisory ISO-8601
+}
+```
+
+| Op | Fields | Rule |
+|---|---|---|
+| `add` | `name` (required), `quantity`, `unit`, `category`, `notes`, `display_order` | Idempotent by UUID; an existing row is unchanged |
+| `check` | `checked` (required boolean) | Explicit state, last-write-wins per field; never a toggle |
+| `update` | at least one of the `add` fields | Last-write-wins for each supplied field |
+| `delete` | none | Manual/rolling rows only |
+
+- `source`, `week_plan_id`, `key`, `checked_by_id` and the integer id are never
+  accepted from the client.
+- A missing UUID returns `superseded` for `check`/`update`/`delete` — a row
+  removed by reconciliation is settled, not an error.
+- Plan-generated rows accept `check` only; `delete` and `update` are rejected.
+- A batch applies up to 100 operations in order and broadcasts once. The reply
+  contains per-op `status` (`applied`, `unchanged`, `superseded`, `rejected`,
+  `forbidden`) and `reason`.
+- Every call re-authorizes; a revoked session writes nothing.
+
+## PWA shell (static, unauthenticated)
+
+| Path | Purpose |
+|---|---|
+| `GET /manifest.webmanifest` | Installable app metadata and icons |
+| `GET /sw.js` | Service worker; caches static shell only |
+| `GET /offline.html` | Data-free offline fallback |
+| `GET /images/icon-*.png` | Launcher icons (192, 512, maskable, Apple touch) |
+
+The worker never caches authenticated HTML, plan pages, chat or the shopping
+list. Navigations are network-only and fall back to `offline.html`. Sign-out
+clears Cache Storage and the user's IndexedDB outbox. No new write endpoint is
+introduced by the PWA.
 
 ## Chat surface — `GET /chat`
 
@@ -244,5 +292,6 @@ see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
 - Checkbox writes are a compare-and-set on the state the viewer saw. A
   concurrent edit returns `:stale`; the LiveView restores its previous state and
   reloads rather than silently overwriting the other person.
-- Every item has a client-generatable UUID, ready for the offline outbox wave.
-  No offline write path exists yet.
+- Every item has a client-generatable UUID. Offline writes queue in IndexedDB
+  and replay through the typed context boundary on reconnect; the server socket
+  is the only writer.

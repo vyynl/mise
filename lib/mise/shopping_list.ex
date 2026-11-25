@@ -48,6 +48,25 @@ defmodule Mise.ShoppingList do
 
   Approval and unapproval surfaces must call `sync_for_plan/1`. The shopping
   list never polls the planner on its own schedule.
+
+  ## Offline replay
+
+  `replay_operation/2` and `replay_batch/2` are the typed replay boundary for
+  the PWA outbox. Each call re-authorizes the actor and applies a validated
+  `Mise.ShoppingList.Replay` operation by client UUID:
+
+    * `add` is idempotent — an existing UUID returns `:unchanged`;
+    * `check` sets the explicit desired state (last-write-wins per field), it is
+      **not** the live compare-and-set toggle;
+    * `update` is per-field last-write-wins;
+    * a row deleted by `sync_for_plan/1` (or removed by a partner) is
+      `:superseded`, not an error;
+    * plan-generated rows stay check-only: `delete`/`update` are refused with
+      `{:error, :plan_generated_item}`.
+
+  A batch applies in order and broadcasts once after the whole batch, so other
+  open clients reload exactly once. See
+  `docs/ADRs/0010-offline-replay.md`.
   """
 
   import Ecto.Query
@@ -58,7 +77,7 @@ defmodule Mise.ShoppingList do
   alias Mise.Ingredients.Ingredient
   alias Mise.Recipes.InternalApi, as: RecipesApi
   alias Mise.Repo
-  alias Mise.ShoppingList.{Item, List}
+  alias Mise.ShoppingList.{Item, List, Replay}
   alias Mise.WeekPlans.InternalApi, as: WeekPlansApi
 
   @pubsub Mise.PubSub
@@ -93,6 +112,21 @@ defmodule Mise.ShoppingList do
 
   def get_item(id) when is_integer(id), do: Repo.get(Item, id)
   def get_item(_id), do: nil
+
+  @doc """
+  Finds an item by its client-generated UUID.
+
+  The offline outbox is keyed on this value, never the integer id or the name.
+  An unknown or malformed UUID returns nil; replay treats that as superseded.
+  """
+  def get_item_by_uuid(uuid) when is_binary(uuid) do
+    case Ecto.UUID.cast(uuid) do
+      {:ok, canonical} -> Repo.get_by(Item, uuid: canonical)
+      :error -> nil
+    end
+  end
+
+  def get_item_by_uuid(_uuid), do: nil
 
   @doc "Plan-generated items for a week plan (checked and unchecked)."
   def plan_items(%Mise.WeekPlans.WeekPlan{id: week_plan_id}) do
@@ -155,7 +189,16 @@ defmodule Mise.ShoppingList do
 
   def add_item(_attrs, _user), do: {:error, :forbidden}
 
-  @doc "Edits a manual/rolling item's fields."
+  @doc """
+  Edits a manual/rolling item's fields.
+
+  Plan-generated rows are derived and reconciliation owns their fields; editing
+  one is refused here as well as in the UI and the replay boundary.
+  """
+  def update_item(%Item{source: :plan_generated}, _attrs, %User{} = user) do
+    with {:ok, _user} <- authorize(user), do: {:error, :plan_generated_item}
+  end
+
   def update_item(%Item{} = item, attrs, %User{} = user) do
     with {:ok, user} <- authorize(user) do
       item
@@ -212,7 +255,17 @@ defmodule Mise.ShoppingList do
 
   def toggle_item(_id, _user, _expected_checked), do: {:error, :forbidden}
 
-  @doc "Deletes an item. Any household member may remove a line."
+  @doc """
+  Deletes a manual/rolling item. Any household member may remove a line.
+
+  Plan-generated rows are refused: they are removed by unapproving or editing
+  the plan so reconciliation stays authoritative. The UI hides the control, the
+  chat handler clarifies, and replay gets the same refusal.
+  """
+  def delete_item(%Item{source: :plan_generated}, %User{} = user) do
+    with {:ok, _user} <- authorize(user), do: {:error, :plan_generated_item}
+  end
+
   def delete_item(%Item{} = item, %User{} = user) do
     with {:ok, user} <- authorize(user) do
       item
@@ -222,6 +275,242 @@ defmodule Mise.ShoppingList do
   end
 
   def delete_item(_item, _user), do: {:error, :forbidden}
+
+  # ---------------------------------------------------------------------------
+  # Offline replay
+  # ---------------------------------------------------------------------------
+
+  @replay_batch_limit 100
+
+  @doc """
+  Applies one offline operation after re-authorizing `actor`.
+
+  Accepts a validated `Mise.ShoppingList.Replay` value or the raw operation map
+  the outbox posts. Returns:
+
+    * `{:ok, :applied, item}` — a row changed;
+    * `{:ok, :unchanged, item}` — an idempotent replay, nothing changed;
+    * `{:ok, :superseded, nil}` — the row is gone (for example reconciliation
+      removed a plan row); treat the operation as settled, not failed;
+    * `{:error, :plan_generated_item}` — plan rows are check-only;
+    * `{:error, %Ecto.Changeset{}}` — the payload was valid but the row was not;
+    * `{:error, :forbidden}` — the actor no longer exists.
+  """
+  def replay_operation(operation, %User{} = user) do
+    with {:ok, op} <- Replay.new(operation) do
+      case apply_replay(op, user) do
+        {:ok, :applied, _item} = result ->
+          broadcast_change(user.id)
+          result
+
+        result ->
+          result
+      end
+    end
+  end
+
+  def replay_operation(_operation, _user), do: {:error, :forbidden}
+
+  @doc """
+  Applies an ordered batch of offline operations.
+
+  Each operation is authorized and applied in list order; one failure does not
+  abort the rest. When anything was applied the batch broadcasts once on the
+  shopping topic. Results are maps with `:index`, `:op`, `:uuid`, `:status`
+  (`:applied`, `:unchanged`, `:superseded`, `:rejected`, `:forbidden`) and
+  `:reason`, so the client can drop settled ops and keep only a transport
+  failure for retry.
+  """
+  def replay_batch(operations, %User{} = user) when is_list(operations) do
+    if length(operations) > @replay_batch_limit do
+      {:error, :batch_too_large}
+    else
+      results =
+        operations
+        |> Enum.with_index()
+        |> Enum.map(fn {operation, index} -> apply_batch_operation(operation, user, index) end)
+
+      if Enum.any?(results, &(&1.status == :applied)), do: broadcast_change(user.id)
+      {:ok, results}
+    end
+  end
+
+  def replay_batch(_operations, _user), do: {:error, :forbidden}
+
+  defp apply_batch_operation(operation, user, index) do
+    case Replay.new(operation) do
+      {:ok, op} ->
+        batch_result(index, op, apply_replay(op, user))
+
+      {:error, _reason} ->
+        %{index: index, op: nil, uuid: nil, status: :rejected, reason: :invalid_operation}
+    end
+  end
+
+  defp batch_result(index, %Replay{} = op, {:ok, status, _item}),
+    do: replay_result(index, op, status, nil)
+
+  defp batch_result(index, %Replay{} = op, {:error, :forbidden}),
+    do: replay_result(index, op, :forbidden, :forbidden)
+
+  defp batch_result(index, %Replay{} = op, {:error, %Ecto.Changeset{}}),
+    do: replay_result(index, op, :rejected, :invalid_fields)
+
+  defp batch_result(index, %Replay{} = op, {:error, reason}),
+    do: replay_result(index, op, :rejected, reason)
+
+  defp replay_result(index, %Replay{} = op, status, reason) do
+    %{index: index, op: op.op, uuid: op.uuid, status: status, reason: reason}
+  end
+
+  defp apply_replay(%Replay{op: :add} = op, user), do: replay_add(op, user)
+  defp apply_replay(%Replay{op: :check} = op, user), do: replay_check(op, user)
+  defp apply_replay(%Replay{op: :update} = op, user), do: replay_update(op, user)
+  defp apply_replay(%Replay{op: :delete} = op, user), do: replay_delete(op, user)
+  defp apply_replay(_op, _user), do: {:error, :invalid_operation}
+
+  defp replay_add(%Replay{uuid: uuid, fields: fields}, user) do
+    with {:ok, user} <- authorize(user) do
+      case get_item_by_uuid(uuid) do
+        %Item{} = item -> {:ok, :unchanged, item}
+        nil -> insert_replayed_item(uuid, fields, user)
+      end
+    end
+  end
+
+  defp insert_replayed_item(uuid, fields, user) do
+    with {:ok, list} <- ensure_default_list(),
+         {:ok, name} <- required_name(fields["name"]) do
+      attrs = %{
+        shopping_list_id: list.id,
+        uuid: uuid,
+        name: name,
+        category: category_for(fields["category"], name),
+        quantity: fields["quantity"],
+        unit: clean_text(fields["unit"]),
+        notes: clean_text(fields["notes"]),
+        display_order: fields["display_order"] || 0,
+        source: :manual,
+        created_by_id: user.id
+      }
+
+      case %Item{} |> Item.changeset(attrs) |> Repo.insert() do
+        {:ok, item} -> {:ok, :applied, item}
+        {:error, changeset} -> replay_insert_error(changeset, uuid)
+      end
+    end
+  end
+
+  # A concurrent replay of the same UUID loses the unique index race; use the
+  # winner rather than surfacing a duplicate.
+  defp replay_insert_error(%Ecto.Changeset{errors: errors} = changeset, uuid) do
+    if Keyword.has_key?(errors, :uuid) do
+      case get_item_by_uuid(uuid) do
+        %Item{} = item -> {:ok, :unchanged, item}
+        nil -> {:error, changeset}
+      end
+    else
+      {:error, changeset}
+    end
+  end
+
+  defp replay_check(%Replay{uuid: uuid, fields: fields}, user) do
+    with {:ok, user} <- authorize(user) do
+      case get_item_by_uuid(uuid) do
+        nil -> {:ok, :superseded, nil}
+        %Item{} = item -> set_replayed_check(item, user, fields["checked"])
+      end
+    end
+  end
+
+  defp set_replayed_check(%Item{checked: checked} = item, _user, checked),
+    do: {:ok, :unchanged, item}
+
+  defp set_replayed_check(item, user, checked) do
+    safely_apply(fn ->
+      item
+      |> Item.changeset(check_attrs(user, checked))
+      |> Repo.update()
+      |> case do
+        {:ok, updated} -> {:ok, :applied, updated}
+        {:error, changeset} -> {:error, changeset}
+      end
+    end)
+  end
+
+  defp replay_update(%Replay{uuid: uuid, fields: fields}, user) do
+    with {:ok, _user} <- authorize(user) do
+      case get_item_by_uuid(uuid) do
+        nil -> {:ok, :superseded, nil}
+        %Item{source: :plan_generated} -> {:error, :plan_generated_item}
+        %Item{} = item -> update_replayed_item(item, fields)
+      end
+    end
+  end
+
+  defp update_replayed_item(item, fields) do
+    changeset = Item.changeset(item, replay_update_attrs(fields))
+
+    if changeset.changes == %{} do
+      {:ok, :unchanged, item}
+    else
+      safely_update_item(changeset)
+    end
+  end
+
+  defp safely_update_item(changeset) do
+    safely_apply(fn ->
+      case Repo.update(changeset) do
+        {:ok, updated} -> {:ok, :applied, updated}
+        {:error, changeset} -> {:error, changeset}
+      end
+    end)
+  end
+
+  defp replay_delete(%Replay{uuid: uuid}, user) do
+    with {:ok, _user} <- authorize(user) do
+      case get_item_by_uuid(uuid) do
+        nil -> {:ok, :superseded, nil}
+        %Item{source: :plan_generated} -> {:error, :plan_generated_item}
+        %Item{} = item -> delete_replayed_item(item)
+      end
+    end
+  end
+
+  defp delete_replayed_item(item) do
+    safely_apply(fn ->
+      case Repo.delete(item) do
+        {:ok, deleted} -> {:ok, :applied, deleted}
+        {:error, changeset} -> {:error, changeset}
+      end
+    end)
+  end
+
+  # Reconciliation or a partner can delete the row between our read and write.
+  # Ecto raises when an UPDATE/DELETE matches zero rows; that is the documented
+  # "superseded" case, not a crash.
+  defp safely_apply(fun) do
+    fun.()
+  rescue
+    Ecto.StaleEntryError -> {:ok, :superseded, nil}
+  end
+
+  defp replay_update_attrs(fields) do
+    %{}
+    |> put_replay_field(fields, "name", :name, &trim_text/1)
+    |> put_replay_field(fields, "quantity", :quantity, & &1)
+    |> put_replay_field(fields, "unit", :unit, &clean_text/1)
+    |> put_replay_field(fields, "category", :category, & &1)
+    |> put_replay_field(fields, "notes", :notes, &clean_text/1)
+    |> put_replay_field(fields, "display_order", :display_order, & &1)
+  end
+
+  defp put_replay_field(acc, fields, key, attr, transform) do
+    case Map.fetch(fields, key) do
+      {:ok, value} -> Map.put(acc, attr, transform.(value))
+      :error -> acc
+    end
+  end
 
   # ---------------------------------------------------------------------------
   # Plan derivation
@@ -696,6 +985,9 @@ defmodule Mise.ShoppingList do
   end
 
   defp clean_text(_value), do: nil
+
+  defp trim_text(value) when is_binary(value), do: String.trim(value)
+  defp trim_text(value), do: value
 
   defp name_key(name) do
     name

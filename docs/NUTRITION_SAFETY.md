@@ -152,6 +152,35 @@ from the open conversation while typed cards remain.
 nutrition-shaped shopping item name is neutralised for a hidden viewer before a
 confirmation card can render it, and left unchanged for an opted-in viewer.
 
+## Offline cache and sign-out
+
+A service worker can outlive a session. If it cached a rendered page, the next
+person to unlock the phone could see the previous user's list, plan or a
+nutrition-rendered summary. The cache rule is therefore part of the safety
+boundary, not a performance detail:
+
+- The worker caches only the static shell: `/offline.html`, the manifest, the
+  icons and `/assets/*`. It never writes navigation responses, the shopping
+  page, plan pages, chat, or any authenticated HTML to Cache Storage. The
+  browser pipeline also sets `Cache-Control: no-store` on HTML responses.
+- A cold start offline serves the data-free `/offline.html` shell. Offline
+  shopping writes work on a list that is already open; reopening the app offline
+  does not reconstruct one user's list for the next user.
+- The IndexedDB outbox stores only the typed shopping operation (name, quantity,
+  unit, category, notes, checked, UUID, timestamp). It never stores macros,
+  targets or nutrition-shaped keys; replay renders nothing and the list reload
+  is the normal shopping surface.
+- Signing out clears Cache Storage, every `mise-outbox-*` database and any
+  `mise:*` local keys before the logout navigation, then asks the worker to
+  restore the static, data-free shell. Outbox databases are scoped by user id,
+  so an expired session cannot hand a queue to another account.
+- `/r/:slug` and `/browse` are public, read-only, and unaffected by the worker's
+  navigation rule (network only).
+
+`test/mise_web/pwa_test.exs` asserts the offline shell loads no application
+bundle and embeds no user id; `test/mise_web/live/shopping_live_test.exs` runs
+the offline replay path without any nutrition field.
+
 ## Adding a new surface
 
 1. Build the prompt with `Mise.Llm.propose/2` so the constraint is injected.

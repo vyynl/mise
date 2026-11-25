@@ -71,6 +71,15 @@ defmodule MiseWeb.Layouts do
         <% else %>
           <.link navigate={~p"/login"} class="btn btn-ghost btn-sm">Sign in</.link>
         <% end %>
+        <span
+          id="connection-status"
+          phx-hook="ConnectionStatus"
+          class="badge badge-warning hidden text-xs"
+          role="status"
+          aria-live="polite"
+        >
+          Offline
+        </span>
         <.theme_toggle />
       </nav>
     </header>

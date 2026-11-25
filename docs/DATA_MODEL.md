@@ -220,11 +220,14 @@ minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
 5. Checked plan-generated items survive unapproval and reapproval as purchase
    history; unchecked plan items are deleted when the plan is unapproved or
    edited. Manual, rolling and chat items are unaffected.
-6. `uuid` is unique and generated at insert. The offline outbox will replay by
-   UUID; no outbox handler exists yet.
-7. `checked` writes are compare-and-set on the state the caller saw; a
-   concurrent change returns `:stale` and the LiveView restores its previous
-   assigns. Every write re-authorizes.
+6. `uuid` is unique and generated at insert (or by an offline client). The
+   outbox replays by UUID through `ShoppingList.replay_batch/2`; see
+   [`ADRs/0010-offline-replay.md`](ADRs/0010-offline-replay.md). Plan rows are
+   check-only on replay, and a row removed by reconciliation is superseded.
+7. `checked` writes from an online viewer are compare-and-set on the state the
+   caller saw; a concurrent change returns `:stale` and the LiveView restores its
+   previous assigns. Offline replay sets an explicit state (last-write-wins per
+   field). Every write re-authorizes.
 
 ## LLM cache and router turns
 
