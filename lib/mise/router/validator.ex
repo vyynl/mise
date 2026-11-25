@@ -4,7 +4,7 @@ defmodule Mise.Router.Validator do
 
   Each intent has a type map and required fields. Casting normalizes strings to
   ids, dates and decimals; validators enforce business shape (positive
-  quantities, an http(s) URL, an ISO Monday, known weekdays and meal types, a
+  quantities, an http(s) URL, a Sunday week start, known weekdays and meal types, a
   non-empty resolution list). Validators do **no** database reads and no writes:
   commit handlers re-check existence and authorization at handling time.
 
@@ -246,7 +246,7 @@ defmodule Mise.Router.Validator do
 
   defp apply_extra(changeset, :validate_monday) do
     Ecto.Changeset.validate_change(changeset, :week_start, fn :week_start, date ->
-      monday_error(date)
+      week_start_error(date)
     end)
   end
 
@@ -397,11 +397,11 @@ defmodule Mise.Router.Validator do
   defp normalize_key(key) when is_binary(key), do: key
   defp normalize_key(_key), do: ""
 
-  defp monday_error(%Date{} = date) do
-    if Week.monday?(date), do: [], else: [week_start: "must be a Monday"]
+  defp week_start_error(%Date{} = date) do
+    if Week.start?(date), do: [], else: [week_start: "must be a Sunday"]
   end
 
-  defp monday_error(_date), do: []
+  defp week_start_error(_date), do: []
 
   defp present?(nil), do: false
   defp present?(""), do: false

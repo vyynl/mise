@@ -58,11 +58,11 @@ defmodule Mise.RouterTest do
       assert intent.entities.url == "https://example.com/curry"
     end
 
-    test "classifies planning with an ISO Monday" do
+    test "classifies planning with a Sunday week start" do
       assert {:ok, intent} = Router.classify("plan next week")
       assert intent.kind == "plan.propose"
-      assert Week.monday?(intent.entities.week_start)
-      assert Date.compare(intent.entities.week_start, Week.monday(Date.utc_today())) == :gt
+      assert Week.start?(intent.entities.week_start)
+      assert Date.compare(intent.entities.week_start, Week.start(Date.utc_today())) == :gt
     end
 
     test "classifies availability and week overrides from days and meals" do
@@ -79,7 +79,7 @@ defmodule Mise.RouterTest do
       assert override.days == ["fri"]
       assert override.slot_types == ["breakfast"]
       assert override.source == "skip"
-      assert Week.monday?(override.week_start)
+      assert Week.start?(override.week_start)
     end
 
     test "classifies discovery, preference capture and goals" do
@@ -102,7 +102,7 @@ defmodule Mise.RouterTest do
     end
 
     test "a pending proposal turns a confirmation into an apply turn" do
-      monday = Week.monday(Date.utc_today())
+      monday = Week.start(Date.utc_today())
 
       assert {:ok, %{kind: "plan.propose", entities: entities}} =
                Router.classify("yes",
@@ -118,7 +118,7 @@ defmodule Mise.RouterTest do
     end
 
     test "reads the live plan and week from conversation state" do
-      monday = Week.monday(Date.utc_today())
+      monday = Week.start(Date.utc_today())
 
       assert {:ok, %{kind: "plan.approve", entities: %{week_plan_id: 42}}} =
                Router.classify("approve the plan", state: %{week_plan_id: 42})
@@ -159,8 +159,8 @@ defmodule Mise.RouterTest do
                Validator.validate("recipe.import_url", %{"url" => "https://example.com/x"})
     end
 
-    test "requires a Monday for a proposed week" do
-      monday = Week.monday(Date.utc_today())
+    test "requires a Sunday for a proposed week" do
+      monday = Week.start(Date.utc_today())
       wednesday = Date.add(monday, 2)
 
       assert {:ok, %{week_start: ^monday}} =
@@ -250,7 +250,7 @@ defmodule Mise.RouterTest do
     end
 
     test "rejects unknown waste resolutions and slot override keys" do
-      monday = Week.monday(Date.utc_today())
+      monday = Week.start(Date.utc_today())
 
       assert {:error, %Ecto.Changeset{} = resolutions} =
                Validator.validate("plan.waste_resolve", %{

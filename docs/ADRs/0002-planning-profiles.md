@@ -1,6 +1,6 @@
 # ADR 0002 — Planning profiles and week plans
 
-**Status:** Accepted (2026-11-18)
+**Status:** Accepted (2026-11-18); §5 week boundary superseded by [ADR 0015](0015-active-time-sunday-weeks-and-prep-sessions.md)
 **Context:** `mise-spec.md` §3 defines an optional 1:1 `PlanningProfile` per
 user and a household `WeekPlan` with per-day, per-meal `Slot`s. §4 requires
 preference capture to end in a frozen statement the user explicitly approves.
@@ -85,6 +85,9 @@ user, and the profile struct is not kept in assigns (handlers re-read it), so th
 gate is "the data is not there", not "the template remembers".
 
 ### 5. Weeks are ISO weeks, unique per household
+
+> **Superseded (2026-11-25):** household weeks now start on Sunday. See
+> [ADR 0015](0015-active-time-sunday-weeks-and-prep-sessions.md).
 
 `week_start_date` is always a Monday and globally unique (one household). Any
 date passed to `ensure_week/1` is normalized to its Monday. A slot date must

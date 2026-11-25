@@ -277,8 +277,8 @@ defmodule Mise.Router.Classifier do
     down = String.downcase(text)
 
     cond do
-      down =~ ~r/\bnext\s+week\b/u -> Week.monday(Date.utc_today()) |> Date.add(7)
-      down =~ ~r/\bthis\s+week\b/u -> Week.monday(Date.utc_today())
+      down =~ ~r/\bnext\s+week\b/u -> Week.start(Date.utc_today()) |> Date.add(7)
+      down =~ ~r/\bthis\s+week\b/u -> Week.start(Date.utc_today())
       true -> nil
     end
   end

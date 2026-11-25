@@ -83,7 +83,7 @@ either gate.
 
 **Alternative: a new `plan.apply` intent.** Rejected for this wave. §6 fixes the
 taxonomy; reusing `plan.propose` with an explicit `apply` flag plus server-held
-state keeps the vocabulary stable, and the validator still requires the Monday.
+state keeps the vocabulary stable, and the validator still requires a Sunday week start (ADR 0015).
 
 ### 4. Approval is still `Planner.approve/2`
 
@@ -100,7 +100,7 @@ The classifier reads three state keys the surface owns:
 | Key | Used by | Why |
 |---|---|---|
 | `week_plan_id` | `plan.approve`, `plan.waste_resolve` | "approve the plan" and "accept the waste" refer to the plan under discussion. |
-| `week_start` | confirmation → apply | The apply payload still carries a validated Monday. |
+| `week_start` | confirmation → apply | The apply payload still carries a validated Sunday week start. |
 | `proposal_pending` | confirmation routing | Distinguishes "apply the preview" from "approve the plan". |
 
 Validation is unchanged: if the state has no id, the validator still returns a

@@ -12,6 +12,7 @@ defmodule MiseWeb.HomeLive do
 
   alias Mise.Dashboard
   alias Mise.Planning
+  alias Mise.Recipes.Recipe
   alias Mise.Week
 
   on_mount {MiseWeb.Auth, :require_authenticated}
@@ -436,7 +437,7 @@ defmodule MiseWeb.HomeLive do
   defp meal_time(recipe), do: time_summary(recipe)
 
   defp time_summary(recipe) do
-    total = (recipe.prep_minutes || 0) + (recipe.cook_minutes || 0)
+    total = Recipe.elapsed_minutes(recipe)
     if total > 0, do: "#{total} min", else: "time unknown"
   end
 

@@ -21,9 +21,11 @@ defmodule MiseWeb.PlanLive do
   use MiseWeb, :live_view
 
   alias Mise.Accounts
+  alias Mise.Nutrition
   alias Mise.Planner
   alias Mise.Planner.Narrative
   alias Mise.Recipes.InternalApi, as: RecipesApi
+  alias Mise.Recipes.Recipe
   alias Mise.ShoppingList
   alias Mise.Week
   alias Mise.WeekPlans
@@ -43,6 +45,10 @@ defmodule MiseWeb.PlanLive do
       |> assign(:week_plan, nil)
       |> assign(:week_start, nil)
       |> assign(:slots, [])
+      |> assign(:prep_sessions, [])
+      |> assign(:prep_by_date, %{})
+      |> assign(:prep_by_id, %{})
+      |> assign(:prep_recipes, [])
       |> assign(:grid, [])
       |> assign(:recipes, %{})
       |> assign(:users, [])
@@ -56,7 +62,7 @@ defmodule MiseWeb.PlanLive do
       |> assign(:narrative, nil)
       |> assign(:editing_slot, nil)
       |> assign(:slot_nonce, 0)
-      |> assign(:next_week_start, Date.add(Week.monday(Date.utc_today()), 7))
+      |> assign(:next_week_start, Date.add(Week.start(Date.utc_today()), 7))
       |> assign(:next_week_plan, nil)
       |> assign(:panel, nil)
       |> assign(:next_proposal, nil)
@@ -77,7 +83,7 @@ defmodule MiseWeb.PlanLive do
       {:ok, date} ->
         socket =
           socket
-          |> assign(:week_start, Week.monday(date))
+          |> assign(:week_start, Week.start(date))
           |> assign(:proposal, nil)
           |> assign(:proposal_recipes, %{})
           |> assign(:narrative, nil)
@@ -175,6 +181,20 @@ defmodule MiseWeb.PlanLive do
     end
   end
 
+  def handle_event("save_prep", %{"prep" => params}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> save_prep(socket, user, params)
+      {:error, _} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("delete_prep", %{"id" => id}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> delete_prep(socket, user, id)
+      {:error, _} -> unauthenticated(socket)
+    end
+  end
+
   def handle_event("show_narrative", _params, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, user} -> show_narrative(socket, user)
@@ -261,7 +281,7 @@ defmodule MiseWeb.PlanLive do
             <.icon name="hero-chevron-left" class="size-4" /> Prev
           </.link>
           <.link
-            patch={~p"/plans/#{Date.to_iso8601(Week.monday(Date.utc_today()))}"}
+            patch={~p"/plans/#{Date.to_iso8601(Week.start(Date.utc_today()))}"}
             class="btn join-item btn-sm"
           >
             This week
@@ -293,7 +313,12 @@ defmodule MiseWeb.PlanLive do
         summary={panel_summary(@panel)}
       />
 
-      <.week_summary :if={@week_plan} slots={@slots} readiness={@readiness} />
+      <.week_summary
+        :if={@week_plan}
+        slots={@slots}
+        readiness={@readiness}
+        prep_count={length(@prep_sessions)}
+      />
 
       <p :if={@readiness != []} class="mt-4 rounded-field bg-warning/10 p-3 text-sm">
         <strong>{length(@readiness)} slot(s) still need detail.</strong>
@@ -312,10 +337,38 @@ defmodule MiseWeb.PlanLive do
                 {Calendar.strftime(date, "%A")}
                 <span class="ml-1 text-xs font-normal muted">{Calendar.strftime(date, "%d %b")}</span>
               </h2>
-              <span class="text-xs muted">{day_count(meals)} meals</span>
+              <span class="text-xs muted">
+                {day_count(meals)} meals · {day_active_minutes(
+                  meals,
+                  Map.get(@prep_by_date, date, []),
+                  @recipes
+                )} active min
+              </span>
             </summary>
 
             <div class="mt-3 space-y-3">
+              <div
+                :for={prep <- Map.get(@prep_by_date, date, [])}
+                class="rounded-field border border-primary/30 bg-primary/5 p-2"
+              >
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p class="text-sm font-semibold">
+                      {safe_prep_label(prep)} · {recipe_title(@recipes, prep.recipe_id) ||
+                        "recipe unavailable"}
+                    </p>
+                    <p class="text-xs muted">
+                      {prep_portion_text(prep, @recipes)} · {prep_active_text(prep, @recipes)} · feeds {prep_feeds(
+                        prep,
+                        @slots,
+                        @users_by_id
+                      )}
+                    </p>
+                  </div>
+                  <span class="badge badge-outline badge-xs">prep</span>
+                </div>
+              </div>
+
               <div :for={{slot_type, slots} <- meals} :if={slots != []}>
                 <h3 class="eyebrow mb-1">{Week.slot_label(slot_type)}</h3>
 
@@ -323,6 +376,8 @@ defmodule MiseWeb.PlanLive do
                   <.slot_row
                     :for={slot <- Enum.reject(slots, &(&1.source == :skip))}
                     slot={slot}
+                    slots={@slots}
+                    prep_by_id={@prep_by_id}
                     users_by_id={@users_by_id}
                     recipes={@recipes}
                   />
@@ -336,6 +391,8 @@ defmodule MiseWeb.PlanLive do
                     <.slot_row
                       :for={slot <- Enum.filter(slots, &(&1.source == :skip))}
                       slot={slot}
+                      slots={@slots}
+                      prep_by_id={@prep_by_id}
                       users_by_id={@users_by_id}
                       recipes={@recipes}
                     />
@@ -348,6 +405,17 @@ defmodule MiseWeb.PlanLive do
           </details>
         </section>
       </div>
+
+      <.prep_panel
+        :if={@week_plan}
+        prep_sessions={@prep_sessions}
+        slots={@slots}
+        recipes={@recipes}
+        prep_recipes={@prep_recipes}
+        users={@users}
+        users_by_id={@users_by_id}
+        week_plan={@week_plan}
+      />
 
       <.waste_panel :if={@audit} audit={@audit} users_by_id={@users_by_id} />
 
@@ -377,6 +445,7 @@ defmodule MiseWeb.PlanLive do
             <.slot_editor
               slot={@editing_slot}
               slots={@slots}
+              prep_sessions={@prep_sessions}
               users={@users}
               users_by_id={@users_by_id}
             />
@@ -506,7 +575,7 @@ defmodule MiseWeb.PlanLive do
               </select>
             </.field>
             <div class="grid grid-cols-2 gap-2">
-              <.field for="panel-minutes" label="Max minutes">
+              <.field for="panel-minutes" label="Max active minutes (cap)">
                 <input
                   id="panel-minutes"
                   type="number"
@@ -573,6 +642,19 @@ defmodule MiseWeb.PlanLive do
             </span>
           </li>
         </ul>
+        <ul :if={proposal_prep_sessions(@proposal) != []} class="mt-2 space-y-1 text-sm">
+          <li
+            :for={prep <- proposal_prep_sessions(@proposal)}
+            class="flex flex-wrap justify-between gap-2"
+          >
+            <span>
+              Prep · {Calendar.strftime(prep.date, "%a %d %b")} · {safe_prep_label(prep)}
+            </span>
+            <span class="font-medium">
+              {recipe_title(@proposal_recipes, prep.recipe_id) || "recipe unavailable"}
+            </span>
+          </li>
+        </ul>
         <div class="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
@@ -627,17 +709,24 @@ defmodule MiseWeb.PlanLive do
 
   attr :slots, :list, required: true
   attr :readiness, :list, required: true
+  attr :prep_count, :integer, required: true
 
   defp week_summary(assigns) do
     planned = Enum.count(assigns.slots, &(&1.source == :planned and not is_nil(&1.recipe_id)))
     skipped = Enum.count(assigns.slots, &(&1.source == :skip))
     leftovers = Enum.count(assigns.slots, &(&1.source == :leftover))
 
-    assigns = assign(assigns, planned: planned, skipped: skipped, leftovers: leftovers)
+    assigns =
+      assign(assigns,
+        planned: planned,
+        skipped: skipped,
+        leftovers: leftovers
+      )
 
     ~H"""
-    <section class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <section class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
       <.stat label="Planned" value={@planned} />
+      <.stat label="Prep" value={@prep_count} />
       <.stat label="Leftovers" value={@leftovers} />
       <.stat label="Skipped" value={@skipped} />
       <.stat
@@ -650,10 +739,18 @@ defmodule MiseWeb.PlanLive do
   end
 
   attr :slot, :map, required: true
+  attr :slots, :list, required: true
+  attr :prep_by_id, :map, required: true
   attr :users_by_id, :map, required: true
   attr :recipes, :map, required: true
 
   defp slot_row(assigns) do
+    assigns =
+      assign(assigns,
+        recipe_id: display_recipe_id(assigns.slot, assigns.slots, assigns.prep_by_id),
+        active_text: slot_active_text(assigns.slot, assigns.slots, assigns.recipes)
+      )
+
     ~H"""
     <button
       type="button"
@@ -668,8 +765,11 @@ defmodule MiseWeb.PlanLive do
         "min-w-0 flex-1 truncate text-sm",
         is_nil(@slot.recipe_id) && "muted"
       ]}>
-        {recipe_title(@recipes, @slot.recipe_id) ||
+        {recipe_title(@recipes, @recipe_id) ||
           if(@slot.source == :leftover, do: "Leftovers", else: "No recipe yet")}
+      </span>
+      <span :if={@slot.source == :leftover and @active_text} class="hidden text-xs muted sm:inline">
+        {@active_text}
       </span>
       <span :if={@slot.batch_size > 1} class="badge badge-ghost badge-xs">
         {@slot.batch_size}×
@@ -691,6 +791,7 @@ defmodule MiseWeb.PlanLive do
 
   attr :slot, :map, required: true
   attr :slots, :list, required: true
+  attr :prep_sessions, :list, required: true
   attr :users, :list, required: true
   attr :users_by_id, :map, required: true
 
@@ -739,6 +840,23 @@ defmodule MiseWeb.PlanLive do
           </select>
         </.field>
 
+        <.field for="slot-prep" label="Leftover from prep">
+          <select
+            id="slot-prep"
+            name="slot[prep_session_id]"
+            class="select select-bordered w-full"
+          >
+            <option value="" selected={is_nil(@slot.prep_session_id)}>—</option>
+            <option
+              :for={prep <- @prep_sessions}
+              value={prep.id}
+              selected={@slot.prep_session_id == prep.id}
+            >
+              {prep_label(prep, @users_by_id)}
+            </option>
+          </select>
+        </.field>
+
         <.field for="slot-batch" label="Batches">
           <input
             id="slot-batch"
@@ -764,7 +882,8 @@ defmodule MiseWeb.PlanLive do
       </.field>
 
       <p class="text-xs muted">
-        Skipping means “I'll have my usual”; assumed meals apply when configured.
+        A leftover points at either an earlier meal or a prep session. Skipping
+        means “I'll have my usual”; assumed meals apply when configured.
       </p>
 
       <div class="flex justify-end gap-2">
@@ -872,6 +991,17 @@ defmodule MiseWeb.PlanLive do
                 </span>
               </li>
             </ul>
+            <ul :if={proposal_prep_sessions(@proposal) != []} class="space-y-1">
+              <li
+                :for={prep <- proposal_prep_sessions(@proposal)}
+                class="flex flex-wrap items-center justify-between gap-2 text-sm"
+              >
+                <span>Prep · {Calendar.strftime(prep.date, "%a %d %b")} · {safe_prep_label(prep)}</span>
+                <span class="font-medium">
+                  {recipe_title(@proposal_recipes, prep.recipe_id) || "recipe unavailable"}
+                </span>
+              </li>
+            </ul>
             <div class="flex gap-2">
               <button
                 type="button"
@@ -889,6 +1019,199 @@ defmodule MiseWeb.PlanLive do
         </div>
       </details>
     </section>
+    """
+  end
+
+  attr :prep_sessions, :list, required: true
+  attr :slots, :list, required: true
+  attr :recipes, :map, required: true
+  attr :prep_recipes, :list, required: true
+  attr :users, :list, required: true
+  attr :users_by_id, :map, required: true
+  attr :week_plan, :map, required: true
+
+  defp prep_panel(assigns) do
+    ~H"""
+    <section id="prep-sessions" class="index-card mt-4 p-4" aria-labelledby="prep-heading">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 id="prep-heading" class="font-display text-lg font-semibold">Prep sessions</h2>
+          <p class="text-sm muted">
+            Cook once, eat later. A prep session is a real cook event on its prep
+            day; the days it feeds are leftovers and cost no cooking time.
+          </p>
+        </div>
+        <span class="badge badge-ghost badge-sm">{length(@prep_sessions)} session(s)</span>
+      </div>
+
+      <ul :if={@prep_sessions != []} class="mt-3 divide-y divide-base-200">
+        <li :for={prep <- @prep_sessions} class="py-3">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p class="text-sm font-semibold">
+                {Calendar.strftime(prep.date, "%A %d %b")} · {safe_prep_label(prep)}
+              </p>
+              <p class="text-sm">
+                {recipe_title(@recipes, prep.recipe_id) || "Recipe unavailable"} · {prep_portion_text(
+                  prep,
+                  @recipes
+                )} · {prep_active_text(prep, @recipes)}
+              </p>
+              <p class="text-xs muted">
+                Cook: {user_name(prep.cook_user_id, @users_by_id)} · feeds {prep_feeds(
+                  prep,
+                  @slots,
+                  @users_by_id
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              phx-click="delete_prep"
+              phx-value-id={prep.id}
+              data-confirm="Delete this prep session? Its leftover meals will need a new source."
+              class="btn btn-ghost btn-xs text-error"
+            >
+              Delete
+            </button>
+          </div>
+
+          <details class="mt-2">
+            <summary class="cursor-pointer text-xs link">Edit prep session</summary>
+            <.prep_form
+              prep={prep}
+              id_prefix={"edit-#{prep.id}"}
+              week_plan={@week_plan}
+              users={@users}
+              prep_recipes={@prep_recipes}
+            />
+          </details>
+        </li>
+      </ul>
+
+      <details class="mt-3">
+        <summary class="cursor-pointer text-sm font-medium">Add a prep session</summary>
+        <.prep_form
+          prep={nil}
+          id_prefix="new"
+          week_plan={@week_plan}
+          users={@users}
+          prep_recipes={@prep_recipes}
+        />
+      </details>
+    </section>
+    """
+  end
+
+  attr :prep, :any, default: nil
+  attr :id_prefix, :string, required: true
+  attr :week_plan, :map, required: true
+  attr :users, :list, required: true
+  attr :prep_recipes, :list, required: true
+
+  defp prep_form(assigns) do
+    ~H"""
+    <form
+      id={"prep-form-#{@id_prefix}"}
+      phx-submit="save_prep"
+      class="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-6"
+    >
+      <input type="hidden" name="prep[id]" value={@prep && @prep.id} />
+
+      <.field for={"prep-date-#{@id_prefix}"} label="Prep day">
+        <select
+          id={"prep-date-#{@id_prefix}"}
+          name="prep[date]"
+          class="select select-bordered select-sm w-full"
+        >
+          <option
+            :for={date <- Week.dates(@week_plan.week_start_date)}
+            value={Date.to_iso8601(date)}
+            selected={
+              (@prep && @prep.date) == date or (is_nil(@prep) and date == @week_plan.week_start_date)
+            }
+          >
+            {Calendar.strftime(date, "%a %d %b")}
+          </option>
+        </select>
+      </.field>
+
+      <.field for={"prep-label-#{@id_prefix}"} label="Label">
+        <input
+          id={"prep-label-#{@id_prefix}"}
+          type="text"
+          name="prep[label]"
+          value={@prep && @prep.label}
+          placeholder="Lunch prep"
+          maxlength="80"
+          class="input input-bordered input-sm w-full"
+        />
+      </.field>
+
+      <.field for={"prep-cook-#{@id_prefix}"} label="Cook">
+        <select
+          id={"prep-cook-#{@id_prefix}"}
+          name="prep[cook_user_id]"
+          class="select select-bordered select-sm w-full"
+        >
+          <option value="">Unassigned</option>
+          <option
+            :for={user <- @users}
+            value={user.id}
+            selected={@prep && @prep.cook_user_id == user.id}
+          >
+            {user.display_name}
+          </option>
+        </select>
+      </.field>
+
+      <.field for={"prep-recipe-#{@id_prefix}"} label="Recipe">
+        <select
+          id={"prep-recipe-#{@id_prefix}"}
+          name="prep[recipe_id]"
+          class="select select-bordered select-sm w-full"
+        >
+          <option value="">Unassigned</option>
+          <option
+            :for={recipe <- @prep_recipes}
+            value={recipe.id}
+            selected={@prep && @prep.recipe_id == recipe.id}
+          >
+            {recipe.title}
+          </option>
+        </select>
+      </.field>
+
+      <.field for={"prep-batch-#{@id_prefix}"} label="Batches">
+        <input
+          id={"prep-batch-#{@id_prefix}"}
+          type="number"
+          min="1"
+          max={Mise.WeekPlans.PrepSession.max_batch_size()}
+          name="prep[batch_size]"
+          value={(@prep && @prep.batch_size) || 1}
+          class="input input-bordered input-sm w-full"
+        />
+      </.field>
+
+      <.field for={"prep-active-#{@id_prefix}"} label="Active min override">
+        <input
+          id={"prep-active-#{@id_prefix}"}
+          type="number"
+          min="0"
+          name="prep[active_minutes]"
+          value={@prep && @prep.active_minutes}
+          placeholder="auto"
+          class="input input-bordered input-sm w-full"
+        />
+      </.field>
+
+      <div class="sm:col-span-2 lg:col-span-6">
+        <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Saving…">
+          Save prep session
+        </button>
+      </div>
+    </form>
     """
   end
 
@@ -1097,9 +1420,16 @@ defmodule MiseWeb.PlanLive do
 
       week_plan ->
         slots = WeekPlans.list_slots(week_plan)
-        recipes = RecipesApi.get_recipes(Enum.map(slots, & &1.recipe_id))
+        prep_sessions = WeekPlans.list_prep_sessions(week_plan)
+
+        recipe_ids =
+          (Enum.map(slots, & &1.recipe_id) ++ Enum.map(prep_sessions, & &1.recipe_id))
+          |> Enum.reject(&is_nil/1)
+          |> Enum.uniq()
+
+        recipes = RecipesApi.get_recipes(recipe_ids)
         audit = audit_for(week_plan, slots)
-        readiness = WeekPlans.readiness_blockers(slots)
+        readiness = WeekPlans.readiness_blockers(week_plan)
         waste_blockers = if audit, do: audit.blocking, else: []
 
         blockers_count =
@@ -1108,6 +1438,10 @@ defmodule MiseWeb.PlanLive do
         socket
         |> assign(:week_plan, week_plan)
         |> assign(:slots, slots)
+        |> assign(:prep_sessions, prep_sessions)
+        |> assign(:prep_by_date, Enum.group_by(prep_sessions, & &1.date))
+        |> assign(:prep_by_id, Map.new(prep_sessions, &{&1.id, &1}))
+        |> assign(:prep_recipes, RecipesApi.list_recipes())
         |> assign(:recipes, recipes)
         |> assign(:readiness, readiness)
         |> assign(:audit, audit)
@@ -1246,10 +1580,7 @@ defmodule MiseWeb.PlanLive do
 
       case Planner.propose(week_plan, opts) do
         {:ok, proposal} ->
-          recipes =
-            proposal.selection.proposed_slots
-            |> Enum.map(& &1.recipe_id)
-            |> RecipesApi.get_recipes()
+          recipes = load_proposal_recipes(proposal)
 
           {:noreply,
            socket
@@ -1392,6 +1723,92 @@ defmodule MiseWeb.PlanLive do
     end
   end
 
+  defp save_prep(socket, user, params) do
+    plan = socket.assigns.week_plan
+
+    case save_prep_result(plan, user, params) do
+      {:ok, _prep} ->
+        {:noreply,
+         socket
+         |> load_week()
+         |> sync_shopping()
+         |> put_flash(:info, "Prep session saved. Approval re-checks the live plan.")}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, put_flash(socket, :error, slot_error_message(changeset))}
+
+      {:error, :forbidden} ->
+        {:noreply, put_flash(socket, :error, "You can only edit prep sessions you cook.")}
+
+      {:error, :not_found} ->
+        {:noreply, put_flash(socket, :error, "That prep session no longer exists.")}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Could not save that prep session.")}
+    end
+  end
+
+  defp save_prep_result(plan, user, params) do
+    attrs = prep_attrs(params)
+
+    case parse_id_or_nil(params["id"]) do
+      nil ->
+        if create_prep_allowed?(attrs, user) do
+          WeekPlans.create_prep_session(plan, attrs)
+        else
+          {:error, :forbidden}
+        end
+
+      id ->
+        update_prep_result(plan, user, id, attrs)
+    end
+  end
+
+  # A member may draft an unassigned prep or one they cook; assigning another
+  # member as cook (and then locking them out of edits) is refused.
+  defp create_prep_allowed?(%{cook_user_id: nil}, _user), do: true
+  defp create_prep_allowed?(%{cook_user_id: user_id}, %{id: user_id}), do: true
+  defp create_prep_allowed?(_attrs, user), do: Accounts.admin?(user)
+
+  defp update_prep_result(plan, user, id, attrs) do
+    case WeekPlans.get_prep_session(id) do
+      %{week_plan_id: week_plan_id} = prep when week_plan_id == plan.id ->
+        with :ok <- WeekPlans.authorize_prep_edit(prep, user) do
+          WeekPlans.update_prep_session(prep, attrs)
+        end
+
+      _other ->
+        {:error, :not_found}
+    end
+  end
+
+  defp delete_prep(socket, user, id) do
+    case WeekPlans.get_prep_session(parse_id(id)) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "That prep session no longer exists.")}
+
+      %{week_plan_id: week_plan_id} = prep
+      when week_plan_id == socket.assigns.week_plan.id ->
+        with :ok <- WeekPlans.authorize_prep_edit(prep, user),
+             {:ok, _deleted} <- WeekPlans.delete_prep_session(prep) do
+          {:noreply,
+           socket
+           |> load_week()
+           |> sync_shopping()
+           |> put_flash(:info, "Prep session removed. Its leftover meals now need a source.")}
+        else
+          {:error, :forbidden} ->
+            {:noreply, put_flash(socket, :error, "You can only delete prep sessions you cook.")}
+
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "Could not delete that prep session.")}
+        end
+
+      _other ->
+        {:noreply, put_flash(socket, :error, "That prep session no longer exists.")}
+    end
+  end
+
   # The drawer closes on the client only after the save succeeded.
   defp close_editor(socket) do
     socket
@@ -1402,10 +1819,7 @@ defmodule MiseWeb.PlanLive do
   defp propose_plan(socket, user) do
     case Planner.propose(socket.assigns.week_plan, show_nutrition: user.show_nutrition) do
       {:ok, proposal} ->
-        recipes =
-          proposal.selection.proposed_slots
-          |> Enum.map(& &1.recipe_id)
-          |> RecipesApi.get_recipes()
+        recipes = load_proposal_recipes(proposal)
 
         {:noreply,
          socket
@@ -1556,6 +1970,143 @@ defmodule MiseWeb.PlanLive do
   # Helpers
   # ---------------------------------------------------------------------------
 
+  defp prep_attrs(params) do
+    %{
+      date: parse_date(params["date"]),
+      cook_user_id: parse_id_or_nil(params["cook_user_id"]),
+      recipe_id: parse_id_or_nil(params["recipe_id"]),
+      label: blank_to_nil(params["label"]),
+      batch_size: parse_id_or_nil(params["batch_size"]) || 1,
+      active_minutes: integer(params["active_minutes"])
+    }
+  end
+
+  defp parse_date(value) when is_binary(value) do
+    case Date.from_iso8601(value) do
+      {:ok, date} -> date
+      {:error, _} -> nil
+    end
+  end
+
+  defp parse_date(_value), do: nil
+
+  defp display_recipe_id(%Slot{source: :planned, recipe_id: id}, _slots, _prep_by_id), do: id
+
+  defp display_recipe_id(
+         %Slot{source: :leftover, prep_session_id: prep_id},
+         _slots,
+         prep_by_id
+       )
+       when not is_nil(prep_id) do
+    case Map.get(prep_by_id, prep_id) do
+      nil -> nil
+      prep -> prep.recipe_id
+    end
+  end
+
+  defp display_recipe_id(%Slot{source: :leftover} = slot, slots, _prep_by_id) do
+    case Enum.find(slots, &(&1.id == slot.leftover_of_slot_id)) do
+      nil -> nil
+      producer -> producer.recipe_id
+    end
+  end
+
+  defp display_recipe_id(_slot, _slots, _prep_by_id), do: nil
+
+  defp slot_active_text(%Slot{source: :planned, recipe_id: id} = slot, _slots, recipes) do
+    case Map.get(recipes, id) do
+      nil -> nil
+      recipe -> "#{Recipe.active_minutes(recipe) * (slot.batch_size || 1)} min active"
+    end
+  end
+
+  defp slot_active_text(_slot, _slots, _recipes), do: nil
+
+  defp day_active_minutes(meals, prep_sessions, recipes) do
+    cooked =
+      meals
+      |> Enum.flat_map(fn {_slot_type, slots} -> slots end)
+      |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
+      |> Enum.reduce(0, fn slot, acc ->
+        case Map.get(recipes, slot.recipe_id) do
+          nil -> acc
+          recipe -> acc + Recipe.active_minutes(recipe) * (slot.batch_size || 1)
+        end
+      end)
+
+    prep =
+      Enum.reduce(prep_sessions, 0, fn session, acc ->
+        acc + prep_active_minutes(session, recipes)
+      end)
+
+    cooked + prep
+  end
+
+  defp safe_prep_label(%{label: label}) when is_binary(label) do
+    case Nutrition.filter(label, show_nutrition: false) do
+      {:ok, filtered} -> filtered
+      {:blocked, _reason} -> "Prep session"
+    end
+  end
+
+  defp safe_prep_label(_prep), do: "Prep session"
+
+  defp prep_active_minutes(prep, recipes) do
+    case Map.get(recipes, prep.recipe_id) do
+      nil ->
+        prep.active_minutes || 0
+
+      recipe ->
+        base = prep.active_minutes || Recipe.active_minutes(recipe)
+        base * (prep.batch_size || 1)
+    end
+  end
+
+  defp prep_active_text(prep, recipes) do
+    case prep_active_minutes(prep, recipes) do
+      0 -> "active time unknown"
+      minutes -> "#{minutes} min active"
+    end
+  end
+
+  defp prep_portion_text(prep, recipes) do
+    case Map.get(recipes, prep.recipe_id) do
+      nil -> "#{prep.batch_size || 1} batch(es)"
+      recipe -> "#{(prep.batch_size || 1) * (recipe.servings || 1)} portions"
+    end
+  end
+
+  defp prep_feeds(prep, slots, users_by_id) do
+    consumers =
+      slots
+      |> Enum.filter(&(&1.source == :leftover and &1.prep_session_id == prep.id))
+      |> Enum.sort_by(&{Date.to_iso8601(&1.date), Week.meal_index(&1.slot_type), &1.user_id})
+
+    case consumers do
+      [] ->
+        "no meals yet"
+
+      consumers ->
+        Enum.map_join(consumers, ", ", fn slot ->
+          "#{Calendar.strftime(slot.date, "%a")} #{Week.slot_label(slot.slot_type)} (#{user_name(slot.user_id, users_by_id)})"
+        end)
+    end
+  end
+
+  defp prep_label(prep, users_by_id) do
+    "#{Calendar.strftime(prep.date, "%a %d %b")} · #{safe_prep_label(prep)} · #{user_name(prep.cook_user_id, users_by_id)}"
+  end
+
+  defp load_proposal_recipes(proposal) do
+    (Enum.map(proposal.selection.proposed_slots, & &1.recipe_id) ++
+       Enum.map(proposal.selection.prep_sessions || [], & &1.recipe_id))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> RecipesApi.get_recipes()
+  end
+
+  defp proposal_prep_sessions(proposal), do: proposal.selection.prep_sessions || []
+
   defp proposed_slots(%{selection: %{proposed_slots: slots}}) do
     slots
     |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
@@ -1664,6 +2215,7 @@ defmodule MiseWeb.PlanLive do
       cook_user_id: parse_id_or_nil(params["cook_user_id"]),
       source: params["source"],
       leftover_of_slot_id: parse_id_or_nil(params["leftover_of_slot_id"]),
+      prep_session_id: parse_id_or_nil(params["prep_session_id"]),
       batch_size: parse_id(params["batch_size"]),
       override_notes: blank_to_nil(params["override_notes"])
     }

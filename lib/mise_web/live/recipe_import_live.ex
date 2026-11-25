@@ -206,8 +206,8 @@ defmodule MiseWeb.RecipeImportLive do
                     />
                   </.field>
                 </div>
-                <div class="grid gap-3 sm:grid-cols-2">
-                  <.field for="import-prep" label="Prep minutes">
+                <div class="grid gap-3 sm:grid-cols-3">
+                  <.field for="import-prep" label="Prep minutes (elapsed)">
                     <input
                       id="import-prep"
                       type="number"
@@ -217,13 +217,23 @@ defmodule MiseWeb.RecipeImportLive do
                       class="input input-bordered w-full"
                     />
                   </.field>
-                  <.field for="import-cook" label="Cook minutes">
+                  <.field for="import-cook" label="Cook minutes (elapsed)">
                     <input
                       id="import-cook"
                       type="number"
                       min="0"
                       name="import[cook_minutes]"
                       value={@proposal.cook_minutes}
+                      class="input input-bordered w-full"
+                    />
+                  </.field>
+                  <.field for="import-active" label="Hands-on minutes">
+                    <input
+                      id="import-active"
+                      type="number"
+                      min="0"
+                      name="import[active_minutes]"
+                      value={@proposal.active_minutes}
                       class="input input-bordered w-full"
                     />
                   </.field>
@@ -318,6 +328,7 @@ defmodule MiseWeb.RecipeImportLive do
       servings: integer(params["servings"]) || 2,
       prep_minutes: integer(params["prep_minutes"]),
       cook_minutes: integer(params["cook_minutes"]),
+      active_minutes: integer(params["active_minutes"]),
       instructions: blank_to_nil(params["instructions"]),
       raw_ingredients: split_lines(params["raw_ingredients"])
     }

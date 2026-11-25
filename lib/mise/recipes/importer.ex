@@ -89,6 +89,7 @@ defmodule Mise.Recipes.Importer do
       servings: parse_yield(node["recipeYield"]),
       prep_minutes: duration_minutes(node["prepTime"]),
       cook_minutes: duration_minutes(node["cookTime"]),
+      active_minutes: duration_minutes(node["prepTime"]),
       instructions: instructions_text(instructions),
       image_url: image_url(node["image"]),
       raw_ingredients: ingredient_lines(node["recipeIngredient"]),

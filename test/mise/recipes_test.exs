@@ -278,6 +278,23 @@ defmodule Mise.RecipesTest do
       assert Enum.all?(components, &(&1.recipe.parent_recipe_id == recipe.id))
     end
 
+    test "commits the active-minute override from the import review", %{user: user} do
+      proposal = %{
+        title: "Hands-on soup",
+        raw_ingredients: ["1 onion"],
+        prep_minutes: 10,
+        cook_minutes: 40,
+        active_minutes: 18
+      }
+
+      assert {:ok, recipe} = Recipes.commit_import(proposal, user)
+      assert recipe.prep_minutes == 10
+      assert recipe.cook_minutes == 40
+      assert recipe.active_minutes == 18
+      assert Recipe.active_minutes(recipe) == 18
+      assert Recipe.elapsed_minutes(recipe) == 50
+    end
+
     test "rejecting the split commits only the parent", %{user: user} do
       proposal = %{
         title: "Composite",

@@ -15,7 +15,7 @@ defmodule Mise.DashboardTest do
 
   setup do
     seed_ingredients()
-    %{today: ~D[2026-11-25], week_start: ~D[2026-11-23]}
+    %{today: ~D[2026-11-25], week_start: ~D[2026-11-22]}
   end
 
   test "hidden nutrition never computes or returns a nutrition block" do
@@ -26,7 +26,7 @@ defmodule Mise.DashboardTest do
       Dashboard.summary(user, today: ~D[2026-11-25], users: [user])
 
     assert summary.nutrition == nil
-    assert summary.week_start == ~D[2026-11-23]
+    assert summary.week_start == ~D[2026-11-22]
     assert profile.user_id == user.id
   end
 
@@ -63,7 +63,7 @@ defmodule Mise.DashboardTest do
     {:ok, recipe} = Recipes.create_recipe(%{title: "Oat dinner", servings: 1}, user)
     {:ok, recipe} = Recipes.update_recipe(recipe, %{raw_ingredients: "200 g oats"})
 
-    plan = week_plan_fixture(%{week_start_date: ~D[2026-11-23]})
+    plan = week_plan_fixture(%{week_start_date: ~D[2026-11-22]})
 
     {:ok, _slot} =
       Slot.changeset(
@@ -115,7 +115,7 @@ defmodule Mise.DashboardTest do
         user
       )
 
-    plan = week_plan_fixture(%{week_start_date: ~D[2026-11-23]})
+    plan = week_plan_fixture(%{week_start_date: ~D[2026-11-22]})
 
     {:ok, _slot} =
       Slot.changeset(
@@ -139,7 +139,7 @@ defmodule Mise.DashboardTest do
     featured_ids = Enum.map(summary.featured, & &1.id)
     assert featured.id in featured_ids
     refute planned.id in featured_ids
-    assert WeekPlans.get_week_plan_by_week_start(~D[2026-11-23]).id == plan.id
-    assert Week.monday(~D[2026-11-25]) == ~D[2026-11-23]
+    assert WeekPlans.get_week_plan_by_week_start(~D[2026-11-22]).id == plan.id
+    assert Week.start(~D[2026-11-25]) == ~D[2026-11-22]
   end
 end

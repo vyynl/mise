@@ -1,12 +1,13 @@
 defmodule Mise.Planning.TimeBudgets do
   @moduledoc """
-  Per-weekday cooking time budget in minutes, stored as a JSON object in a text
-  column.
+  Per-weekday **active** (hands-on) cooking time budget in minutes, stored as a
+  JSON object in a text column.
 
   Shape: `%{"mon" => 45, ..., "sun" => 90}`, all seven weekday keys present,
-  each an integer between 0 and 600. The planner compares a cook's budget for
-  a slot's weekday against a recipe's estimated time; the budget itself is never
-  copied onto the slot.
+  each an integer between 0 and 600. The planner sums the active minutes of every cook event assigned to a
+  cook on that weekday, including batched prep once per batch, and rejects a day
+  that exceeds the budget. Elapsed oven/simmer time is not capacity. The budget
+  itself is never copied onto the slot.
   """
 
   use Ecto.Type

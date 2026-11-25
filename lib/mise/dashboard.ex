@@ -36,7 +36,7 @@ defmodule Mise.Dashboard do
   """
   def summary(%Accounts.User{} = user, opts \\ []) do
     today = Keyword.get(opts, :today, Date.utc_today())
-    week_start = Week.monday(today)
+    week_start = Week.start(today)
     users = Keyword.get_lazy(opts, :users, fn -> Accounts.list_users() end)
     users_by_id = Map.new(users, &{&1.id, &1})
 

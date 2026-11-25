@@ -37,12 +37,18 @@ text). See `priv/repo/migrations/` for the authoritative definitions.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `recipes` | `slug` (unique), `title`, `role`, `meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `created_by` | Every recipe has a public URL; `public` only gates `/browse`. |
+| `recipes` | `slug` (unique), `title`, `role`, `meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `active_minutes`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `created_by` | Every recipe has a public URL; `public` only gates `/browse`. |
 | `recipe_ingredients` | `recipe_id`, `ingredient_id` (nullable), `raw_text`, `quantity`, `unit`, `grams`, `display_order` | `raw_text` is always preserved; the catalog link may be a pending stub. |
 | `recipe_links` | `from_recipe_id`, `to_type` (`recipe`/`ingredient`), `to_id`, `link_type`, `display_order` | Unique per `(from, to_type, to_id, link_type)`. |
 
 **Role values:** `entree`, `side`, `snack`, `breakfast`, `dessert`, `sauce`,
 `bread`, `drink`, `component`.
+
+**Time values.** `prep_minutes + cook_minutes` is elapsed time for scheduling
+and display. `active_minutes` is hands-on time for one batch; when absent the
+normalizer uses `prep_minutes`, then elapsed time. Import maps schema.org
+`prepTime` to both. A batch scales either value by `batch_size`. Active minutes
+are capacity; elapsed minutes are not.
 
 **Meal tags.** The four `meal_*` booleans answer "when may the planner use
 this recipe". They are separate from `role`: `role` still describes the dish and
@@ -136,8 +142,9 @@ planning is opt-in per weekday.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `week_plans` | `week_start_date` (unique, Monday), `notes`, `approved_at`, `approved_by_id` | One plan per household per ISO week. `approved_at`/`approved_by_id` are the persisted approval. |
-| `week_plan_slots` | `week_plan_id`, `date`, `slot_type`, `user_id`, `cook_user_id`, `source`, `recipe_id`, `leftover_of_slot_id`, `batch_size`, `override_notes` | Unique per `(week_plan, date, slot_type, user)`. |
+| `week_plans` | `week_start_date` (unique, Sunday), `notes`, `approved_at`, `approved_by_id` | One plan per household per Sunday-start week. `approved_at`/`approved_by_id` are the persisted approval. |
+| `week_plan_slots` | `week_plan_id`, `date`, `slot_type`, `user_id`, `cook_user_id`, `source`, `recipe_id`, `leftover_of_slot_id`, `prep_session_id`, `batch_size`, `override_notes` | Unique per `(week_plan, date, slot_type, user)`. |
+| `week_plan_prep_sessions` | `week_plan_id`, `date`, `cook_user_id`, `recipe_id`, `label`, `batch_size`, `active_minutes` (optional override) | A batch-prep cook event with no eater. Consumers are leftover slots with `prep_session_id`. |
 
 **Slot semantics**
 
@@ -145,28 +152,36 @@ planning is opt-in per weekday.
   the recipe. `recipe_id` stays nullable until the planner runs.
 - `slot_type`: `breakfast`, `lunch`, `dinner`, or the opt-in `snack` slot
   (labelled "Snacks", after dinner).
-- `source`: `planned` (cook it), `leftover` (reheat an earlier slot),
-  `skip` (nobody eats at home).
+- `source`: `planned` (cook it), `leftover` (reheat an earlier slot or prep
+  session), `skip` (nobody eats at home).
 - `leftover_of_slot_id` references the producing slot in the same week. It
   models the spec's `leftover_of_meal_id` without a separate meal table.
+- `prep_session_id` references a prep session in the same week. A leftover slot
+  has exactly one producer link; `planned`/`skip` have neither.
 - `override_notes` is this week's deviation; it never writes back to a profile.
 
 **Invariants**
 
-1. `week_start_date` is a Monday and unique (`ensure_week/1` normalizes any date).
+1. `week_start_date` is a Sunday and unique (`ensure_week/1` normalizes any date).
 2. A slot date must fall inside the plan's week.
 3. `skip` clears cook, recipe and leftover link; `leftover` clears the recipe;
    `planned` clears the leftover link.
-4. A leftover slot must reference an existing slot in the same week, not
-   itself, not a later date, and not a skipped slot.
+4. A leftover slot must reference exactly one producer: an existing slot in the
+   same week (not itself, not a later date, not skipped) or a prep session in
+   the same week. `prep_session_ref` is a solver-only virtual handle resolved at
+   the write boundary.
 5. Slot generation is idempotent and reads only profile availability; it inserts
    missing `(week, date, meal, eater)` slots with no cook assigned.
-6. `readiness_blockers/1` reports planned slots without a cook or recipe, and
-   leftover slots whose producer has no recipe. It reads the already-loaded slot
-   list, so rendering the grid adds no per-slot queries. This is **necessary but
-   not sufficient** for approval: `Mise.Planner.approval_blockers/1` adds the
-   perishable-waste audit and refuses until every blocking row is fixed or
-   acknowledged.
+6. `readiness_blockers/1` reports planned slots without a cook or recipe,
+   prep sessions without a cook or recipe, and leftover slots whose producer has
+   no recipe. It reads already-loaded rows, so rendering the grid adds no
+   per-slot queries. This is **necessary but not sufficient** for approval:
+   `Mise.Planner.approval_blockers/1` adds the perishable-waste audit and
+   refuses until every blocking row is fixed or acknowledged.
+6a. A prep session's capacity is `batch_size * recipe.servings`; its consumers
+   are leftover slots that point at it. Unclaimed capacity is blocking surplus,
+   and overbooked consumers are blocking too. Shopping derives the prep recipe
+   once with `batch_size`.
 7. Cook and recipe references are validated before the update in
    `WeekPlans.update_slot/2`, with `foreign_key_constraint`s on the changeset as
    the backstop; an unknown id is a form error, not a raised constraint.
@@ -196,10 +211,12 @@ planning is opt-in per weekday.
 3. Fingerprints include the amount (`ingredient:<id>:<waste_g>`,
    `batch:<slot_id>:<surplus>`). Editing the plan invalidates an old
    acknowledgement and reopens the panel.
-4. Portions are integers. `batch_size = max(1, ceil(eaters / servings))`, where
-   eaters are the producer plus every leftover slot pointing at it. Surplus is
-   blocking; negative surplus is overbooked leftovers.
-5. Perishable waste is computed from `recipe_ingredient.grams * batch_size`,
+4. Portions are integers. For a producer slot,
+   `batch_size = max(1, ceil((1 + leftover consumers) / servings))`. For a prep
+   session, `batch_size = max(1, ceil(consumers / servings))` because the
+   session itself is not an eater. Surplus is blocking; negative surplus is
+   overbooked leftovers.
+5. Perishable waste is computed from `recipe_ingredient.grams * batch_size`
    the ingredient's `default_grams_per_unit`, and whole purchase units. A
    perishable line with no grams or purchase unit is `:unknown_quantity`, not a
    guess.

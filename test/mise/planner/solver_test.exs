@@ -7,6 +7,7 @@ defmodule Mise.Planner.SolverTest do
 
   alias Mise.Planner.Solver
   alias Mise.Planner.Waste
+  alias Mise.WeekPlans
 
   setup do
     seed_ingredients()
@@ -306,6 +307,7 @@ defmodule Mise.Planner.SolverTest do
 
     selection = Solver.solve(slots, [candidate_fixture(recipe)], preferred_limit: 1)
     selected = Map.new(selection.proposed_slots, &{&1.id, &1})
+    prep_sessions = Map.new(selection.prep_sessions, &{&1.ref || &1.id, &1})
 
     leftovers =
       Enum.filter(selection.proposed_slots, &(&1.source == :leftover))
@@ -313,9 +315,16 @@ defmodule Mise.Planner.SolverTest do
     assert leftovers != []
 
     for leftover <- leftovers do
-      producer = Map.fetch!(selected, leftover.leftover_of_slot_id)
-      assert producer.source == :planned
-      assert producer.recipe_id == recipe.id
+      case leftover.prep_session_ref do
+        nil ->
+          producer = Map.fetch!(selected, leftover.leftover_of_slot_id)
+          assert producer.source == :planned
+          assert producer.recipe_id == recipe.id
+
+        ref ->
+          prep = Map.fetch!(prep_sessions, ref)
+          assert prep.recipe_id == recipe.id
+      end
     end
   end
 
@@ -371,9 +380,9 @@ defmodule Mise.Planner.SolverTest do
   end
 
   test "orders meals chronologically across a month boundary", %{user: user} do
-    # 2027-08-30 is a Monday; the planned week crosses into September, where
+    # 2027-08-29 is a Sunday; the planned week crosses into September, where
     # day-of-month ordering disagrees with chronology.
-    plan = week_plan_fixture(%{week_start_date: ~D[2027-08-30]})
+    plan = week_plan_fixture(%{week_start_date: ~D[2027-08-29]})
     recipe = recipe_fixture(user, %{servings: 3}, ["100 g rice"])
 
     dinner = slot_fixture(plan, user, %{date: ~D[2027-08-30], slot_type: :dinner})
@@ -544,6 +553,405 @@ defmodule Mise.Planner.SolverTest do
       with_fallback = Solver.solve([slot], candidates, preferred_limit: 1, profiles: [profile])
 
       assert selected_recipe_ids(without) == selected_recipe_ids(with_fallback)
+    end
+  end
+
+  describe "prep sessions and active minutes" do
+    test "Sunday prep feeds Monday through Wednesday lunch", %{user: user} do
+      week_start = week_start_fixture(3)
+
+      plan = week_plan_fixture(%{week_start_date: week_start})
+
+      recipe =
+        recipe_fixture(
+          user,
+          %{
+            title: "Sunday lunch prep",
+            role: :entree,
+            servings: 3,
+            active_minutes: 20,
+            prep_minutes: 10,
+            cook_minutes: 20
+          },
+          ["100 g rice"]
+        )
+
+      slots =
+        for offset <- 1..3 do
+          slot_fixture(plan, user, %{
+            date: Date.add(week_start, offset),
+            slot_type: :lunch
+          })
+        end
+
+      selection = Solver.solve(slots, [candidate_fixture(recipe)], preferred_limit: 1)
+
+      assert [prep] = selection.prep_sessions
+      assert prep.date == week_start
+      assert prep.recipe_id == recipe.id
+      assert prep.batch_size == 1
+      assert prep.label == "Lunch prep"
+
+      for slot <- slots do
+        update = Map.fetch!(selection.slot_updates, slot.id)
+        assert update.source == :leftover
+        assert update.prep_session_ref == prep.ref
+        assert is_nil(Map.get(update, :recipe_id))
+        assert is_nil(Map.get(update, :leftover_of_slot_id))
+      end
+
+      assert selection.audit.blocking == []
+      assert selection.audit.surplus_portions == 0
+      assert selection.active_minutes == 20
+      assert selection.elapsed_minutes == 30
+    end
+
+    test "does not re-apply an existing prep session or duplicate it", %{user: user} do
+      week_start = week_start_fixture(7)
+      plan = week_plan_fixture(%{week_start_date: week_start})
+
+      recipe =
+        recipe_fixture(user, %{title: "Existing prep", servings: 2, active_minutes: 10}, [
+          "100 g rice"
+        ])
+
+      prep =
+        prep_session_fixture(plan, user, %{
+          recipe_id: recipe.id,
+          cook_user_id: user.id,
+          batch_size: 1
+        })
+
+      for offset <- 1..2 do
+        slot_fixture(plan, user, %{
+          date: Date.add(week_start, offset),
+          slot_type: :lunch,
+          source: :leftover,
+          prep_session_id: prep.id
+        })
+      end
+
+      planned =
+        slot_fixture(plan, user, %{date: Date.add(week_start, 3), slot_type: :lunch})
+
+      other =
+        recipe_fixture(user, %{title: "Wednesday lunch", servings: 1, active_minutes: 10}, [
+          "100 g rice"
+        ])
+
+      slots = WeekPlans.list_slots(plan)
+
+      selection =
+        Solver.solve(slots, [candidate_fixture(other, %{est_active_minutes: 10})],
+          preferred_limit: 1,
+          prep_sessions: [prep]
+        )
+
+      assert selection.prep_sessions == []
+      assert selection.prep_session_deletions == []
+
+      assert {:ok, _} =
+               WeekPlans.apply_plan(
+                 plan.id,
+                 selection.slot_updates,
+                 selection.prep_sessions,
+                 selection.prep_session_deletions
+               )
+
+      assert [only] = WeekPlans.list_prep_sessions(plan)
+      assert only.id == prep.id
+      assert WeekPlans.get_slot(planned.id).recipe_id == other.id
+    end
+
+    test "deletes an existing prep session the solver drops", %{user: user} do
+      week_start = week_start_fixture(8)
+      plan = week_plan_fixture(%{week_start_date: week_start})
+
+      recipe =
+        recipe_fixture(user, %{title: "Orphan prep", servings: 2, active_minutes: 10}, [
+          "100 g rice"
+        ])
+
+      prep =
+        prep_session_fixture(plan, user, %{
+          recipe_id: recipe.id,
+          cook_user_id: user.id,
+          batch_size: 1
+        })
+
+      planned =
+        slot_fixture(plan, user, %{date: Date.add(week_start, 1), slot_type: :dinner})
+
+      selection =
+        Solver.solve([planned], [candidate_fixture(recipe, %{est_active_minutes: 10})],
+          preferred_limit: 1,
+          prep_sessions: [prep]
+        )
+
+      assert selection.prep_session_deletions == [prep.id]
+
+      assert {:ok, _} =
+               WeekPlans.apply_plan(
+                 plan.id,
+                 selection.slot_updates,
+                 selection.prep_sessions,
+                 selection.prep_session_deletions
+               )
+
+      assert WeekPlans.list_prep_sessions(plan) == []
+    end
+
+    test "proposes prep on a fully populated week", %{user: user} do
+      {:ok, _} =
+        Mise.Planning.upsert_variety_tunables(
+          Mise.Planning.get_profile_by_user(user),
+          :lunch,
+          %{non_repeat_window_days: 0}
+        )
+
+      week_start = week_start_fixture(9)
+      plan = week_plan_fixture(%{week_start_date: week_start})
+
+      recipe =
+        recipe_fixture(
+          user,
+          %{title: "Daily prep", role: :entree, servings: 1, active_minutes: 10},
+          [
+            "100 g rice"
+          ]
+        )
+
+      slots =
+        for offset <- 0..6 do
+          slot_fixture(plan, user, %{
+            date: Date.add(week_start, offset),
+            slot_type: :lunch
+          })
+        end
+
+      selection =
+        Solver.solve(slots, [candidate_fixture(recipe, %{est_active_minutes: 10})],
+          preferred_limit: 1
+        )
+
+      assert selection.prep_sessions != []
+      assert Enum.any?(selection.prep_sessions, &(&1.date == week_start))
+    end
+
+    test "an existing over-budget prep does not block unrelated days", %{
+      user: user,
+      profile: profile
+    } do
+      budgets = Map.new(Mise.Week.days(), fn day -> {day, if(day == "sun", do: 10, else: 45)} end)
+      {:ok, _} = Mise.Planning.update_profile(profile, %{time_budget_minutes: budgets})
+
+      week_start = week_start_fixture(10)
+      plan = week_plan_fixture(%{week_start_date: week_start})
+
+      recipe =
+        recipe_fixture(user, %{title: "Over-budget prep", servings: 3, active_minutes: 20}, [
+          "100 g rice"
+        ])
+
+      prep =
+        prep_session_fixture(plan, user, %{
+          recipe_id: recipe.id,
+          cook_user_id: user.id,
+          batch_size: 1,
+          active_minutes: 100
+        })
+
+      monday =
+        slot_fixture(plan, user, %{
+          date: Date.add(week_start, 1),
+          slot_type: :lunch,
+          source: :leftover,
+          prep_session_id: prep.id
+        })
+
+      tuesday =
+        slot_fixture(plan, user, %{date: Date.add(week_start, 2), slot_type: :dinner})
+
+      selection =
+        Solver.solve(
+          [monday, tuesday],
+          [candidate_fixture(recipe, %{est_active_minutes: 10})],
+          preferred_limit: 1,
+          prep_sessions: [prep]
+        )
+
+      assert Map.fetch!(selection.slot_updates, tuesday.id).recipe_id == recipe.id
+    end
+
+    test "max_minutes caps, rather than raises, a weekday budget", %{
+      user: user,
+      profile: profile
+    } do
+      budgets = Map.new(Mise.Week.days(), fn day -> {day, if(day == "mon", do: 10, else: 45)} end)
+      {:ok, _} = Mise.Planning.update_profile(profile, %{time_budget_minutes: budgets})
+
+      week_start = week_start_fixture(11)
+      plan = week_plan_fixture(%{week_start_date: week_start})
+
+      recipe =
+        recipe_fixture(user, %{title: "Too long for Monday", servings: 1, active_minutes: 20}, [
+          "100 g rice"
+        ])
+
+      monday =
+        slot_fixture(plan, user, %{date: Date.add(week_start, 1), slot_type: :dinner})
+
+      selection =
+        Solver.solve([monday], [candidate_fixture(recipe, %{est_active_minutes: 20})],
+          preferred_limit: 1,
+          max_minutes: 30
+        )
+
+      refute Map.has_key?(selection.slot_updates, monday.id)
+      assert selection.blocked_groups != []
+    end
+
+    test "day budget rejects a second cook on the same day", %{
+      user: user,
+      profile: profile
+    } do
+      budgets =
+        Map.new(Mise.Week.days(), fn day -> {day, if(day == "tue", do: 60, else: 0)} end)
+
+      {:ok, _profile} =
+        Mise.Planning.update_profile(profile, %{
+          leftover_preference: :cook_own,
+          time_budget_minutes: budgets
+        })
+
+      week_start = week_start_fixture(4)
+      plan = week_plan_fixture(%{week_start_date: week_start})
+
+      recipe =
+        recipe_fixture(
+          user,
+          %{
+            title: "Two-pan dinner",
+            servings: 1,
+            active_minutes: 40,
+            prep_minutes: 5,
+            cook_minutes: 35
+          },
+          ["100 g rice"]
+        )
+
+      lunch =
+        slot_fixture(plan, user, %{date: Date.add(week_start, 2), slot_type: :lunch})
+
+      dinner =
+        slot_fixture(plan, user, %{date: Date.add(week_start, 2), slot_type: :dinner})
+
+      selection =
+        Solver.solve([lunch, dinner], [candidate_fixture(recipe, %{est_active_minutes: 40})],
+          preferred_limit: 1
+        )
+
+      lunch_update = Map.fetch!(selection.slot_updates, lunch.id)
+      assert lunch_update.recipe_id == recipe.id
+      assert lunch_update.cook_user_id
+      refute Map.has_key?(selection.slot_updates, dinner.id)
+
+      assert Enum.any?(selection.blocked_groups, fn group ->
+               Enum.any?(group.members, &(&1.id == dinner.id))
+             end)
+    end
+
+    test "a batch's active time is counted once per batch, not per eater", %{user: user} do
+      week_start = week_start_fixture(5)
+      plan = week_plan_fixture(%{week_start_date: week_start})
+
+      recipe =
+        recipe_fixture(
+          user,
+          %{
+            title: "Single-portion prep",
+            servings: 1,
+            active_minutes: 15,
+            prep_minutes: 10,
+            cook_minutes: 20
+          },
+          ["100 g rice"]
+        )
+
+      slots =
+        for offset <- 1..3 do
+          slot_fixture(plan, user, %{
+            date: Date.add(week_start, offset),
+            slot_type: :lunch
+          })
+        end
+
+      selection = Solver.solve(slots, [candidate_fixture(recipe)], preferred_limit: 1)
+
+      assert [prep] = selection.prep_sessions
+      assert prep.batch_size == 3
+      assert selection.active_minutes == 45
+      assert selection.elapsed_minutes == 90
+      assert selection.audit.surplus_portions == 0
+    end
+
+    test "goals scoring counts prep consumers as eating the prep recipe" do
+      user = user_fixture(%{show_nutrition: false})
+
+      profile =
+        profile_fixture(user, %{
+          goals_opt_in: true,
+          goal: :maintain,
+          target_kcal: 600,
+          target_protein_g: 30,
+          target_carbs_g: 60,
+          target_fat_g: 20
+        })
+
+      ingredient_fixture(%{
+        canonical_name: "goal oats",
+        kcal: Decimal.new(100),
+        protein_g: Decimal.new(5),
+        carbs_g: Decimal.new(10),
+        fat_g: Decimal.new(2),
+        is_perishable: false
+      })
+
+      low =
+        recipe_fixture(user, %{title: "Low protein prep", servings: 1, active_minutes: 10}, [
+          "100 g goal oats"
+        ])
+
+      high =
+        recipe_fixture(user, %{title: "High protein prep", servings: 1, active_minutes: 10}, [
+          "200 g goal oats"
+        ])
+
+      week_start = week_start_fixture(6)
+      plan = week_plan_fixture(%{week_start_date: week_start})
+
+      slots =
+        for offset <- 1..3 do
+          slot_fixture(plan, user, %{
+            date: Date.add(week_start, offset),
+            slot_type: :lunch
+          })
+        end
+
+      selection =
+        Solver.solve(slots, [candidate_fixture(low), candidate_fixture(high)],
+          preferred_limit: 2,
+          profiles: [profile],
+          recipes: Map.new([low, high], &{&1.id, &1})
+        )
+
+      assert [prep] = selection.prep_sessions
+      assert prep.recipe_id == high.id
+
+      for slot <- slots do
+        update = Map.fetch!(selection.slot_updates, slot.id)
+        assert update.prep_session_ref == prep.ref
+      end
     end
   end
 

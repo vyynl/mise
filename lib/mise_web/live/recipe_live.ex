@@ -434,8 +434,8 @@ defmodule MiseWeb.RecipeLive do
           </.field>
         </div>
 
-        <div class="grid gap-3 sm:grid-cols-2">
-          <.field for="recipe-prep" label="Prep minutes">
+        <div class="grid gap-3 sm:grid-cols-3">
+          <.field for="recipe-prep" label="Prep minutes (elapsed)">
             <input
               id="recipe-prep"
               type="number"
@@ -445,7 +445,7 @@ defmodule MiseWeb.RecipeLive do
               class="input input-bordered w-full"
             />
           </.field>
-          <.field for="recipe-cook" label="Cook minutes">
+          <.field for="recipe-cook" label="Cook minutes (elapsed)">
             <input
               id="recipe-cook"
               type="number"
@@ -454,6 +454,17 @@ defmodule MiseWeb.RecipeLive do
               value={field(@form, :cook_minutes)}
               class="input input-bordered w-full"
             />
+          </.field>
+          <.field for="recipe-active" label="Hands-on minutes">
+            <input
+              id="recipe-active"
+              type="number"
+              min="0"
+              name="recipe[active_minutes]"
+              value={field(@form, :active_minutes)}
+              class="input input-bordered w-full"
+            />
+            <p class="mt-1 text-xs muted">Oven/simmer time is elapsed, not hands-on.</p>
           </.field>
         </div>
       </fieldset>
@@ -582,6 +593,7 @@ defmodule MiseWeb.RecipeLive do
       servings: integer(params["servings"]) || 2,
       prep_minutes: integer(params["prep_minutes"]),
       cook_minutes: integer(params["cook_minutes"]),
+      active_minutes: integer(params["active_minutes"]),
       image_url: blank_to_nil(params["image_url"]),
       public: params["public"] == "true",
       raw_ingredients: params["raw_ingredients"] || "",
@@ -634,7 +646,7 @@ defmodule MiseWeb.RecipeLive do
   # atom exhaustion or a KeyError on `String.to_existing_atom/1`.
   defp normalize_form(params) do
     allowed = ~w(title role cuisine chef_or_origin servings prep_minutes cook_minutes
-                 image_url public raw_ingredients instructions
+                 active_minutes image_url public raw_ingredients instructions
                  meal_breakfast meal_lunch meal_dinner meal_snacks)
 
     Enum.reduce(params, %{}, fn {key, value}, acc ->
@@ -655,6 +667,7 @@ defmodule MiseWeb.RecipeLive do
       servings: "2",
       prep_minutes: "",
       cook_minutes: "",
+      active_minutes: "",
       image_url: "",
       public: "false",
       raw_ingredients: "",
@@ -671,6 +684,7 @@ defmodule MiseWeb.RecipeLive do
       servings: to_string(recipe.servings),
       prep_minutes: blank_string(recipe.prep_minutes),
       cook_minutes: blank_string(recipe.cook_minutes),
+      active_minutes: blank_string(recipe.active_minutes),
       image_url: recipe.image_url || "",
       public: to_string(recipe.public),
       raw_ingredients: Enum.join(recipe.raw_ingredients || [], "\n"),
@@ -732,8 +746,14 @@ defmodule MiseWeb.RecipeLive do
   defp format_grams(grams), do: "#{grams} g"
 
   defp time_summary(recipe) do
-    total = (recipe.prep_minutes || 0) + (recipe.cook_minutes || 0)
-    if total > 0, do: "#{total} min", else: "time unknown"
+    elapsed = Recipe.elapsed_minutes(recipe)
+    active = Recipe.active_minutes(recipe)
+
+    cond do
+      elapsed > 0 and active > 0 -> "#{active} min active · #{elapsed} min elapsed"
+      elapsed > 0 -> "#{elapsed} min elapsed"
+      true -> "time unknown"
+    end
   end
 
   defp label(atom), do: atom |> to_string() |> String.replace("_", " ")

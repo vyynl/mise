@@ -49,7 +49,7 @@ unvalidated model proposal to a handler by accident.
 
 `Mise.Router.Validator` maps each intent to an Ecto type map and required fields,
 casts the proposal, then applies shape rules: positive quantities, an http(s)
-URL, an ISO Monday, known weekdays/meals, a non-empty resolution list, bounded
+URL, a Sunday week start, known weekdays/meals, a non-empty resolution list, bounded
 integer ids. Unknown and `admin.*` intents are rejected.
 
 **Why:** changesets give normalization (strings to dates/decimals/ids) and a

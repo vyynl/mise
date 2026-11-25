@@ -188,7 +188,8 @@ defmodule Mise.Planner.Pool do
       cuisine: recipe.cuisine,
       servings: recipe.servings,
       prep_minutes: recipe.prep_minutes,
-      cook_minutes: recipe.cook_minutes
+      cook_minutes: recipe.cook_minutes,
+      active_minutes: Map.get(recipe, :active_minutes)
     }
   end
 

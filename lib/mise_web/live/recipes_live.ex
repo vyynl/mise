@@ -10,6 +10,7 @@ defmodule MiseWeb.RecipesLive do
   use MiseWeb, :live_view
 
   alias Mise.Recipes
+  alias Mise.Recipes.Recipe
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
@@ -222,7 +223,7 @@ defmodule MiseWeb.RecipesLive do
   defp meal_label(other), do: to_string(other)
 
   defp time_summary(recipe) do
-    total = (recipe.prep_minutes || 0) + (recipe.cook_minutes || 0)
+    total = Recipe.elapsed_minutes(recipe)
     if total > 0, do: "#{total} min", else: "time unknown"
   end
 

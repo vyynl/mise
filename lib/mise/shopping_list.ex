@@ -27,9 +27,10 @@ defmodule Mise.ShoppingList do
   `sync_for_plan/1` is the only plan → list path:
 
     * an approved plan adds/updates unchecked plan-generated items for every
-      **planned producer slot** (pairings are not recipe ingredient lines, so
-      they are excluded structurally; spices are included, with no macro
-      fields);
+      **planned producer slot** and every **prep session** (pairings are not
+      recipe ingredient lines, so they are excluded structurally; spices are
+      included, with no macro fields). A prep session is counted once with its
+      batch size, not once per leftover consumer;
     * an unapproved (or edited, which revokes approval) plan removes unchecked
       plan-generated items and keeps checked ones as purchase history;
     * a re-sync is idempotent, keyed by `ingredient:<id>:<unit>` or
@@ -692,29 +693,33 @@ defmodule Mise.ShoppingList do
 
   defp desired_items(plan) do
     slots = WeekPlansApi.slots(plan)
+    prep_sessions = WeekPlansApi.prep_sessions(plan)
 
     producers =
       Enum.filter(slots, &(&1.source == :planned and not is_nil(&1.recipe_id)))
 
+    producers_with_prep =
+      producers ++ Enum.filter(prep_sessions, &(not is_nil(&1.recipe_id)))
+
     recipes =
-      producers
+      producers_with_prep
       |> Enum.map(& &1.recipe_id)
       |> Enum.uniq()
       |> RecipesApi.get_recipes()
 
-    producers
-    |> Enum.reduce(%{}, fn slot, acc -> collect_slot(slot, recipes, acc) end)
+    producers_with_prep
+    |> Enum.reduce(%{}, fn producer, acc -> collect_slot(producer, recipes, acc) end)
     |> Enum.map(fn {key, entry} -> {key, finalize(entry)} end)
     |> Map.new()
   end
 
-  defp collect_slot(slot, recipes, acc) do
-    case Map.get(recipes, slot.recipe_id) do
+  defp collect_slot(producer, recipes, acc) do
+    case Map.get(recipes, producer.recipe_id) do
       nil ->
         acc
 
       recipe ->
-        collect_recipe(recipe, max(slot.batch_size || 1, 1), acc)
+        collect_recipe(recipe, max(producer.batch_size || 1, 1), acc)
     end
   end
 

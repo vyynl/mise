@@ -2,6 +2,8 @@ defmodule MiseWeb.Public.RecipeHTML do
   @moduledoc "Public recipe page and 404."
   use MiseWeb, :html
 
+  alias Mise.Recipes.Recipe
+
   def show(assigns) do
     ~H"""
     <Layouts.public flash={%{}} current_user={assigns[:current_user]}>
@@ -95,8 +97,14 @@ defmodule MiseWeb.Public.RecipeHTML do
   defp servings(recipe), do: "#{recipe.servings} servings"
 
   defp time(recipe) do
-    total = (recipe.prep_minutes || 0) + (recipe.cook_minutes || 0)
-    if total > 0, do: "#{total} min", else: "time unknown"
+    elapsed = Recipe.elapsed_minutes(recipe)
+    active = Recipe.active_minutes(recipe)
+
+    cond do
+      elapsed > 0 and active > 0 -> "#{active} min active · #{elapsed} min elapsed"
+      elapsed > 0 -> "#{elapsed} min elapsed"
+      true -> "time unknown"
+    end
   end
 
   defp role(recipe), do: recipe.role |> Atom.to_string() |> String.replace("_", " ")

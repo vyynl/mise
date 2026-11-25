@@ -20,7 +20,7 @@ defmodule MiseWeb.PlansLive do
       socket
       |> assign(:page_title, "Week plans")
       |> assign(:plans, [])
-      |> assign(:next_week, Week.monday(Date.utc_today()) |> Date.add(7) |> Date.to_iso8601())
+      |> assign(:next_week, Week.start(Date.utc_today()) |> Date.add(7) |> Date.to_iso8601())
 
     {:ok, if(connected?(socket), do: load(socket), else: socket)}
   end
@@ -40,7 +40,7 @@ defmodule MiseWeb.PlansLive do
       <.page_header>
         Week plans
         <:subtitle>
-          Plans are ISO weeks, Monday to Sunday. Slots come from each member's
+          Plans are Sunday-to-Saturday household weeks. Slots come from each member's
           planning profile; week edits never change those defaults.
         </:subtitle>
         <:actions>
@@ -51,7 +51,7 @@ defmodule MiseWeb.PlansLive do
       </.page_header>
 
       <div class="mt-6 grid gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        <.section_card title="Start a week" subtitle="Pick any day; Mise opens its ISO week.">
+        <.section_card title="Start a week" subtitle="Pick any day; Mise opens its Sunday-start week.">
           <form id="start-week" phx-submit="start_week" class="space-y-3">
             <.field for="start-week-date" label="Any day in the week">
               <input

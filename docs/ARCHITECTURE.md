@@ -20,7 +20,7 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Ingredients` | `ingredients` | `Mise.Ingredients.InternalApi` for recipes/planner |
 | `Mise.Recipes` | `recipes`, `recipe_ingredients`, `recipe_links` | `Mise.Recipes.InternalApi` for planner/shopping |
 | `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements`, `planning_fallback_meals` | `Mise.Planning.InternalApi` (reads) for planner |
-| `Mise.WeekPlans` | `week_plans`, `week_plan_slots` | `Mise.WeekPlans.InternalApi` for planner/shopping |
+| `Mise.WeekPlans` | `week_plans`, `week_plan_slots`, `week_plan_prep_sessions` | `Mise.WeekPlans.InternalApi` for planner/shopping; Sunday-start weeks and typed prep producers |
 | `Mise.Planner` | `planner_waste_acknowledgements` | Pool, solver, waste audit, approval gate, narrative; slot writes go through `WeekPlans.InternalApi` |
 | `Mise.ShoppingList` | `shopping_lists`, `shopping_items` | Plan-derived and manual items; offline replay through `replay_operation/2`/`replay_batch/2`; reads slots/approval through `WeekPlans.InternalApi` |
 | `Mise.Llm` (+ `Mise.Llm.Cache`) | `llm_cache` | The only provider caller; returns proposals, never writes domain tables |
@@ -334,7 +334,8 @@ availability ──▶ Mise.WeekPlans.ensure_week/1 ──▶ week_plans + slots
   `Planning.InternalApi.current_statement_text/1`, never the raw struct.
 - **Per-week overrides never mutate defaults.** `override_notes`, source, cook
   and batch size live on the slot. `Mise.WeekPlans` never writes
-  `planning_profiles`.
+  `planning_profiles`. Weeks start on Sunday so Sunday prep feeds Monday inside
+  the same plan; `Week.start/1` normalizes any date.
 - **Authorization.** Any signed-in member can create and read a week plan; a
   slot may be edited by its eater, its cook, or an admin. Every LiveView write
   handler re-authorizes against the database (`MiseWeb.LiveAuth`).
@@ -352,7 +353,7 @@ solver ── greedy + local search ── no model call
   ▼
 proposal ── slot updates + Waste.audit
   │
-  ├── apply ── WeekPlans.InternalApi.apply_plan/2 (one transaction)
+  ├── apply ── WeekPlans.InternalApi.apply_plan/3 (slots + prep, one transaction)
   └── approval gate ── readiness blockers + unresolved waste rows
   │
   ▼
@@ -369,13 +370,22 @@ narrative ── Llm.propose("plan.narrative") ── Nutrition.filter/2 ── 
   unchanged; internal cache mode is separate.
 - **Selection.** Open slots are grouped into cook events by
   `(date, slot_type, leftover_preference)`; a `cook_own` eater gets their own
-  event. The solver chooses to cook or to eat leftovers from an earlier producer,
-  subject to role, skill, time, batch, non-repeat, cuisine and leftover
-  preference. Its lexicographic objective is waste, surplus, macro penalty,
-  ingredient overlap, variety, cook time. If the preferred pool wastes, it
-  re-runs with the full pool.
-- **Waste gate.** `Waste.audit/2` reads slots and reports perishable partials,
-  batch surplus, overbooked leftovers and unknown quantities. Fingerprinted
+  event. The solver chooses to cook, eat leftovers from an earlier producer, or
+  create a prep run. The day-level active-minute budget is a hard constraint:
+  every producer and prep session on a `(cook, date)` contributes
+  `active_minutes * batch_size`, and exceeding the weekday budget rejects the
+  action. Role, skill, batch, non-repeat, cuisine and leftover preference are
+  also constraints. Its lexicographic objective is waste, surplus, macro
+  penalty, ingredient overlap, variety, prep preference, active cook time. If
+  the preferred pool wastes, it re-runs with the full pool.
+- **Prep sessions.** A prep session is a typed producer with no eater. It has a
+  prep day, cook, recipe, label, batch size and optional active-minute override.
+  Leftover consumers point at it with `prep_session_id`; capacity is
+  `batch_size * servings`, surplus blocks, and shopping counts the batch once.
+  See [ADR 0015](ADRs/0015-active-time-sunday-weeks-and-prep-sessions.md).
+- **Waste gate.** `Waste.audit/2` reads slots plus prep sessions and reports
+  perishable partials, batch surplus, overbooked leftovers and unknown
+  quantities. Fingerprinted
   acknowledgements are stored per plan; an edit changes the fingerprint and
   reopens the panel. `Planner.approval_blockers/1` combines readiness and waste;
   `approval_blockers == []` is the only approval gate.
@@ -413,7 +423,8 @@ with `JS.show`; confirmations use `data-confirm`.
 ```
 /plans/:week_start
   ├── propose ── Planner.propose/2 ── preview titles (pool never rendered)
-  ├── apply   ── Planner.apply/3 ── WeekPlans.InternalApi.apply_plan/2
+  ├── apply   ── Planner.apply/3 ── WeekPlans.InternalApi.apply_plan/3
+  ├── prep    ── WeekPlans prep session editor ── one batch, later consumers
   ├── waste   ── Planner.audit/1 ── acknowledge_waste/4 with a reason
   ├── summary ── Narrative.render/2 ── Nutrition.filter/2
   └── approve ── readiness + waste gate ── week_plans.approved_at

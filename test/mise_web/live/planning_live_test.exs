@@ -137,7 +137,8 @@ defmodule MiseWeb.PlanningLiveTest do
     {:ok, view, html} = live(conn, ~p"/settings/planning")
 
     refute html =~ "Goals (optional)"
-    refute html =~ "165"
+    refute html =~ "profile[height_cm]"
+    refute html =~ "profile[weight_kg]"
 
     assigns = :sys.get_state(view.pid).socket.assigns
     refute Map.has_key?(assigns, :profile)

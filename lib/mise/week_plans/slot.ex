@@ -10,13 +10,16 @@ defmodule Mise.WeekPlans.Slot do
   | `source` | `planned` (cook it), `leftover` (reheat an earlier meal), `skip` (nobody eats at home). |
   | `recipe_id` | The meal the planner picked. Filled by the planner wave. |
   | `leftover_of_slot_id` | The slot that produced this leftover. Models the spec's `leftover_of_meal_id`. |
+  | `prep_session_id` | The batch-prep session that produced this leftover. Exactly one producer link is set. |
   | `batch_size` | How many batches to cook (`2` feeds the next day's leftover slot). |
   | `override_notes` | This week's deviation from the user's defaults. Never written back to the profile. |
 
   Source coherence is normalized rather than rejected: choosing `skip` clears
-  the recipe, cook and leftover link, choosing `leftover` clears the recipe, and
-  choosing `planned` clears the leftover link. The only hard error is a
-  `leftover` slot without a source slot.
+  the recipe, cook and producer links, choosing `leftover` clears the recipe, and
+  choosing `planned` clears both producer links. A `leftover` slot must point at
+  exactly one producer: a slot or a prep session. `prep_session_ref` is a
+  virtual handle the solver uses before prep rows exist; it is resolved to
+  `prep_session_id` at the write boundary and is never persisted.
   """
 
   use Ecto.Schema
@@ -34,6 +37,8 @@ defmodule Mise.WeekPlans.Slot do
     field :source, Ecto.Enum, values: @sources, default: :planned
     field :recipe_id, :integer
     field :leftover_of_slot_id, :integer
+    field :prep_session_id, :integer
+    field :prep_session_ref, :string, virtual: true
     field :batch_size, :integer, default: 1
     field :override_notes, :string
 
@@ -58,6 +63,7 @@ defmodule Mise.WeekPlans.Slot do
       :source,
       :recipe_id,
       :leftover_of_slot_id,
+      :prep_session_id,
       :batch_size,
       :override_notes
     ])
@@ -75,6 +81,7 @@ defmodule Mise.WeekPlans.Slot do
     |> foreign_key_constraint(:cook_user_id)
     |> foreign_key_constraint(:recipe_id)
     |> foreign_key_constraint(:leftover_of_slot_id)
+    |> foreign_key_constraint(:prep_session_id)
     |> unique_constraint([:week_plan_id, :date, :slot_type, :user_id])
   end
 
@@ -104,22 +111,38 @@ defmodule Mise.WeekPlans.Slot do
         changeset
         |> put_change(:recipe_id, nil)
         |> put_change(:leftover_of_slot_id, nil)
+        |> put_change(:prep_session_id, nil)
         |> put_change(:cook_user_id, nil)
 
       :leftover ->
-        put_change(changeset, :recipe_id, nil)
+        changeset
+        |> put_change(:recipe_id, nil)
+        |> normalize_prep_link()
 
       :planned ->
-        put_change(changeset, :leftover_of_slot_id, nil)
+        changeset
+        |> put_change(:leftover_of_slot_id, nil)
+        |> put_change(:prep_session_id, nil)
 
       _ ->
         changeset
     end
   end
 
+  # A leftover has one producer. The explicit prep link wins over a stale slot
+  # link when both arrive from a form; the write path also rejects mismatches.
+  defp normalize_prep_link(changeset) do
+    if is_nil(get_field(changeset, :prep_session_id)) do
+      changeset
+    else
+      put_change(changeset, :leftover_of_slot_id, nil)
+    end
+  end
+
   defp validate_leftover_target(changeset) do
     if get_field(changeset, :source) == :leftover and
-         is_nil(get_field(changeset, :leftover_of_slot_id)) do
+         is_nil(get_field(changeset, :leftover_of_slot_id)) and
+         is_nil(get_field(changeset, :prep_session_id)) do
       add_error(changeset, :leftover_of_slot_id, "is required for a leftover slot")
     else
       changeset

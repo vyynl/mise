@@ -91,6 +91,30 @@ defmodule Mise.ShoppingListTest do
       refute item.checked
     end
 
+    test "counts a prep session's batch once, not once per leftover consumer", %{
+      user: user,
+      plan: plan
+    } do
+      recipe = recipe_fixture(user, %{servings: 3}, ["150 g onion"])
+      prep = prep_session_fixture(plan, user, %{recipe_id: recipe.id, batch_size: 1})
+
+      for offset <- 1..3 do
+        slot_fixture(plan, user, %{
+          date: Date.add(plan.week_start_date, offset),
+          slot_type: :lunch,
+          source: :leftover,
+          prep_session_id: prep.id
+        })
+      end
+
+      assert {:ok, approved} = Planner.approve(plan, user)
+      assert {:ok, %{added: 1}} = ShoppingList.sync_for_plan(approved)
+      assert [item] = ShoppingList.plan_items(approved)
+      assert item.name == "onion"
+      assert item.quantity == Decimal.new(1)
+      assert item.unit == "each"
+    end
+
     test "aggregates shared ingredients across recipes", %{user: user, plan: plan} do
       first = recipe_fixture(user, %{servings: 1}, ["75 g onion"])
       second = recipe_fixture(user, %{servings: 1}, ["75 g onion"])

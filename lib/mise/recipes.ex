@@ -231,6 +231,7 @@ defmodule Mise.Recipes do
         servings: proposal[:servings] || 2,
         prep_minutes: proposal[:prep_minutes],
         cook_minutes: proposal[:cook_minutes],
+        active_minutes: proposal[:active_minutes],
         instructions: proposal[:instructions],
         image_url: proposal[:image_url],
         source_url: proposal[:source_url],

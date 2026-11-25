@@ -89,7 +89,7 @@ defmodule MiseWeb.HomeLiveTest do
     {:ok, recipe} = Recipes.create_recipe(%{title: "Tuesday soup", servings: 2}, user)
 
     today = Date.utc_today()
-    plan = week_plan_fixture(%{week_start_date: Week.monday(today)})
+    plan = week_plan_fixture(%{week_start_date: Week.start(today)})
 
     {:ok, _slot} =
       Slot.changeset(
@@ -112,6 +112,6 @@ defmodule MiseWeb.HomeLiveTest do
 
     assert html =~ "Tuesday soup"
     assert html =~ ~p"/recipes/#{recipe.id}"
-    assert WeekPlans.get_week_plan_by_week_start(Week.monday(today))
+    assert WeekPlans.get_week_plan_by_week_start(Week.start(today))
   end
 end

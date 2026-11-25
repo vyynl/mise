@@ -39,7 +39,7 @@ defmodule Mise.WeekPlans do
   alias Mise.Recipes.InternalApi, as: RecipesApi
   alias Mise.Repo
   alias Mise.Week
-  alias Mise.WeekPlans.{Slot, WeekPlan}
+  alias Mise.WeekPlans.{PrepSession, Slot, WeekPlan}
 
   # ---------------------------------------------------------------------------
   # Week plans
@@ -91,8 +91,9 @@ defmodule Mise.WeekPlans do
   end
 
   @doc """
-  Returns the plan for the given date's ISO week, creating it and generating
-  slots from every profile's default availability on first use.
+  Returns the plan for the given date's Sunday-start household week, creating
+  it and generating slots from every profile's default availability on first
+  use.
 
   Slot generation is idempotent: existing slots are left untouched, so calling
   this again after a new household member fills in a profile only adds their
@@ -104,7 +105,7 @@ defmodule Mise.WeekPlans do
   afterwards.
   """
   def ensure_week(%Date{} = date) do
-    week_start = Week.monday(date)
+    week_start = Week.start(date)
 
     Repo.transaction(fn ->
       week_plan = fetch_or_create_week(week_start)
@@ -117,14 +118,14 @@ defmodule Mise.WeekPlans do
   def ensure_week(_date), do: {:error, :invalid_date}
 
   @doc """
-  Returns the week plan for `date`'s ISO week, creating it **without**
+  Returns the week plan for `date`'s Sunday-start week, creating it **without**
   generating default slots.
 
   The Plan Next Week panel uses this so Generate is driven by the explicit
   panel selection rather than every profile's availability.
   """
   def ensure_week_plan(%Date{} = date) do
-    week_start = Week.monday(date)
+    week_start = Week.start(date)
     Repo.transaction(fn -> fetch_or_create_week(week_start) end)
   end
 
@@ -195,12 +196,14 @@ defmodule Mise.WeekPlans do
         }
       end)
 
-    {inserted, _} = Repo.insert_all(Slot, rows, on_conflict: :nothing)
-    deleted = prune_unselected_empty_slots(week_plan, selected)
-    changed = inserted + deleted
+    Repo.transaction(fn ->
+      {inserted, _} = Repo.insert_all(Slot, rows, on_conflict: :nothing)
+      deleted = prune_unselected_empty_slots(week_plan, selected)
+      changed = inserted + deleted
 
-    revoke_approval_after_generation(week_plan, changed)
-    {:ok, changed}
+      revoke_approval_after_generation(week_plan, changed)
+      changed
+    end)
   rescue
     # A member can be deleted between the panel building and this write. Never
     # crash the LiveView over a stale reference; the panel can be regenerated.
@@ -304,6 +307,7 @@ defmodule Mise.WeekPlans do
     changeset = Slot.changeset(slot, attrs, week_plan.week_start_date)
 
     with {:ok, changeset} <- validate_leftover_link(changeset, slot),
+         {:ok, changeset} <- validate_prep_link(changeset, slot),
          {:ok, changeset} <- validate_user_reference(changeset, :cook_user_id),
          {:ok, changeset} <- validate_recipe_reference(changeset, :recipe_id) do
       persist_slot(changeset, week_plan)
@@ -319,15 +323,109 @@ defmodule Mise.WeekPlans do
   def assign_recipe(%Slot{} = slot, recipe_id),
     do: update_slot(slot, %{recipe_id: recipe_id, source: :planned})
 
+  # ---------------------------------------------------------------------------
+  # Prep sessions
+  # ---------------------------------------------------------------------------
+
+  @doc "Batch-prep cook events for a plan, oldest first."
+  def list_prep_sessions(%WeekPlan{id: week_plan_id}) do
+    PrepSession
+    |> where([p], p.week_plan_id == ^week_plan_id)
+    |> order_by([p], asc: p.date, asc: p.id)
+    |> Repo.all()
+  end
+
+  def get_prep_session(id) when is_integer(id), do: Repo.get(PrepSession, id)
+  def get_prep_session(_), do: nil
+
+  @doc "Creates a prep session, re-reading the plan so its week bound is enforced."
+  def create_prep_session(%WeekPlan{} = week_plan, attrs) do
+    changeset =
+      %PrepSession{week_plan_id: week_plan.id}
+      |> PrepSession.changeset(attrs, week_plan.week_start_date)
+
+    with {:ok, changeset} <- validate_prep_references(changeset) do
+      persist_prep(week_plan, :insert, changeset)
+    end
+  rescue
+    Ecto.ConstraintError -> {:error, :stale_reference}
+  end
+
+  @doc "Updates a prep session's fields. Any change clears an existing approval."
+  def update_prep_session(%PrepSession{} = prep, attrs) do
+    week_plan = Repo.get!(WeekPlan, prep.week_plan_id)
+    changeset = PrepSession.changeset(prep, attrs, week_plan.week_start_date)
+
+    with {:ok, changeset} <- validate_prep_references(changeset),
+         {:ok, changeset} <- validate_prep_consumers(changeset, prep) do
+      persist_prep(week_plan, :update, changeset)
+    end
+  rescue
+    Ecto.ConstraintError -> {:error, :stale_reference}
+  end
+
+  defp persist_prep(week_plan, operation, changeset) do
+    Repo.transaction(fn ->
+      result = if operation == :insert, do: Repo.insert(changeset), else: Repo.update(changeset)
+
+      case result do
+        {:ok, prep} ->
+          revoke_approval(week_plan)
+          prep
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  @doc """
+  Deletes a prep session. Consumers lose their producer link and become
+  readiness blockers until they are reassigned or skipped.
+  """
+  def delete_prep_session(%PrepSession{} = prep) do
+    week_plan = Repo.get!(WeekPlan, prep.week_plan_id)
+
+    Repo.transaction(fn ->
+      case Repo.delete(prep) do
+        {:ok, deleted} ->
+          revoke_approval(week_plan)
+          deleted
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  @doc """
+  Whether `user` may edit a prep session.
+
+  An unassigned prep is a shared draft; once a cook is assigned, only that cook
+  or an administrator may edit it.
+  """
+  def authorize_prep_edit(%PrepSession{} = prep, %Accounts.User{} = user) do
+    cond do
+      is_nil(prep.cook_user_id) -> :ok
+      user.id == prep.cook_user_id -> :ok
+      Accounts.admin?(user) -> :ok
+      true -> {:error, :forbidden}
+    end
+  end
+
+  def authorize_prep_edit(_prep, _user), do: {:error, :forbidden}
+
   @doc """
   Applies a planner selection atomically.
 
   `slot_updates` is `%{slot_id => attrs}`. Planned producers are updated before
   leftover consumers so the producer exists with its recipe when the link is
-  validated. Any invalid row rolls the whole plan back; a partially applied week
-  would be worse than a rejected one.
+  validated. `prep_sessions` are created first, so a consumer's
+  `:prep_session_ref` can be resolved to a real id in the same transaction. Any
+  invalid row rolls the whole plan back; a partially applied week would be worse
+  than a rejected one.
   """
-  def apply_plan(week_plan_id, slot_updates) do
+  def apply_plan(week_plan_id, slot_updates, prep_sessions \\ [], prep_deletions \\ []) do
     allowed =
       Slot
       |> where([s], s.week_plan_id == ^week_plan_id)
@@ -336,13 +434,13 @@ defmodule Mise.WeekPlans do
       |> MapSet.new()
 
     if Enum.all?(Map.keys(slot_updates), &MapSet.member?(allowed, &1)) do
-      do_apply_plan(slot_updates)
+      do_apply_plan(week_plan_id, slot_updates, prep_sessions, prep_deletions)
     else
       {:error, :foreign_slot}
     end
   end
 
-  defp do_apply_plan(slot_updates) do
+  defp do_apply_plan(week_plan_id, slot_updates, prep_sessions, prep_deletions) do
     updates =
       slot_updates
       |> Enum.sort_by(fn {slot_id, attrs} ->
@@ -351,12 +449,86 @@ defmodule Mise.WeekPlans do
       end)
 
     Repo.transaction(fn ->
-      Enum.each(updates, fn {slot_id, attrs} -> apply_update(slot_id, attrs) end)
+      delete_plan_prep_sessions(week_plan_id, prep_deletions)
+      refs = create_plan_prep_sessions(week_plan_id, prep_sessions)
+      Enum.each(updates, fn {slot_id, attrs} -> apply_update(slot_id, attrs, refs) end)
     end)
   end
 
-  defp apply_update(slot_id, attrs) do
+  defp delete_plan_prep_sessions(_week_plan_id, []), do: :ok
+
+  defp delete_plan_prep_sessions(week_plan_id, ids) do
+    week_plan = Repo.get!(WeekPlan, week_plan_id)
+    revoke_approval(week_plan)
+
+    {_count, _} =
+      PrepSession
+      |> where([p], p.week_plan_id == ^week_plan_id and p.id in ^ids)
+      |> Repo.delete_all()
+
+    :ok
+  end
+
+  defp create_plan_prep_sessions(_week_plan_id, []), do: %{}
+
+  defp create_plan_prep_sessions(week_plan_id, prep_sessions) do
+    new_preps = Enum.reject(prep_sessions, &(not is_nil(Map.get(&1, :id))))
+
+    if new_preps == [] do
+      %{}
+    else
+      create_new_prep_sessions(week_plan_id, new_preps)
+    end
+  end
+
+  defp create_new_prep_sessions(week_plan_id, prep_sessions) do
+    week_plan = Repo.get!(WeekPlan, week_plan_id)
+    revoke_approval(week_plan)
+
+    Enum.reduce(prep_sessions, %{}, fn attrs, refs ->
+      attrs = Map.new(attrs)
+      ref = Map.get(attrs, :ref) || Map.get(attrs, "ref")
+
+      changeset =
+        %PrepSession{week_plan_id: week_plan.id}
+        |> PrepSession.changeset(attrs, week_plan.week_start_date)
+
+      changeset =
+        case validate_prep_references(changeset) do
+          {:ok, changeset} -> changeset
+          {:error, changeset} -> Repo.rollback(changeset)
+        end
+
+      %PrepSession{} =
+        prep =
+        case Repo.insert(changeset) do
+          {:ok, prep} -> prep
+          {:error, changeset} -> Repo.rollback(changeset)
+        end
+
+      if is_nil(ref), do: refs, else: Map.put(refs, ref, prep.id)
+    end)
+  end
+
+  defp apply_update(slot_id, attrs, refs) do
     slot = Repo.get(Slot, slot_id) || Repo.rollback({:missing_slot, slot_id})
+
+    attrs =
+      case Map.pop(Map.new(attrs), :prep_session_ref) do
+        {nil, attrs} ->
+          attrs
+
+        {ref, attrs} ->
+          case Map.fetch(refs, ref) do
+            {:ok, prep_session_id} ->
+              attrs
+              |> Map.put(:prep_session_id, prep_session_id)
+              |> Map.put(:leftover_of_slot_id, nil)
+
+            :error ->
+              Repo.rollback({:unknown_prep_session, ref})
+          end
+      end
 
     case update_slot(slot, attrs) do
       {:ok, _slot} -> :ok
@@ -387,16 +559,28 @@ defmodule Mise.WeekPlans do
   (`Mise.Planner.approval_blockers/1`) must also be empty.
   """
   def readiness_blockers(%WeekPlan{} = week_plan) do
-    week_plan |> list_slots() |> readiness_blockers()
+    readiness_blockers(list_slots(week_plan), list_prep_sessions(week_plan))
   end
 
-  def readiness_blockers(slots) when is_list(slots) do
+  def readiness_blockers(slots) when is_list(slots), do: readiness_blockers(slots, [])
+
+  @doc """
+  Slot and prep-session completeness problems as `{subject, reason}` pairs.
+
+  Slot subjects are `%Slot{}`; prep subjects are `%PrepSession{}`. A leftover
+  consumer is ready only when its producer slot or prep session has a recipe.
+  """
+  def readiness_blockers(slots, prep_sessions) when is_list(slots) and is_list(prep_sessions) do
     by_id = Map.new(slots, &{&1.id, &1})
-    Enum.flat_map(slots, &slot_blockers(&1, by_id))
+    prep_by_id = Map.new(prep_sessions, &{&1.id, &1})
+
+    Enum.flat_map(slots, &slot_blockers(&1, by_id, prep_by_id)) ++
+      Enum.flat_map(prep_sessions, &prep_blockers/1)
   end
 
-  @doc "True when every slot is complete. Does not imply the waste gate passed."
-  def slots_ready?(week_plan_or_slots), do: readiness_blockers(week_plan_or_slots) == []
+  @doc "True when every slot and prep session is complete. Does not imply the waste gate passed."
+  def slots_ready?(%WeekPlan{} = week_plan), do: readiness_blockers(week_plan) == []
+  def slots_ready?(slots) when is_list(slots), do: readiness_blockers(slots) == []
 
   # ---------------------------------------------------------------------------
   # Internals
@@ -408,7 +592,7 @@ defmodule Mise.WeekPlans do
 
   defp approval_readiness(%WeekPlan{} = week_plan) do
     slots = list_slots(week_plan)
-    readiness = readiness_blockers(slots)
+    readiness = readiness_blockers(week_plan)
 
     cond do
       slots == [] ->
@@ -418,7 +602,12 @@ defmodule Mise.WeekPlans do
         :ok
 
       true ->
-        {:error, {:blocked, Enum.map(readiness, fn {slot, reason} -> {:slot, slot, reason} end)}}
+        {:error,
+         {:blocked,
+          Enum.map(readiness, fn
+            {%Slot{} = slot, reason} -> {:slot, slot, reason}
+            {%PrepSession{} = prep, reason} -> {:prep, prep, reason}
+          end)}}
     end
   end
 
@@ -473,15 +662,28 @@ defmodule Mise.WeekPlans do
     end
   end
 
-  defp slot_blockers(%Slot{source: :skip}, _by_id), do: []
+  defp slot_blockers(%Slot{source: :skip}, _by_id, _prep_by_id), do: []
 
-  defp slot_blockers(%Slot{source: :planned} = slot, _by_id) do
+  defp slot_blockers(%Slot{source: :planned} = slot, _by_id, _prep_by_id) do
     []
     |> add_blocker(slot, is_nil(slot.cook_user_id), :no_cook)
     |> add_blocker(slot, is_nil(slot.recipe_id), :no_recipe)
   end
 
-  defp slot_blockers(%Slot{source: :leftover} = slot, by_id) do
+  defp slot_blockers(
+         %Slot{source: :leftover, prep_session_id: prep_session_id} = slot,
+         _by_id,
+         prep_by_id
+       )
+       when not is_nil(prep_session_id) do
+    case Map.get(prep_by_id, prep_session_id) do
+      nil -> [{slot, :no_leftover_source}]
+      %PrepSession{recipe_id: nil} -> [{slot, :leftover_source_without_recipe}]
+      %PrepSession{} -> []
+    end
+  end
+
+  defp slot_blockers(%Slot{source: :leftover} = slot, by_id, _prep_by_id) do
     producer = Map.get(by_id, slot.leftover_of_slot_id)
 
     cond do
@@ -489,6 +691,12 @@ defmodule Mise.WeekPlans do
       is_nil(producer.recipe_id) -> [{slot, :leftover_source_without_recipe}]
       true -> []
     end
+  end
+
+  defp prep_blockers(%PrepSession{} = prep) do
+    []
+    |> add_blocker(prep, is_nil(prep.cook_user_id), :no_prep_cook)
+    |> add_blocker(prep, is_nil(prep.recipe_id), :no_prep_recipe)
   end
 
   defp add_blocker(blockers, _slot, false, _reason), do: blockers
@@ -519,6 +727,83 @@ defmodule Mise.WeekPlans do
         else
           {:error, Ecto.Changeset.add_error(changeset, field, "does not exist")}
         end
+    end
+  end
+
+  defp validate_prep_references(changeset) do
+    case validate_user_reference(changeset, :cook_user_id) do
+      {:ok, changeset} -> validate_recipe_reference(changeset, :recipe_id)
+      {:error, _} = error -> error
+    end
+  end
+
+  # A prep link is only meaningful on a leftover slot, and it must belong to
+  # the same plan. The changeset already clears a stale slot link when a prep
+  # link is present, so the two producer forms cannot both win.
+  # Moving a prep day after one of its consumers would leave that leftover
+  # pointing into the future. Refuse the edit instead of silently breaking it.
+  defp validate_prep_consumers(changeset, %PrepSession{} = prep) do
+    case Ecto.Changeset.get_field(changeset, :date) do
+      %Date{} = prep_date ->
+        consumer_dates =
+          Slot
+          |> where([s], s.prep_session_id == ^prep.id)
+          |> select([s], s.date)
+          |> Repo.all()
+
+        if Enum.any?(consumer_dates, &(Date.compare(&1, prep_date) == :lt)) do
+          {:error,
+           Ecto.Changeset.add_error(changeset, :date, "must not be after a meal it feeds")}
+        else
+          {:ok, changeset}
+        end
+
+      _other ->
+        {:ok, changeset}
+    end
+  end
+
+  defp validate_prep_link(changeset, %Slot{} = slot) do
+    case Ecto.Changeset.get_field(changeset, :prep_session_id) do
+      nil ->
+        {:ok, changeset}
+
+      prep_session_id ->
+        case get_prep_session(prep_session_id) do
+          nil ->
+            {:error, Ecto.Changeset.add_error(changeset, :prep_session_id, "does not exist")}
+
+          %PrepSession{week_plan_id: week_plan_id, date: prep_date}
+          when week_plan_id == slot.week_plan_id ->
+            validate_prep_date(changeset, prep_date)
+
+          %PrepSession{} ->
+            {:error,
+             Ecto.Changeset.add_error(
+               changeset,
+               :prep_session_id,
+               "must come from the same week"
+             )}
+        end
+    end
+  end
+
+  defp validate_prep_date(changeset, prep_date) do
+    case Ecto.Changeset.get_field(changeset, :date) do
+      %Date{} = slot_date ->
+        if Date.compare(prep_date, slot_date) == :gt do
+          {:error,
+           Ecto.Changeset.add_error(
+             changeset,
+             :prep_session_id,
+             "must not be after the leftover meal"
+           )}
+        else
+          {:ok, changeset}
+        end
+
+      _other ->
+        {:ok, changeset}
     end
   end
 

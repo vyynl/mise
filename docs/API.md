@@ -247,7 +247,7 @@ exists.
 | `/ingredients`, `/ingredients/scan` | Catalog curation and barcode confirmation. |
 | `/recipes`, `/recipes/import` | Recipe catalog, manual creation, URL import review. |
 | `/plans` | Week-plan list and "start a week". |
-| `/plans/:week_start` | Slot grid, planner propose/apply, waste panel, approval, week summary (any date resolves to its Monday). |
+| `/plans/:week_start` | Slot grid, prep sessions, planner propose/apply, waste panel, approval, week summary (any date resolves to its Sunday). |
 | `/shopping` | Rolling + plan-generated shopping list with live co-edit. |
 | `/chat` | Household chat: typed plan/shopping actions, filtered Q&A, clarifications. |
 | `/settings/planning` | Planning profile and preference-statement capture. |
@@ -274,7 +274,7 @@ see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
   is superseded in the same transaction. Statements describe food preferences
   only; goal language is never composed into them, and a stored clause from an
   earlier version is filtered out at read time if nutrition display is off.
-- Week plans are ISO weeks. Starting a week generates slots from each profile's
+- Week plans are Sunday-start weeks. Starting a week generates slots from each profile's
   availability; cooks are assigned per slot. A slot is editable by its eater,
   its cook, or an admin, and every submit re-authorizes.
 - Slot readiness is reported for planned slots without a cook or recipe, and

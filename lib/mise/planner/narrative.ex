@@ -33,7 +33,17 @@ defmodule Mise.Planner.Narrative do
 
     with {:ok, week_plan} <- load_plan(week_plan_or_id) do
       slots = Keyword.get_lazy(opts, :slots, fn -> WeekPlansApi.slots(week_plan) end)
-      facts = facts(slots, Keyword.put(opts, :show_nutrition, show_nutrition))
+
+      prep_sessions =
+        Keyword.get_lazy(opts, :prep_sessions, fn -> WeekPlansApi.prep_sessions(week_plan) end)
+
+      facts =
+        facts(
+          slots,
+          opts
+          |> Keyword.put(:show_nutrition, show_nutrition)
+          |> Keyword.put(:prep_sessions, prep_sessions)
+        )
 
       if facts == [] do
         {:ok, empty()}
@@ -52,29 +62,61 @@ defmodule Mise.Planner.Narrative do
   """
   def facts(slots, opts \\ []) do
     show_nutrition = Keyword.get(opts, :show_nutrition, false)
-    recipes = Keyword.get_lazy(opts, :recipes, fn -> load_recipes(slots) end)
+    prep_sessions = Keyword.get(opts, :prep_sessions, [])
+    recipes = Keyword.get_lazy(opts, :recipes, fn -> load_recipes(slots, prep_sessions) end)
 
-    slots
-    |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
-    |> Enum.sort_by(&{Date.to_iso8601(&1.date), Week.meal_index(&1.slot_type), &1.user_id})
-    |> Enum.flat_map(fn slot ->
-      case Map.get(recipes, slot.recipe_id) do
-        nil ->
-          []
+    slot_facts =
+      slots
+      |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
+      |> Enum.flat_map(fn slot ->
+        case Map.get(recipes, slot.recipe_id) do
+          nil ->
+            []
 
-        recipe ->
-          [
-            %{
-              "date" => Date.to_iso8601(slot.date),
-              "day" => Week.day_long_label(Week.weekday_key(slot.date)),
-              "meal" => Week.slot_label(slot.slot_type),
-              "dish" => safe_title(recipe.title, show_nutrition),
-              "portions" => whole_portions(slot, recipe),
-              "weight" => weight_text(recipe)
-            }
-          ]
-      end
-    end)
+          recipe ->
+            [
+              %{
+                "date" => Date.to_iso8601(slot.date),
+                "day" => Week.day_long_label(Week.weekday_key(slot.date)),
+                "meal" => Week.slot_label(slot.slot_type),
+                "dish" => safe_title(recipe.title, show_nutrition),
+                "portions" => whole_portions(slot, recipe),
+                "weight" => weight_text(recipe)
+              }
+            ]
+        end
+      end)
+
+    prep_facts =
+      prep_sessions
+      |> Enum.flat_map(fn prep ->
+        case Map.get(recipes, prep.recipe_id) do
+          nil ->
+            []
+
+          recipe ->
+            [
+              %{
+                "date" => Date.to_iso8601(prep.date),
+                "day" => Week.day_long_label(Week.weekday_key(prep.date)),
+                "meal" => "Prep",
+                "dish" => safe_title(recipe.title, show_nutrition),
+                "portions" => max((prep.batch_size || 1) * (recipe.servings || 1), 1),
+                "weight" => weight_text(recipe)
+              }
+            ]
+        end
+      end)
+
+    (slot_facts ++ prep_facts)
+    |> Enum.sort_by(&{&1["date"], meal_fact_index(&1["meal"]), &1["dish"]})
+  end
+
+  defp meal_fact_index("Prep"), do: -1
+  defp meal_fact_index(meal), do: Week.meal_index(meal_atom(meal))
+
+  defp meal_atom(meal) do
+    Enum.find(Week.slot_types(), :snack, &(Week.slot_label(&1) == meal))
   end
 
   @doc "One-sentence deterministic summary used by the fallback and tests."
@@ -187,9 +229,8 @@ defmodule Mise.Planner.Narrative do
     end
   end
 
-  defp load_recipes(slots) do
-    slots
-    |> Enum.map(& &1.recipe_id)
+  defp load_recipes(slots, prep_sessions) do
+    (Enum.map(slots, & &1.recipe_id) ++ Enum.map(prep_sessions, & &1.recipe_id))
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
     |> RecipesApi.get_recipes()

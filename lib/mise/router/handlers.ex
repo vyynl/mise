@@ -333,7 +333,7 @@ defmodule Mise.Router.Handlers do
              data: %{
                slot_id: updated.id,
                week_plan_id: updated.week_plan_id,
-               week_start: Week.monday(updated.date),
+               week_start: Week.start(updated.date),
                date: updated.date,
                label: Week.slot_label(updated.slot_type),
                approval_cleared: cleared?,

@@ -31,7 +31,7 @@ defmodule MiseWeb.PlanLiveTest do
       profile_fixture(user)
       _recipe = recipe_fixture(user, %{title: "Onion", servings: 1}, ["75 g onion"])
 
-      this_week = Mise.Week.monday(Date.utc_today())
+      this_week = Mise.Week.start(Date.utc_today())
       plan = week_plan_fixture(%{week_start_date: this_week})
       slot_fixture(plan, user, %{date: this_week, slot_type: :dinner})
       next_week = Date.add(this_week, 7)
@@ -73,7 +73,7 @@ defmodule MiseWeb.PlanLiveTest do
       profile_fixture(user)
       _recipe = recipe_fixture(user, %{title: "Onion", servings: 1}, ["75 g onion"])
 
-      this_week = Mise.Week.monday(Date.utc_today())
+      this_week = Mise.Week.start(Date.utc_today())
       plan = week_plan_fixture(%{week_start_date: this_week})
       slot_fixture(plan, user, %{date: this_week, slot_type: :dinner})
       conn = log_in(conn, user)
@@ -228,6 +228,138 @@ defmodule MiseWeb.PlanLiveTest do
       Mise.Planning.broadcast_nutrition_change(user.id)
 
       refute render(view) =~ "500 calories"
+    end
+  end
+
+  describe "prep sessions" do
+    test "shows a prep session, its active minutes and the meals it feeds", %{conn: conn} do
+      {user, plan, recipe} =
+        week_with_recipe(%{servings: 2, active_minutes: 15, prep_minutes: 15, cook_minutes: 30}, [
+          "150 g onion"
+        ])
+
+      prep =
+        prep_session_fixture(plan, user, %{
+          recipe_id: recipe.id,
+          cook_user_id: user.id,
+          label: "Lunch prep",
+          batch_size: 1
+        })
+
+      for offset <- 1..2 do
+        slot_fixture(plan, user, %{
+          date: Date.add(plan.week_start_date, offset),
+          slot_type: :lunch,
+          source: :leftover,
+          prep_session_id: prep.id
+        })
+      end
+
+      conn = log_in(conn, user)
+
+      {:ok, _view, html} = live(conn, ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
+
+      assert html =~ "Lunch prep"
+      assert html =~ "2 portions"
+      assert html =~ "15 min active"
+      assert html =~ "Mon Lunch"
+      assert html =~ "Tue Lunch"
+    end
+
+    test "filters nutrition language from a prep label", %{conn: conn} do
+      {user, plan, recipe} = week_with_recipe(%{servings: 2}, ["150 g onion"])
+
+      _prep =
+        prep_session_fixture(plan, user, %{
+          recipe_id: recipe.id,
+          cook_user_id: user.id,
+          label: "500-calorie lunch prep",
+          batch_size: 1
+        })
+
+      conn = log_in(conn, user)
+
+      {:ok, _view, html} = live(conn, ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
+
+      text = html |> Floki.parse_document!() |> Floki.text()
+
+      refute text =~ "500-calorie"
+      assert text =~ "Prep session"
+    end
+
+    test "creates and deletes a prep session through the plan page", %{conn: conn} do
+      {user, plan, recipe} = week_with_recipe(%{servings: 2}, ["150 g onion"])
+      conn = log_in(conn, user)
+
+      {:ok, view, _html} = live(conn, ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
+
+      html =
+        render_submit(view, "save_prep", %{
+          "prep" => %{
+            "date" => Date.to_iso8601(plan.week_start_date),
+            "cook_user_id" => to_string(user.id),
+            "recipe_id" => to_string(recipe.id),
+            "label" => "Sunday batch",
+            "batch_size" => "1",
+            "active_minutes" => ""
+          }
+        })
+
+      assert html =~ "Prep session saved"
+      assert [prep] = WeekPlans.list_prep_sessions(plan)
+      assert prep.label == "Sunday batch"
+
+      html = render_click(view, "delete_prep", %{"id" => to_string(prep.id)})
+      assert html =~ "Prep session removed"
+      assert WeekPlans.list_prep_sessions(plan) == []
+    end
+
+    test "refuses to create a prep session assigned to another member", %{conn: conn} do
+      {user, plan, recipe} = week_with_recipe(%{servings: 2}, ["150 g onion"])
+      partner = user_fixture()
+      conn = log_in(conn, user)
+
+      {:ok, view, _html} = live(conn, ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
+
+      html =
+        render_submit(view, "save_prep", %{
+          "prep" => %{
+            "date" => Date.to_iso8601(plan.week_start_date),
+            "cook_user_id" => to_string(partner.id),
+            "recipe_id" => to_string(recipe.id),
+            "label" => "Someone else's prep",
+            "batch_size" => "1"
+          }
+        })
+
+      assert html =~ "only edit prep sessions you cook"
+      assert WeekPlans.list_prep_sessions(plan) == []
+    end
+
+    test "a prep-fed plan can be approved", %{conn: conn} do
+      {user, plan, recipe} = week_with_recipe(%{servings: 2}, ["150 g onion"])
+
+      prep =
+        prep_session_fixture(plan, user, %{
+          recipe_id: recipe.id,
+          cook_user_id: user.id,
+          batch_size: 1
+        })
+
+      for offset <- 1..2 do
+        slot_fixture(plan, user, %{
+          date: Date.add(plan.week_start_date, offset),
+          slot_type: :lunch,
+          source: :leftover,
+          prep_session_id: prep.id
+        })
+      end
+
+      conn = log_in(conn, user)
+
+      {:ok, view, _html} = live(conn, ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
+      assert render_click(view, "approve_plan") =~ "Plan approved"
+      assert WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
     end
   end
 

@@ -7,6 +7,14 @@ defmodule Mise.Recipes.Recipe do
   has a public URL at `/r/:slug`; `public` only controls whether it appears in
   the unauthenticated `/browse` catalog.
 
+  ## Time model
+
+  `prep_minutes` and `cook_minutes` are elapsed time: `elapsed_minutes/1` is
+  their sum for scheduling and display. `active_minutes` is the hands-on time a
+  cook is actually at the stove. When it is absent, the deterministic fallback
+  is `prep_minutes` (hands-on prep), then total elapsed time. Old rows and
+  imports therefore keep a conservative estimate until someone corrects it.
+
   ## Weight model
 
   `cooked_weight_per_serving_g` is a manual override. Otherwise a cooked weight
@@ -36,6 +44,7 @@ defmodule Mise.Recipes.Recipe do
     field :servings, :integer, default: 2
     field :prep_minutes, :integer
     field :cook_minutes, :integer
+    field :active_minutes, :integer
     field :instructions, :string
     field :image_url, :string
     field :notes, :string
@@ -74,6 +83,7 @@ defmodule Mise.Recipes.Recipe do
       :servings,
       :prep_minutes,
       :cook_minutes,
+      :active_minutes,
       :instructions,
       :image_url,
       :notes,
@@ -91,6 +101,7 @@ defmodule Mise.Recipes.Recipe do
     |> validate_number(:servings, greater_than: 0)
     |> validate_number(:prep_minutes, greater_than_or_equal_to: 0)
     |> validate_number(:cook_minutes, greater_than_or_equal_to: 0)
+    |> validate_number(:active_minutes, greater_than_or_equal_to: 0)
     |> validate_number(:yield_multiplier_cooked, greater_than: 0)
     |> validate_number(:cooked_weight_per_serving_g, greater_than: 0)
     |> validate_number(:raw_weight_per_serving_g, greater_than: 0)
@@ -196,6 +207,31 @@ defmodule Mise.Recipes.Recipe do
       role when is_binary(role) -> Enum.find(@roles, :entree, &(Atom.to_string(&1) == role))
       _other -> :entree
     end
+  end
+
+  @doc """
+  Hands-on minutes for one batch of this recipe.
+
+  Explicit `active_minutes` wins. A legacy row falls back to `prep_minutes`,
+  which is the hands-on phase of an import, and finally to elapsed time so a
+  cook with only `cookTime` is never treated as free.
+  """
+  def active_minutes(%__MODULE__{active_minutes: minutes}) when is_integer(minutes),
+    do: max(minutes, 0)
+
+  def active_minutes(%__MODULE__{prep_minutes: minutes}) when is_integer(minutes),
+    do: max(minutes, 0)
+
+  def active_minutes(%__MODULE__{cook_minutes: minutes}) when is_integer(minutes),
+    do: max(minutes, 0)
+
+  def active_minutes(_recipe), do: 0
+
+  @doc "Elapsed minutes for one batch: prep plus cook, for scheduling and display."
+  def elapsed_minutes(%__MODULE__{prep_minutes: prep, cook_minutes: cook}) do
+    [prep, cook]
+    |> Enum.filter(&is_integer/1)
+    |> Enum.sum()
   end
 
   @doc """

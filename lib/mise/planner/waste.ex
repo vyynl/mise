@@ -67,6 +67,7 @@ defmodule Mise.Planner.Waste do
             unit: String.t() | nil,
             units: integer() | nil,
             producer_slot_id: integer() | nil,
+            prep_session_ref: integer() | String.t() | nil,
             batch_size: integer() | nil,
             servings: integer() | nil,
             eaters: integer() | nil,
@@ -88,6 +89,7 @@ defmodule Mise.Planner.Waste do
       :unit,
       :units,
       :producer_slot_id,
+      :prep_session_ref,
       :batch_size,
       :servings,
       :eaters,
@@ -115,17 +117,24 @@ defmodule Mise.Planner.Waste do
     * `:recipes` — `%{recipe_id => %Mise.Recipes.Recipe{}}`
     * `:ingredients` — `%{recipe_id => [%Mise.Recipes.RecipeIngredient{}]}` with
       the catalog `:ingredient` preloaded.
+    * `:prep_sessions` — batch-prep producers. Consumers are slots whose
+      `prep_session_id`/`prep_session_ref` matches the producer.
   """
   @spec audit([struct() | map()], Keyword.t()) :: audit()
   def audit(slots, opts \\ []) do
     recipes = Keyword.get(opts, :recipes, %{})
     ingredients = Keyword.get(opts, :ingredients, %{})
+    prep_sessions = Keyword.get(opts, :prep_sessions, [])
 
     producers = producers(slots)
     leftovers = leftovers_by_producer(slots)
+    prep_consumers = prep_consumers_by_key(slots)
 
-    surplus_entries = Enum.flat_map(producers, &surplus_entries(&1, leftovers, recipes))
-    ingredient_entries = perishable_entries(producers, ingredients)
+    surplus_entries =
+      Enum.flat_map(producers, &surplus_entries(&1, leftovers, recipes)) ++
+        Enum.flat_map(prep_sessions, &prep_surplus_entries(&1, prep_consumers, recipes))
+
+    ingredient_entries = perishable_entries(producers ++ prep_sessions, ingredients)
 
     entries = surplus_entries ++ ingredient_entries
     blocking = Enum.filter(entries, & &1.blocking?)
@@ -227,6 +236,67 @@ defmodule Mise.Planner.Waste do
       true ->
         []
     end
+  end
+
+  defp prep_surplus_entries(prep, prep_consumers, recipes) do
+    recipe = Map.get(recipes, Map.get(prep, :recipe_id))
+    servings = if recipe, do: recipe.servings || 1, else: 1
+    batch_size = Map.get(prep, :batch_size) || 1
+    key = prep_key(prep)
+    eaters = length(Map.get(prep_consumers, key, []))
+    surplus = batch_size * servings - eaters
+    capacity = batch_size * servings
+
+    cond do
+      is_nil(recipe) ->
+        []
+
+      surplus > 0 ->
+        [
+          %Entry{
+            kind: :batch_surplus,
+            fingerprint: "prep:#{key}:#{surplus}",
+            blocking?: true,
+            prep_session_ref: key,
+            batch_size: batch_size,
+            servings: servings,
+            eaters: eaters,
+            surplus: surplus,
+            message:
+              "the prep session cooks #{capacity} portions but only #{eaters} are eaten; " <>
+                "#{surplus} would be wasted"
+          }
+        ]
+
+      surplus < 0 ->
+        [
+          %Entry{
+            kind: :overbooked_leftovers,
+            fingerprint: "prep:#{key}:#{eaters}",
+            blocking?: true,
+            prep_session_ref: key,
+            batch_size: batch_size,
+            servings: servings,
+            eaters: eaters,
+            surplus: surplus,
+            message: "#{eaters} portions are claimed but the prep session cooks #{capacity}"
+          }
+        ]
+
+      true ->
+        []
+    end
+  end
+
+  defp prep_consumers_by_key(slots) do
+    slots
+    |> Enum.filter(&(&1.source == :leftover))
+    |> Enum.group_by(fn slot -> slot.prep_session_id || Map.get(slot, :prep_session_ref) end)
+    |> Map.delete(nil)
+  end
+
+  defp prep_key(prep) do
+    Map.get(prep, :id) || Map.get(prep, :ref) || Map.get(prep, "id") || Map.get(prep, "ref")
   end
 
   defp perishable_entries(producers, ingredients) do

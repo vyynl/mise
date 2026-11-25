@@ -15,7 +15,7 @@ defmodule Mise.WeekPlansTest do
   end
 
   describe "week plans" do
-    test "requires a Monday", %{user: _user} do
+    test "requires a Sunday", %{user: _user} do
       tuesday = Date.add(week_start_fixture(1), 1)
 
       assert {:error, changeset} =
@@ -31,7 +31,7 @@ defmodule Mise.WeekPlansTest do
       assert errors_on(changeset).week_start_date
     end
 
-    test "ensure_week normalizes any date to its Monday and is idempotent", %{user: user} do
+    test "ensure_week normalizes any date to its Sunday and is idempotent", %{user: user} do
       profile_fixture(user, %{availability: availability(%{"mon" => ["dinner"]})})
 
       monday = week_start_fixture(1)
@@ -338,6 +338,142 @@ defmodule Mise.WeekPlansTest do
       {:ok, cooked} = WeekPlans.update_slot(slot, %{cook_user_id: partner.id})
       assert :ok = WeekPlans.authorize_slot_edit(cooked, partner)
       assert :ok = WeekPlans.authorize_slot_edit(cooked, admin)
+    end
+  end
+
+  describe "prep sessions" do
+    setup %{user: user} do
+      plan = week_plan_fixture()
+      recipe = recipe_fixture(user, %{title: "Prep soup", servings: 3}, [])
+
+      %{plan: plan, recipe: recipe, user: user, user2: user}
+    end
+
+    test "creates a prep session and resolves a consumer's ref atomically", %{
+      plan: plan,
+      recipe: recipe,
+      user: user
+    } do
+      slot =
+        slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 1), slot_type: :lunch})
+
+      prep_attrs = %{
+        ref: "prep:test",
+        date: plan.week_start_date,
+        cook_user_id: user.id,
+        recipe_id: recipe.id,
+        label: "Lunch prep",
+        batch_size: 1
+      }
+
+      assert {:ok, _result} =
+               WeekPlans.apply_plan(
+                 plan.id,
+                 %{
+                   slot.id => %{
+                     source: :leftover,
+                     recipe_id: nil,
+                     prep_session_ref: "prep:test"
+                   }
+                 },
+                 [prep_attrs]
+               )
+
+      assert [prep] = WeekPlans.list_prep_sessions(plan)
+      assert prep.label == "Lunch prep"
+      assert prep.recipe_id == recipe.id
+
+      reloaded = WeekPlans.get_slot(slot.id)
+      assert reloaded.source == :leftover
+      assert reloaded.prep_session_id == prep.id
+      assert is_nil(reloaded.leftover_of_slot_id)
+      assert WeekPlans.readiness_blockers(plan) == []
+    end
+
+    test "a prep session needs a recipe and cook to be ready", %{plan: plan, user: user} do
+      prep = prep_session_fixture(plan, user, %{recipe_id: nil, cook_user_id: nil})
+
+      reasons =
+        plan
+        |> WeekPlans.readiness_blockers()
+        |> Enum.map(&elem(&1, 1))
+
+      assert :no_prep_cook in reasons
+      assert :no_prep_recipe in reasons
+      assert is_nil(prep.recipe_id)
+    end
+
+    test "deleting a prep session leaves its consumers as readiness blockers", %{
+      plan: plan,
+      recipe: recipe,
+      user: user
+    } do
+      prep = prep_session_fixture(plan, user, %{recipe_id: recipe.id, cook_user_id: user.id})
+
+      slot =
+        slot_fixture(plan, user, %{
+          date: Date.add(plan.week_start_date, 1),
+          slot_type: :lunch,
+          source: :leftover,
+          prep_session_id: prep.id
+        })
+
+      assert WeekPlans.readiness_blockers(plan) == []
+      assert {:ok, _deleted} = WeekPlans.delete_prep_session(prep)
+
+      assert WeekPlans.get_slot(slot.id).prep_session_id == nil
+
+      assert {_subject, :no_leftover_source} =
+               Enum.find(WeekPlans.readiness_blockers(plan), fn {subject, _} ->
+                 match?(%Mise.WeekPlans.Slot{id: id} when id == slot.id, subject)
+               end)
+    end
+
+    test "refuses a prep day after one of its consumers", %{
+      plan: plan,
+      recipe: recipe,
+      user: user
+    } do
+      prep = prep_session_fixture(plan, user, %{recipe_id: recipe.id, cook_user_id: user.id})
+
+      slot =
+        slot_fixture(plan, user, %{
+          date: Date.add(plan.week_start_date, 1),
+          slot_type: :lunch,
+          source: :leftover,
+          prep_session_id: prep.id
+        })
+
+      assert {:error, changeset} =
+               WeekPlans.update_prep_session(prep, %{date: Date.add(plan.week_start_date, 2)})
+
+      assert errors_on(changeset).date
+      assert WeekPlans.get_prep_session(prep.id).date == plan.week_start_date
+
+      later_prep =
+        prep_session_fixture(plan, user, %{
+          recipe_id: recipe.id,
+          cook_user_id: user.id,
+          date: Date.add(plan.week_start_date, 2)
+        })
+
+      assert {:error, changeset} =
+               WeekPlans.update_slot(slot, %{prep_session_id: later_prep.id})
+
+      assert errors_on(changeset).prep_session_id
+    end
+
+    test "only the cook or an admin may edit a prep session", %{plan: plan, user: cook} do
+      prep = prep_session_fixture(plan, cook)
+      partner = user_fixture()
+      admin = admin_fixture()
+
+      assert :ok = WeekPlans.authorize_prep_edit(prep, cook)
+      assert {:error, :forbidden} = WeekPlans.authorize_prep_edit(prep, partner)
+      assert :ok = WeekPlans.authorize_prep_edit(prep, admin)
+
+      unassigned = prep_session_fixture(plan, cook, %{cook_user_id: nil})
+      assert :ok = WeekPlans.authorize_prep_edit(unassigned, partner)
     end
   end
 

@@ -130,4 +130,4 @@ docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, PLANNER, DEP
 - [`docs/ADRs/`](docs/ADRs/) — design decisions: auth stack, planning profiles,
   LLM boundary, nutrition safety, router/actions, meal planner, planner
   approval, shopping list, chat surface, offline replay, SQLite, the public
-  surface, and deployment.
+  surface, deployment, and active time/Sunday weeks/prep sessions.

@@ -46,6 +46,7 @@ defmodule Mise.Recipes.ImporterTest do
       assert proposal.servings == 4
       assert proposal.prep_minutes == 15
       assert proposal.cook_minutes == 30
+      assert proposal.active_minutes == 15
       assert proposal.image_url == "https://example.com/tikka.jpg"
       assert proposal.chef_or_origin == "Chef Ada"
       assert proposal.source_url == "https://example.com/r"

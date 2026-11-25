@@ -37,13 +37,15 @@ The pool sends the week shape and a catalog summary to
 `Llm.propose_internal("plan.pool", ctx)`. The model may only reference a local
 `recipe_id`; it returns planning metadata:
 
-- `est_skill_required` (1–5) and `est_time_minutes`;
+- `est_skill_required` (1–5) and `est_time_minutes` (elapsed); active minutes
+  are derived from the recipe's `active_minutes`/fallback, not guessed by the
+  model;
 - `cuisine`, `core_proteins`, `perishable_ingredients`.
 
 Unknown ids are dropped. A dish that is not in the catalog is recorded as a
 `:needs_import` candidate; it is not selectable because there is no ingredient
 data to audit until someone imports it. Local recipes the model did not tag remain selectable with deterministic
-estimates (skill 1, prep + cook minutes).
+estimates (skill 1, active minutes from the recipe, elapsed = prep + cook).
 
 A model error, clarification or block falls back to a catalog-only pool. The
 plan is then less preference-aware but still auditable.
@@ -76,14 +78,32 @@ partner's leftover. For each group the solver either:
 
 A group that feeds an existing leftover slot must cook.
 
+### Prep sessions
+
+A prep session is a typed producer: a cook event on a prep day that has a recipe,
+cook, label and batch size but no eater. Its leftover consumers are the meals it
+feeds. Capacity is `batch_size * servings`; surplus blocks approval, and the
+shopping list counts the batch once. See
+[ADR 0015](ADRs/0015-active-time-sunday-weeks-and-prep-sessions.md).
+
+The solver may propose a prep run for the first group of a consecutive
+same-slot-type run that accepts leftovers, capped at three days. The canonical
+case is Sunday lunch prep feeding Monday–Wednesday lunch. The run is subject to
+the same meal-tag, skill, repeat, cuisine, soup, batch and day-budget rules; waste
+and surplus still dominate the score, and a prep session with too few consumers
+loses on surplus.
+
 ### Hard constraints
 
 - **Meal tags.** `Recipe.slot_compatible?/2` checks the slot type's meal tag
   (`meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`). A recipe with
   no tags is never auto-planned. `role` still drives pairings and presentation.
-- The cook's skill and the weekday time budget. An existing `cook_user_id` is
-  respected; without one the solver picks an eater with a profile, preferring
-  higher skill.
+- The cook's skill and the **day-level active-minute budget**. For each cook and
+  date, active minutes of every planned producer and prep session are summed;
+  exceeding the weekday budget rejects the action. Batch time is counted once
+  per producer/session. Elapsed oven/simmer time is not capacity. An existing
+  `cook_user_id` is respected; without one the solver picks an eater with a
+  profile, preferring higher skill.
 - `batch_ok`: no multi-batch cooking when any eater disabled it.
 - Non-repeat window, cuisine caps, soup cap (current-week proxy).
 - Leftover preference: `cook_own` users are never forced onto leftovers.
@@ -124,7 +144,8 @@ Lexicographic, lower is better:
    goals-opt-in users;
 4. ingredient overlap (rewards shared produce/meat);
 5. protein/cuisine variety;
-6. total cook minutes.
+6. prep preference (a prep session wins a tie);
+7. total active cook minutes.
 
 Greedy fills groups chronologically. Local search revisits each group with the
 rest fixed and keeps strictly better assignments. If the preferred pool still
@@ -137,8 +158,10 @@ audit (`Selection.attempts == 2`).
 |---|---|
 | Portion | One eater's serving. Always an integer. |
 | Recipe capacity | `recipes.servings` portions per batch. |
-| Eaters | The producer's eater plus every leftover slot pointing at it. |
+| Eaters (cook slot) | The producer's eater plus every leftover slot pointing at it. |
+| Eaters (prep session) | Every leftover slot pointing at it; the prep session has no eater. |
 | Batch size | `max(1, ceil(eaters / servings))`. |
+| Active time | `active_minutes * batch_size`; elapsed = `(prep + cook) * batch_size`. |
 | Surplus | `batch_size * servings - eaters`. `> 0` blocks; `< 0` is overbooked. |
 | Shopping grams | `recipe_ingredient.grams * batch_size`. |
 | Purchase units | `ceil(required_g / default_grams_per_unit)`. |
@@ -152,8 +175,8 @@ audit (`Selection.attempts == 2`).
 | Kind | Blocking? | Meaning |
 |---|---|---|
 | `:perishable_partial` | yes | The plan uses a fraction of a purchase unit. |
-| `:batch_surplus` | yes | Cooked portions exceed eaters and no leftover claims them. |
-| `:overbooked_leftovers` | yes | Eaters claim more portions than the batch cooks. |
+| `:batch_surplus` | yes | Cooked portions (including prep capacity) exceed eaters and no leftover claims them. |
+| `:overbooked_leftovers` | yes | Eaters claim more portions than the batch or prep session cooks. |
 | `:unknown_quantity` | no | A perishable line has no grams or purchase unit; weight unknown. |
 
 The adversarial cases are tests: a half onion, a quarter cabbage, a partly used
@@ -176,7 +199,9 @@ amount, the old fingerprint no longer matches, and the panel reopens. Any
 signed-in household member may acknowledge; the product is currently a single
 household, so there is no narrower membership check.
 
-Applying a proposal is plan-scoped and actor-bearing:
+Applying a proposal is plan-scoped and actor-bearing. It creates new prep
+sessions, deletes prep rows the solver dropped, and resolves local prep refs
+before writing consumers, atomically:
 
 ```elixir
 Planner.apply(plan, proposal, user)
@@ -230,11 +255,12 @@ editing becomes real.
 
 | Section | Behaviour |
 |---|---|
-| Plan this week | `Planner.propose/2`; previews planned slots and recipe titles. The pool is never rendered. |
+| Plan this week | `Planner.propose/2`; previews planned slots, prep sessions and recipe titles. The pool is never rendered. |
 | Waste panel | `Planner.audit/1` rows; blocking rows have a reason form that calls `Planner.acknowledge_waste/4`; unknown quantities are warnings. |
 | Approval | Disabled while either gate is non-empty. *Unapprove* clears the state. |
+| Prep sessions | Prep day, recipe, portions, active minutes and the meals it feeds; a compact editor writes through `WeekPlans`. |
 | Week summary | `Narrative.render/2` with the fresh viewer's `show_nutrition`; on demand, not in mount. |
-| Plan Next Week | Ephemeral per-week configuration (meals per weekday, eaters, cooks, batch, leftovers, time/repeat knobs). Generate ensures the selected slots and asks `Planner.propose/2`; Apply writes the selection. No approval is implied. |
+| Plan Next Week | Ephemeral per-week configuration (meals per weekday, eaters, cooks, batch, leftovers, time/repeat knobs). Max active minutes is a **cap** on each profile weekday budget, not a replacement. Generate ensures the selected slots and asks `Planner.propose/2`; Apply writes the selection and any prep sessions. No approval is implied. |
 
 Every write handler re-authorizes through `MiseWeb.LiveAuth`, and the page
 subscribes to the viewer's planning flag channel. A `show_nutrition` change
@@ -283,6 +309,9 @@ nutrition language.
   queryable. Protein-variety shortfall is a score term, not an approval gate.
 - Assumed intake and snack slots are planner inputs only; they do not relax the
   waste or readiness gates.
+- Prep sessions are capped at a three-day run. A longer run can be assembled
+  from multiple sessions; the solver does not yet optimize freshness by prep
+  day beyond “the day before the first consumer”.
 - Macro targets guide selection but are not an approval blocker; waste and slot
   readiness are.
 - A multi-dish meal (entree plus side) is not yet represented as one group; the

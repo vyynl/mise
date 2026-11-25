@@ -52,8 +52,11 @@ defmodule Mise.Planner do
       candidates = Enum.reject(pool.candidates, &(Map.get(&1, :source) == :needs_import))
       slots = Keyword.get_lazy(opts, :slots, fn -> WeekPlansApi.slots(week_plan) end)
 
+      prep_sessions =
+        Keyword.get_lazy(opts, :prep_sessions, fn -> WeekPlansApi.prep_sessions(week_plan) end)
+
       selection =
-        Solver.solve(slots, candidates, solver_opts(opts))
+        Solver.solve(slots, candidates, solver_opts(opts) ++ [prep_sessions: prep_sessions])
 
       {:ok,
        %Proposal{
@@ -86,8 +89,10 @@ defmodule Mise.Planner do
          :ok <- same_plan(week_plan.id, proposal.week_plan_id),
          {:ok, _actor} <- authorize_user(actor) do
       updates = proposal.selection.slot_updates
+      prep_sessions = proposal.selection.prep_sessions || []
+      prep_deletions = proposal.selection.prep_session_deletions || []
 
-      case WeekPlansApi.apply_plan(week_plan.id, updates) do
+      case WeekPlansApi.apply_plan(week_plan.id, updates, prep_sessions, prep_deletions) do
         {:ok, _result} -> {:ok, map_size(updates)}
         {:error, reason} -> {:error, reason}
       end
@@ -105,10 +110,18 @@ defmodule Mise.Planner do
   def audit(week_plan_or_id, opts \\ []) do
     with {:ok, week_plan} <- load_plan(week_plan_or_id) do
       slots = Keyword.get_lazy(opts, :slots, fn -> WeekPlansApi.slots(week_plan) end)
-      {recipes, ingredients} = audit_context(slots, opts)
+
+      prep_sessions =
+        Keyword.get_lazy(opts, :prep_sessions, fn -> WeekPlansApi.prep_sessions(week_plan) end)
+
+      {recipes, ingredients} = audit_context(slots, prep_sessions, opts)
 
       audit =
-        Waste.audit(slots, recipes: recipes, ingredients: ingredients)
+        Waste.audit(slots,
+          recipes: recipes,
+          ingredients: ingredients,
+          prep_sessions: prep_sessions
+        )
         |> apply_acknowledgements(week_plan.id)
 
       {:ok, audit}
@@ -127,9 +140,12 @@ defmodule Mise.Planner do
         slots = WeekPlansApi.slots(week_plan)
 
         readiness =
-          slots
+          week_plan
           |> WeekPlansApi.readiness_blockers()
-          |> Enum.map(fn {slot, reason} -> {:slot, slot, reason} end)
+          |> Enum.map(fn
+            {%Mise.WeekPlans.Slot{} = slot, reason} -> {:slot, slot, reason}
+            {%Mise.WeekPlans.PrepSession{} = prep, reason} -> {:prep, prep, reason}
+          end)
 
         waste =
           case audit(week_plan, slots: slots) do
@@ -267,6 +283,7 @@ defmodule Mise.Planner do
       :cook_user_ids,
       :batch_ok,
       :leftover_preference,
+      :prep_sessions,
       :max_minutes,
       :non_repeat_days
     ]
@@ -278,10 +295,9 @@ defmodule Mise.Planner do
     end)
   end
 
-  defp audit_context(slots, opts) do
+  defp audit_context(slots, prep_sessions, opts) do
     recipe_ids =
-      slots
-      |> Enum.map(& &1.recipe_id)
+      (Enum.map(slots, & &1.recipe_id) ++ Enum.map(prep_sessions, & &1.recipe_id))
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
 
@@ -342,7 +358,7 @@ defmodule Mise.Planner do
   # it has no per-slot blockers.
   defp readiness_gate(week_plan) do
     slots = WeekPlansApi.slots(week_plan)
-    readiness = WeekPlansApi.readiness_blockers(slots)
+    readiness = WeekPlansApi.readiness_blockers(week_plan)
 
     cond do
       slots == [] ->
@@ -352,7 +368,12 @@ defmodule Mise.Planner do
         :ok
 
       true ->
-        {:error, {:blocked, Enum.map(readiness, fn {slot, reason} -> {:slot, slot, reason} end)}}
+        {:error,
+         {:blocked,
+          Enum.map(readiness, fn
+            {%Mise.WeekPlans.Slot{} = slot, reason} -> {:slot, slot, reason}
+            {%Mise.WeekPlans.PrepSession{} = prep, reason} -> {:prep, prep, reason}
+          end)}}
     end
   end
 

@@ -15,6 +15,9 @@ defmodule Mise.WeekPlans.InternalApi do
   def slots(week_plan), do: WeekPlans.list_slots(week_plan)
   def get_slot(id), do: WeekPlans.get_slot(id)
 
+  @doc "Batch-prep producers for a plan."
+  def prep_sessions(week_plan), do: WeekPlans.list_prep_sessions(week_plan)
+
   @doc "Attaches a recipe to a slot and marks it `planned`."
   def assign_recipe(slot, recipe_id), do: WeekPlans.assign_recipe(slot, recipe_id)
 
@@ -26,10 +29,11 @@ defmodule Mise.WeekPlans.InternalApi do
 
   The planner owns selection; this context owns slot validation and writes. The
   plan id scopes the write: an update for a slot outside the plan is rejected
-  rather than silently applied.
+  rather than silently applied. Prep sessions are inserted first and slot
+  updates may reference them with `:prep_session_ref`.
   """
-  def apply_plan(week_plan_id, slot_updates),
-    do: WeekPlans.apply_plan(week_plan_id, slot_updates)
+  def apply_plan(week_plan_id, slot_updates, prep_sessions \\ [], prep_deletions \\ []),
+    do: WeekPlans.apply_plan(week_plan_id, slot_updates, prep_sessions, prep_deletions)
 
   @doc """
   Slot-completeness problems as `{slot, reason}` pairs.

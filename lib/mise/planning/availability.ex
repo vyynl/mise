@@ -2,8 +2,8 @@ defmodule Mise.Planning.Availability do
   @moduledoc """
   Per-weekday meal availability, stored as a JSON object in a text column.
 
-  Shape: `%{"mon" => ["breakfast", "lunch", "dinner"], ...}` with all seven
-  weekday keys present. Meal values are validated against
+  Shape: `%{"sun" => ["breakfast", "lunch", "dinner"], ...}` with all seven
+  weekday keys present in Sunday-first order. Meal values are validated against
   `Mise.Week.slot_type_strings/0` and re-ordered canonically.
 
   The default is breakfast/lunch/dinner only. Snack planning is opt-in per

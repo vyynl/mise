@@ -172,7 +172,7 @@ defmodule MiseWeb.PlanningLive do
         <.section_card
           class={@section != "availability" && "hidden"}
           title="Availability"
-          subtitle="Which meals do you normally eat at home, and how long may cooking take?"
+          subtitle="Which meals do you normally eat at home, and how much hands-on cooking time is realistic?"
         >
           <p class="mb-3 text-sm muted">
             Snacks are off by default. Check a weekday's Snacks box to let the
@@ -185,7 +185,7 @@ defmodule MiseWeb.PlanningLive do
                 <tr>
                   <th scope="col">Day</th>
                   <th :for={slot <- Week.slot_types()} scope="col">{Week.slot_label(slot)}</th>
-                  <th scope="col">Cook minutes</th>
+                  <th scope="col">Active cook minutes</th>
                 </tr>
               </thead>
               <tbody>
@@ -207,7 +207,7 @@ defmodule MiseWeb.PlanningLive do
                       min="0"
                       max="600"
                       step="5"
-                      aria-label={"#{Week.day_long_label(day)} cooking minutes"}
+                      aria-label={"#{Week.day_long_label(day)} active cooking minutes"}
                       class="input input-bordered input-sm w-24"
                       name={"time_budget[#{day}]"}
                       value={Map.get(@form.time_budget_minutes, day)}
