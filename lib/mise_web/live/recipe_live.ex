@@ -210,7 +210,7 @@ defmodule MiseWeb.RecipeLive do
           <img src={@recipe.image_url} alt={@recipe.title} class="max-h-96 w-full object-cover" />
         </section>
 
-        <.section_card title="Ingredients" subtitle="#{length(@ingredients)} lines">
+        <.section_card title="Ingredients" subtitle={"#{length(@ingredients)} lines"}>
           <ul class="divide-y divide-base-200">
             <li :for={line <- @ingredients} class="flex items-center justify-between gap-3 py-2">
               <span>{line.raw_text}</span>

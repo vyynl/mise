@@ -58,6 +58,8 @@ defmodule MiseWeb.RecipesLiveTest do
 
     {:ok, view, html} = live(conn, ~p"/recipes/#{recipe.id}")
     assert html =~ "Old Name"
+    assert html =~ "0 lines"
+    refute html =~ "length(@ingredients)"
 
     view
     |> form(
