@@ -32,7 +32,36 @@ defmodule MiseWeb.IngredientsLiveTest do
     ingredient = Ingredients.get_by_name("red onion")
     assert ingredient.default_unit == "each"
     assert ingredient.is_perishable
+    assert ingredient.waste_tracked
     assert ingredient.source == :manual
+  end
+
+  test "can mark an ingredient as a pantry staple", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, ingredient} =
+      Ingredients.create_ingredient(%{
+        canonical_name: "Garlic",
+        category: :produce,
+        default_unit: "clove",
+        default_grams_per_unit: 3
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    view |> render_click("edit", %{"id" => ingredient.id})
+
+    render_submit(view, "update", %{
+      "ingredient" => %{
+        "canonical_name" => "Garlic",
+        "category" => "produce",
+        "default_unit" => "clove",
+        "default_grams_per_unit" => "3",
+        "is_perishable" => "true"
+      }
+    })
+
+    refute Ingredients.get_ingredient(ingredient.id).waste_tracked
   end
 
   test "shows validation errors without crashing", %{conn: conn} do

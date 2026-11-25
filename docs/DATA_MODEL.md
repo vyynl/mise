@@ -20,7 +20,8 @@ text). See `priv/repo/migrations/` for the authoritative definitions.
 | `canonical_name`, `name_key` (unique) | `name_key` is the normalized matching key; the display name is preserved. |
 | `aliases` | JSON array of matching hints. |
 | `category` | `produce`, `meat`, `cold`, `freezer`, `dry_goods`, `health_beauty`, `drinks`, `snacks`, `spices`, `baking`, `misc`. |
-| `is_perishable` | Drives waste math; inferred for imported stubs. |
+| `is_perishable` | Physical perishability; inferred for imported stubs. |
+| `waste_tracked` | Household planning policy. Defaults true; when false, leftover purchase units of this ingredient are ignored by the waste audit (pantry staples such as garlic). |
 | `kcal`, `protein_g`, `carbs_g`, `fat_g` | Per 100g. Nullable — `nil` means unknown, not zero. |
 | `density_g_per_ml` | Optional, for ml → grams conversion. |
 | `source` | `off`, `usda`, `manual`, `generic_pending_review`, `manual_over_off`. |

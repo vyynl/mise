@@ -6,6 +6,11 @@ defmodule Mise.Ingredients.Ingredient do
   ingredients with real rows, but they are **zeroed for planner math** — see
   `planner_macros/1`. Ingredients created on demand by the recipe importer are
   marked `:generic_pending_review` until a human confirms them.
+
+  `is_perishable` describes the ingredient. `waste_tracked` is the household's
+  planning policy: when false, leftover purchase units of this ingredient are
+  not a blocking waste row (garlic, pantry staples). It defaults to true so
+  existing behavior is unchanged until someone opts out.
   """
 
   use Ecto.Schema
@@ -34,6 +39,7 @@ defmodule Mise.Ingredients.Ingredient do
     field :aliases, AliasList, default: []
     field :category, Ecto.Enum, values: @categories
     field :is_perishable, :boolean, default: false
+    field :waste_tracked, :boolean, default: true
     field :kcal, :decimal
     field :protein_g, :decimal
     field :carbs_g, :decimal
@@ -54,6 +60,7 @@ defmodule Mise.Ingredients.Ingredient do
       :aliases,
       :category,
       :is_perishable,
+      :waste_tracked,
       :kcal,
       :protein_g,
       :carbs_g,

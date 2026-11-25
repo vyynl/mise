@@ -95,6 +95,32 @@ defmodule Mise.Planner.WasteTest do
       assert audit.waste_g == 0
     end
 
+    test "an untracked pantry staple does not block approval", %{
+      user: user,
+      plan: plan
+    } do
+      ingredient = PlannerFixtures.catalog_ingredient("onion")
+      {:ok, ingredient} = Mise.Ingredients.update_ingredient(ingredient, %{waste_tracked: false})
+
+      recipe = recipe_fixture(user, %{servings: 1}, ["75 g onion"])
+      slot = producer_slot(plan, user, recipe)
+      %{recipes: recipes, ingredients: ingredients} = audit_context(recipe)
+
+      audit = Waste.audit([slot], recipes: recipes, ingredients: ingredients)
+
+      assert audit.entries == []
+      assert audit.blocking == []
+      assert audit.waste_g == 0
+
+      {:ok, _ingredient} =
+        Mise.Ingredients.update_ingredient(ingredient, %{waste_tracked: true})
+
+      %{recipes: recipes, ingredients: ingredients} = audit_context(recipe)
+      audit = Waste.audit([slot], recipes: recipes, ingredients: ingredients)
+
+      assert [%Waste.Entry{kind: :perishable_partial}] = audit.blocking
+    end
+
     test "neutralises a nutrition-shaped ingredient name in the panel", %{
       user: user,
       plan: plan

@@ -14,6 +14,7 @@ defmodule Mise.IngredientsTest do
 
       assert ingredient.name_key == "onion"
       assert ingredient.is_perishable
+      assert ingredient.waste_tracked
       assert ingredient.source == :manual
       assert ingredient.aliases == []
     end

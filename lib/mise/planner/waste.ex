@@ -19,7 +19,8 @@ defmodule Mise.Planner.Waste do
 
   A positive waste is a `:perishable_partial` entry: the plan uses a fraction of
   a purchase unit. This is the "half onion" failure. Non-perishables are ignored
-  because they keep.
+  because they keep, and an ingredient with `waste_tracked: false` is ignored
+  because the household treats it as a pantry staple (garlic, for example).
 
   A perishable line whose grams or purchase unit is unknown becomes an
   `:unknown_quantity` warning. It never guesses a weight and does not block
@@ -338,7 +339,7 @@ defmodule Mise.Planner.Waste do
 
   defp add_line(%{ingredient: ingredient} = line, batch_size, reqs, unknown) do
     cond do
-      not ingredient.is_perishable ->
+      not ingredient.is_perishable or not ingredient.waste_tracked ->
         {reqs, unknown}
 
       is_nil(line.grams) ->

@@ -110,7 +110,16 @@ Prep sessions are never written by a model. Proposals are still
 propose → preview → apply, and approval still passes `Planner.approve/2` and the
 waste panel.
 
-### 6. Safety boundary
+### 6. Pantry-staple waste policy
+
+`ingredients.waste_tracked` defaults to true and is independent of
+`is_perishable`. Turning it off means leftover purchase units of that
+ingredient are not a waste-panel row and never block approval. Garlic is the
+canonical example: a household that always keeps garlic should not fail a plan
+for leaving some in the pantry. Shopping still includes the ingredient; only
+the waste gate changes.
+
+### 7. Safety boundary
 
 Active/elapsed minutes, prep labels and portion counts are not nutrition data.
 No calories, macros, targets or assumed values are added to the plan, prep,

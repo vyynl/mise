@@ -241,6 +241,7 @@ defmodule MiseWeb.IngredientsLive do
                 <th scope="col">Category</th>
                 <th scope="col">Purchase unit</th>
                 <th scope="col">Grams / unit</th>
+                <th scope="col">Waste</th>
                 <th scope="col">Nutrition</th>
                 <th scope="col"><span class="sr-only">Actions</span></th>
               </tr>
@@ -254,6 +255,11 @@ defmodule MiseWeb.IngredientsLive do
                 <td>{category_label(ingredient.category)}</td>
                 <td>{ingredient.default_unit || "—"}</td>
                 <td>{grams_per_unit(ingredient)}</td>
+                <td>
+                  <.badge tone={if ingredient.waste_tracked, do: :muted, else: :success}>
+                    {if ingredient.waste_tracked, do: "tracked", else: "staple"}
+                  </.badge>
+                </td>
                 <td class="max-w-48 text-xs">{macros_summary(ingredient, @show_nutrition)}</td>
                 <td class="text-right">
                   <button
@@ -394,6 +400,21 @@ defmodule MiseWeb.IngredientsLive do
       />
       <span class="label-text">Perishable</span>
     </label>
+    <label class="label cursor-pointer justify-start gap-2">
+      <input
+        type="checkbox"
+        name="ingredient[waste_tracked]"
+        value="true"
+        checked={is_nil(@ingredient) or @ingredient.waste_tracked}
+        class="checkbox"
+      />
+      <span class="label-text">
+        Count as planning waste
+        <span class="block text-xs muted">
+          Turn off for pantry staples like garlic; leftovers stop blocking approval.
+        </span>
+      </span>
+    </label>
     <%= if @show_nutrition do %>
       <label class="form-control">
         <span class="label-text">kcal / 100g</span>
@@ -465,6 +486,7 @@ defmodule MiseWeb.IngredientsLive do
       canonical_name: params["canonical_name"],
       category: params["category"],
       is_perishable: params["is_perishable"] == "true",
+      waste_tracked: params["waste_tracked"] == "true",
       default_unit: blank_to_nil(params["default_unit"]),
       default_grams_per_unit: decimal(params["default_grams_per_unit"])
     }

@@ -174,13 +174,14 @@ audit (`Selection.attempts == 2`).
 
 | Kind | Blocking? | Meaning |
 |---|---|---|
-| `:perishable_partial` | yes | The plan uses a fraction of a purchase unit. |
+| `:perishable_partial` | yes | The plan uses a fraction of a purchase unit. Skipped when the ingredient is not perishable or has `waste_tracked: false`. |
 | `:batch_surplus` | yes | Cooked portions (including prep capacity) exceed eaters and no leftover claims them. |
 | `:overbooked_leftovers` | yes | Eaters claim more portions than the batch or prep session cooks. |
 | `:unknown_quantity` | no | A perishable line has no grams or purchase unit; weight unknown. |
 
 The adversarial cases are tests: a half onion, a quarter cabbage, a partly used
-herb bunch, and batch surplus without a leftover consumer.
+herb bunch, and batch surplus without a leftover consumer. The half onion still
+blocks; a pantry staple with `waste_tracked: false` (garlic) does not.
 
 ### Fingerprints and acknowledgements
 
