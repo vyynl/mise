@@ -5,7 +5,7 @@ defmodule Mise.PlanningTest do
   import Mise.PlanningFixtures
 
   alias Mise.Planning
-  alias Mise.Planning.{Availability, CuisineCaps, Profile, TimeBudgets}
+  alias Mise.Planning.{Availability, CuisineCaps, FallbackMeal, Profile, TimeBudgets}
   alias Mise.Week
 
   setup do
@@ -25,7 +25,7 @@ defmodule Mise.PlanningTest do
       assert profile.time_budget_minutes == TimeBudgets.default()
 
       tunables = Planning.variety_tunables(profile)
-      assert Enum.sort(Map.keys(tunables)) == [:breakfast, :dinner, :lunch]
+      assert Enum.sort(Map.keys(tunables)) == [:breakfast, :dinner, :lunch, :snack]
       assert tunables.dinner.non_repeat_window_days == 7
       assert tunables.dinner.protein_variety_min == 2
       assert tunables.dinner.batch_ok
@@ -453,6 +453,91 @@ defmodule Mise.PlanningTest do
         )
 
       assert Planning.renderable_statement(profile, statement) == ""
+    end
+  end
+
+  describe "assumed meals" do
+    test "one row per meal type, decimals, and completeness", %{user: user} do
+      profile = profile_fixture(user)
+
+      assert {:ok, row} =
+               Planning.upsert_fallback_meal(profile, :breakfast, %{
+                 name: "Protein shake",
+                 kcal: "255",
+                 protein_g: "35",
+                 carbs_g: "12",
+                 fat_g: "7",
+                 enabled: true
+               })
+
+      assert Decimal.equal?(row.kcal, Decimal.new("255"))
+      assert Decimal.equal?(row.protein_g, Decimal.new("35"))
+
+      assert {:ok, updated} =
+               Planning.upsert_fallback_meal(profile, :breakfast, %{
+                 name: "Bigger shake",
+                 kcal: "300",
+                 protein_g: "40",
+                 carbs_g: "10",
+                 fat_g: "8",
+                 enabled: true
+               })
+
+      assert updated.id == row.id
+      assert updated.name == "Bigger shake"
+      assert map_size(Planning.fallback_meals(profile)) == 4
+      assert map_size(Planning.complete_fallback_meals(profile)) == 1
+    end
+
+    test "disabled or incomplete rows do not contribute", %{user: user} do
+      profile = profile_fixture(user)
+
+      {:ok, _row} =
+        Planning.upsert_fallback_meal(profile, :breakfast, %{
+          name: "Shake",
+          kcal: "255",
+          protein_g: "35",
+          carbs_g: "12",
+          fat_g: "7",
+          enabled: false
+        })
+
+      {:ok, _row} =
+        Planning.upsert_fallback_meal(profile, :lunch, %{name: "Soup", enabled: true})
+
+      assert Planning.complete_fallback_meals(profile) == %{}
+    end
+
+    test "blank numeric fields store nil, not zero", %{user: user} do
+      profile = profile_fixture(user)
+
+      {:ok, row} =
+        Planning.upsert_fallback_meal(profile, :dinner, %{
+          name: "Usual dinner",
+          kcal: "",
+          protein_g: "",
+          carbs_g: "",
+          fat_g: "",
+          enabled: true
+        })
+
+      assert is_nil(row.kcal)
+      refute FallbackMeal.complete?(row)
+    end
+
+    test "default availability leaves snack planning off", %{user: user} do
+      profile = profile_fixture(user)
+
+      refute Planning.available?(profile, ~D[2026-11-23], :snack)
+
+      {:ok, updated} =
+        Planning.update_profile(profile, %{
+          availability:
+            Availability.default()
+            |> Map.put("mon", ["breakfast", "lunch", "dinner", "snack"])
+        })
+
+      assert Planning.available?(updated, ~D[2026-11-23], :snack)
     end
   end
 end

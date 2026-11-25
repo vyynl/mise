@@ -24,6 +24,68 @@ defmodule MiseWeb.PlanLiveTest do
     :ok
   end
 
+  describe "plan next week" do
+    test "configuring the panel writes nothing; generate proposes; apply writes", %{conn: conn} do
+      seed_ingredients()
+      user = user_fixture()
+      profile_fixture(user)
+      _recipe = recipe_fixture(user, %{title: "Onion", servings: 1}, ["75 g onion"])
+
+      this_week = Mise.Week.monday(Date.utc_today())
+      plan = week_plan_fixture(%{week_start_date: this_week})
+      slot_fixture(plan, user, %{date: this_week, slot_type: :dinner})
+      next_week = Date.add(this_week, 7)
+      conn = log_in(conn, user)
+
+      {:ok, view, html} = live(conn, ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
+      assert html =~ "Plan Next Week"
+
+      # Toggling configuration is ephemeral: no next-week plan exists.
+      render_click(view, "panel_toggle_meal", %{"day" => "mon", "meal" => "breakfast"})
+      assert WeekPlans.get_week_plan_by_week_start(next_week) == nil
+
+      html = render_click(view, "generate_next_week")
+      assert html =~ "Proposal for next week"
+
+      next_plan = WeekPlans.get_week_plan_by_week_start(next_week)
+      assert next_plan
+      assert next_plan.approved_at == nil
+
+      # Unchecking Monday breakfast must not leave a default breakfast slot.
+      monday = Mise.Week.date_for(next_week, "mon")
+
+      refute Enum.any?(WeekPlans.list_slots(next_plan), fn slot ->
+               slot.date == monday and slot.slot_type == :breakfast
+             end)
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               render_click(view, "apply_next_proposal")
+
+      assert to == ~p"/plans/#{Date.to_iso8601(next_week)}"
+
+      applied = WeekPlans.get_week_plan(next_plan.id)
+      refute WeekPlans.approved?(applied)
+    end
+
+    test "changing the panel clears a pending next-week proposal", %{conn: conn} do
+      seed_ingredients()
+      user = user_fixture()
+      profile_fixture(user)
+      _recipe = recipe_fixture(user, %{title: "Onion", servings: 1}, ["75 g onion"])
+
+      this_week = Mise.Week.monday(Date.utc_today())
+      plan = week_plan_fixture(%{week_start_date: this_week})
+      slot_fixture(plan, user, %{date: this_week, slot_type: :dinner})
+      conn = log_in(conn, user)
+
+      {:ok, view, _html} = live(conn, ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
+      assert render_click(view, "generate_next_week") =~ "Proposal for next week"
+
+      html = render_click(view, "panel_toggle_meal", %{"day" => "tue", "meal" => "lunch"})
+      refute html =~ "Proposal for next week"
+    end
+  end
+
   describe "planning" do
     test "proposes and applies a plan, then blocks approval on the waste row", %{conn: conn} do
       {user, plan} = planned_week(%{servings: 1}, ["75 g onion"])
@@ -31,10 +93,10 @@ defmodule MiseWeb.PlanLiveTest do
 
       {:ok, view, html} = live(conn, ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
       assert html =~ "Plan this week"
-      assert html =~ "This plan is a draft"
+      assert html =~ "Approval blocked"
 
       html = render_click(view, "propose_plan")
-      assert html =~ "Proposed selection"
+      assert html =~ "cook event(s)"
       assert html =~ "Onion"
 
       html = render_click(view, "apply_proposal")
@@ -111,7 +173,7 @@ defmodule MiseWeb.PlanLiveTest do
       {:ok, view, html} =
         live(log_in(conn, user), ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
 
-      assert html =~ "Slots still needing detail"
+      assert html =~ "still need detail"
 
       html = render_click(view, "approve_plan")
       assert html =~ "Approval is blocked"

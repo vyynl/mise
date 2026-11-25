@@ -55,6 +55,13 @@ filter is unchanged.
 
 ## Selection (`Mise.Planner.Solver`)
 
+### Slot types
+
+Breakfast, lunch and dinner are always available. `:snack` is an optional fourth
+type after dinner; it exists only when a profile's availability opts in for that
+weekday. Selection, leftovers, batch math, readiness, waste, shopping and
+narrative are generic over `Week.slot_types/0`.
+
 ### Cook events
 
 Open `planned` slots are grouped by `(date, slot_type, leftover_preference)` so
@@ -71,7 +78,9 @@ A group that feeds an existing leftover slot must cook.
 
 ### Hard constraints
 
-- Slot role compatibility (`Recipe.slot_roles/1`).
+- **Meal tags.** `Recipe.slot_compatible?/2` checks the slot type's meal tag
+  (`meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`). A recipe with
+  no tags is never auto-planned. `role` still drives pairings and presentation.
 - The cook's skill and the weekday time budget. An existing `cook_user_id` is
   respected; without one the solver picks an eater with a profile, preferring
   higher skill.
@@ -85,6 +94,25 @@ Protein variety is a score term: the solver minimizes the shortfall against
 `protein_variety_min` (clamped to the number of planned slots) and then rewards
 distinct proteins. It is not yet a blocking gate; a single-dinner week would
 otherwise be impossible by construction.
+
+### Assumed intake
+
+When `Planning.macro_targets/1` returns `{:ok, target}`, the day's intake counts
+planned/eaten recipe macros plus the profile's enabled, complete assumed meals:
+
+```
+intake = eaten recipe macros
+       + fallback for breakfast/lunch/dinner with no planned/eaten meal
+       + the snacks fallback when no snack is planned/eaten
+```
+
+A planned or leftover meal suppresses its fallback as soon as a recipe is
+assigned. A planned snack replaces the snacks buffer for that day. The target is
+unchanged. `Mise.Planner.AssumedIntake.for_day/2` is the pure helper; goals-off
+profiles are unaffected. Values are never rendered in the plan grid, shopping,
+chat or public views; only the owner's planning settings and dashboard show
+them, and only when `show_nutrition` is true. See
+[ADR 0014](ADRs/0014-assumed-intake-and-meal-tags.md).
 
 ### Objective
 
@@ -206,6 +234,7 @@ editing becomes real.
 | Waste panel | `Planner.audit/1` rows; blocking rows have a reason form that calls `Planner.acknowledge_waste/4`; unknown quantities are warnings. |
 | Approval | Disabled while either gate is non-empty. *Unapprove* clears the state. |
 | Week summary | `Narrative.render/2` with the fresh viewer's `show_nutrition`; on demand, not in mount. |
+| Plan Next Week | Ephemeral per-week configuration (meals per weekday, eaters, cooks, batch, leftovers, time/repeat knobs). Generate ensures the selected slots and asks `Planner.propose/2`; Apply writes the selection. No approval is implied. |
 
 Every write handler re-authorizes through `MiseWeb.LiveAuth`, and the page
 subscribes to the viewer's planning flag channel. A `show_nutrition` change
@@ -252,6 +281,8 @@ nutrition language.
 - Discovered recipes must be imported before they can be selected.
 - Soup-per-month is counted within the current week until planner history is
   queryable. Protein-variety shortfall is a score term, not an approval gate.
+- Assumed intake and snack slots are planner inputs only; they do not relax the
+  waste or readiness gates.
 - Macro targets guide selection but are not an approval blocker; waste and slot
   readiness are.
 - A multi-dish meal (entree plus side) is not yet represented as one group; the

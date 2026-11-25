@@ -6,6 +6,9 @@ defmodule Mise.Planning.Availability do
   weekday keys present. Meal values are validated against
   `Mise.Week.slot_type_strings/0` and re-ordered canonically.
 
+  The default is breakfast/lunch/dinner only. Snack planning is opt-in per
+  weekday: `snacks` only appears once the user checks that column.
+
   Unknown weekdays and unknown meals are rejected rather than dropped: a typo
   must fail loudly instead of silently removing a meal from the plan. `nil`
   casts to `nil` (not to the default) so `validate_required/2` can fire.
@@ -14,6 +17,8 @@ defmodule Mise.Planning.Availability do
   use Ecto.Type
 
   alias Mise.Week
+
+  @default_meals ~w(breakfast lunch dinner)
 
   @impl true
   def type, do: :string
@@ -51,10 +56,14 @@ defmodule Mise.Planning.Availability do
 
   def dump(_), do: :error
 
-  @doc "Every weekday accepts every meal until the user narrows it."
+  @doc """
+  The default: breakfast, lunch and dinner on every weekday.
+
+  Snacks are deliberately absent so enabling snack planning is an explicit,
+  per-weekday choice.
+  """
   def default do
-    meals = Week.slot_type_strings()
-    Map.new(Week.days(), fn day -> {day, meals} end)
+    Map.new(Week.days(), fn day -> {day, @default_meals} end)
   end
 
   @doc "Meals a user eats on the given weekday key."

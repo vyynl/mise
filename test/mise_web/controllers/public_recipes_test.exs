@@ -40,6 +40,9 @@ defmodule MiseWeb.PublicRecipesTest do
     assert html =~ "https://schema.org"
     assert html =~ "2 cups rice"
     assert html =~ "Soak the rice."
+    assert html =~ "Browse recipes"
+    assert html =~ "a household kitchen notebook"
+    refute html =~ "Shopping list"
   end
 
   test "every recipe has a public URL, even when unlisted", %{

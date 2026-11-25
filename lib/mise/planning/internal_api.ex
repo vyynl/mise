@@ -38,6 +38,14 @@ defmodule Mise.Planning.InternalApi do
   """
   def macro_targets(profile), do: Planning.macro_targets(profile)
 
+  @doc """
+  Enabled, complete assumed meals keyed by meal type.
+
+  The planner adds these to a day's intake for meal types that are not planned
+  or eaten. They are never rendered outside the owner's nutrition settings.
+  """
+  def fallback_meals(profile), do: Planning.complete_fallback_meals(profile)
+
   @doc "The stored statement struct. Not nutrition-filtered; see `current_statement_text/1`."
   def current_statement(profile), do: Planning.current_statement(profile)
 

@@ -64,11 +64,11 @@ defmodule MiseWeb.CoreComponents do
       id={@id}
       phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
       role="alert"
-      class="toast toast-top toast-end z-50"
+      class="toast toast-top toast-end top-16 z-50"
       {@rest}
     >
       <div class={[
-        "alert w-80 sm:w-96 max-w-80 sm:max-w-96 text-wrap",
+        "alert w-[calc(100vw-2rem)] max-w-96 text-wrap",
         @kind == :info && "alert-info",
         @kind == :error && "alert-error"
       ]}>
@@ -249,6 +249,8 @@ defmodule MiseWeb.CoreComponents do
           name={@name}
           class={[@class || "w-full select", @errors != [] && (@error_class || "select-error")]}
           multiple={@multiple}
+          aria-invalid={@errors != []}
+          aria-describedby={@errors != [] && "#{@id}-error"}
           {@rest}
         >
           <option :if={@prompt} value="">{@prompt}</option>
@@ -272,10 +274,12 @@ defmodule MiseWeb.CoreComponents do
             @class || "w-full textarea",
             @errors != [] && (@error_class || "textarea-error")
           ]}
+          aria-invalid={@errors != []}
+          aria-describedby={@errors != [] && "#{@id}-error"}
           {@rest}
         >{Form.normalize_value("textarea", @value)}</textarea>
       </label>
-      <.error :for={msg <- @errors}>{msg}</.error>
+      <.error :for={msg <- @errors} id={"#{@id}-error"}>{msg}</.error>
     </div>
     """
   end
@@ -295,18 +299,23 @@ defmodule MiseWeb.CoreComponents do
             @class || "w-full input",
             @errors != [] && (@error_class || "input-error")
           ]}
+          aria-invalid={@errors != []}
+          aria-describedby={@errors != [] && "#{@id}-error"}
           {@rest}
         />
       </label>
-      <.error :for={msg <- @errors}>{msg}</.error>
+      <.error :for={msg <- @errors} id={"#{@id}-error"}>{msg}</.error>
     </div>
     """
   end
 
   # Helper used by inputs to generate form errors
+  attr :id, :string, default: nil
+  slot :inner_block, required: true
+
   defp error(assigns) do
     ~H"""
-    <p class="mt-1.5 flex gap-2 items-center text-sm text-error">
+    <p id={@id} class="mt-1.5 flex gap-2 items-center text-sm text-error">
       <.icon name="hero-exclamation-circle" class="size-5" />
       {render_slot(@inner_block)}
     </p>
@@ -450,6 +459,282 @@ defmodule MiseWeb.CoreComponents do
   def icon(%{name: "hero-" <> _} = assigns) do
     ~H"""
     <span class={[@name, @class]} />
+    """
+  end
+
+  @doc """
+  Page title block. Every signed-in page renders exactly one `h1` through this
+  component (or an equivalent single heading).
+
+  ## Examples
+
+      <.page_header>
+        Recipes
+        <:subtitle>Everything the household cooks.</:subtitle>
+        <:actions><.button navigate={~p"/recipes/new"}>New recipe</.button></:actions>
+      </.page_header>
+  """
+  attr :class, :any, default: nil
+  attr :rest, :global
+  slot :inner_block, required: true
+  slot :subtitle
+  slot :meta
+  slot :actions
+
+  def page_header(assigns) do
+    ~H"""
+    <header class={["flex flex-wrap items-end justify-between gap-3", @class]} {@rest}>
+      <div class="min-w-0 space-y-1">
+        <h1 class="display-lg">{render_slot(@inner_block)}</h1>
+        <p :if={@subtitle != []} class="max-w-reading text-sm muted">
+          {render_slot(@subtitle)}
+        </p>
+        <div :if={@meta != []} class="flex flex-wrap items-center gap-2 text-xs muted">
+          {render_slot(@meta)}
+        </div>
+      </div>
+      <div :if={@actions != []} class="flex flex-wrap items-center gap-2">
+        {render_slot(@actions)}
+      </div>
+    </header>
+    """
+  end
+
+  @doc "An index-card section with an optional title and actions."
+  attr :id, :string, default: nil
+  attr :title, :string, default: nil
+  attr :subtitle, :string, default: nil
+  attr :class, :any, default: nil
+  attr :rest, :global
+  slot :actions
+  slot :inner_block, required: true
+
+  def section_card(assigns) do
+    ~H"""
+    <section id={@id} class={["index-card p-4 sm:p-5", @class]} {@rest}>
+      <div
+        :if={@title || @actions != []}
+        class="mb-3 flex flex-wrap items-start justify-between gap-2"
+      >
+        <div class="min-w-0">
+          <h2 :if={@title} class="font-display text-lg font-semibold">{@title}</h2>
+          <p :if={@subtitle} class="text-sm muted">{@subtitle}</p>
+        </div>
+        <div :if={@actions != []} class="flex flex-wrap items-center gap-2">
+          {render_slot(@actions)}
+        </div>
+      </div>
+      {render_slot(@inner_block)}
+    </section>
+    """
+  end
+
+  @doc "A calm empty state with an optional action."
+  attr :icon, :string, default: "hero-sparkles"
+  attr :title, :string, required: true
+  attr :class, :any, default: nil
+  slot :inner_block
+  slot :action
+
+  def empty_state(assigns) do
+    ~H"""
+    <div class={["flex flex-col items-center gap-3 px-4 py-10 text-center", @class]}>
+      <span class="grid size-12 place-items-center rounded-full bg-base-200 text-base-content/60">
+        <.icon name={@icon} class="size-6" />
+      </span>
+      <div class="space-y-1">
+        <p class="font-display text-lg font-semibold">{@title}</p>
+        <div :if={@inner_block != []} class="text-sm muted">{render_slot(@inner_block)}</div>
+      </div>
+      <div :if={@action != []}>{render_slot(@action)}</div>
+    </div>
+    """
+  end
+
+  @doc "A horizontal filter/action toolbar."
+  attr :label, :string, default: "Filters"
+  attr :class, :any, default: nil
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  def toolbar(assigns) do
+    ~H"""
+    <div
+      class={["flex flex-wrap items-center gap-2", @class]}
+      role="group"
+      aria-label={@label}
+      {@rest}
+    >
+      {render_slot(@inner_block)}
+    </div>
+    """
+  end
+
+  @doc "A small status badge."
+  attr :tone, :atom,
+    default: :neutral,
+    values: [:neutral, :primary, :success, :warning, :info, :muted]
+
+  attr :class, :any, default: nil
+  slot :inner_block, required: true
+
+  def badge(assigns) do
+    ~H"""
+    <span class={["badge badge-sm whitespace-nowrap", tone_class(@tone), @class]}>
+      {render_slot(@inner_block)}
+    </span>
+    """
+  end
+
+  defp tone_class(:primary), do: "badge-primary"
+  defp tone_class(:success), do: "badge-success"
+  defp tone_class(:warning), do: "badge-warning"
+  defp tone_class(:info), do: "badge-info"
+  defp tone_class(:muted), do: "badge-ghost text-base-content/60"
+  defp tone_class(_tone), do: "badge-ghost"
+
+  @doc "A label/value statistic, used on the dashboard and plan summaries."
+  attr :label, :string, required: true
+  attr :value, :any, required: true
+  attr :hint, :string, default: nil
+  attr :tone, :atom, default: :neutral
+
+  def stat(assigns) do
+    ~H"""
+    <div class="space-y-0.5">
+      <p class="eyebrow">{@label}</p>
+      <p class={["font-display text-xl font-semibold", tone_text(@tone)]}>{@value}</p>
+      <p :if={@hint} class="text-xs muted">{@hint}</p>
+    </div>
+    """
+  end
+
+  defp tone_text(:warning), do: "text-warning"
+  defp tone_text(:success), do: "text-success"
+  defp tone_text(:primary), do: "text-primary"
+  defp tone_text(_tone), do: nil
+
+  @doc """
+  A labeled field wrapper for controls not rendered by `input/1`.
+
+  The label is programmatically associated with `for`, which must match the
+  control id.
+  """
+  attr :for, :string, required: true
+  attr :label, :string, required: true
+  attr :hint, :string, default: nil
+  attr :class, :any, default: nil
+  slot :inner_block, required: true
+
+  def field(assigns) do
+    ~H"""
+    <div class={["space-y-1", @class]}>
+      <label for={@for} class="block text-sm font-medium">{@label}</label>
+      {render_slot(@inner_block)}
+      <p :if={@hint} class="text-xs muted">{@hint}</p>
+    </div>
+    """
+  end
+
+  @doc "An explicitly labeled checkbox with helper text."
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :label, :string, required: true
+  attr :checked, :boolean, default: false
+  attr :value, :string, default: "true"
+  attr :hint, :string, default: nil
+  attr :rest, :global, include: ~w(disabled required phx-change phx-click)
+
+  def checkbox_field(assigns) do
+    ~H"""
+    <div class="space-y-1">
+      <!-- The hidden false value must come first: the checkbox's "true" then
+           wins the last-value merge when it is checked. -->
+      <input :if={@value == "true"} type="hidden" name={@name} value="false" />
+      <label
+        for={@id}
+        class="flex min-h-11 cursor-pointer items-center gap-3 rounded-field px-1 py-1.5 hover:bg-base-200"
+      >
+        <input
+          type="checkbox"
+          id={@id}
+          name={@name}
+          value={@value}
+          checked={@checked}
+          class="checkbox checkbox-sm"
+          {@rest}
+        />
+        <span class="min-w-0 text-sm font-medium">{@label}</span>
+      </label>
+      <p :if={@hint} class="pl-9 text-xs muted">{@hint}</p>
+    </div>
+    """
+  end
+
+  @doc "A modal drawer. Open it with `open_drawer/2` and close with `close_drawer/2`."
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :class, :any, default: nil
+  slot :inner_block, required: true
+  slot :footer
+
+  def drawer(assigns) do
+    ~H"""
+    <dialog id={@id} class="modal" aria-labelledby={"#{@id}-title"}>
+      <div class={["modal-box max-h-[85dvh] w-[min(38rem,94vw)] p-0", @class]}>
+        <div class="flex items-center justify-between gap-3 border-b border-base-300 px-5 py-3">
+          <h2 id={"#{@id}-title"} class="font-display text-lg font-semibold">{@title}</h2>
+          <button
+            type="button"
+            class="btn btn-ghost btn-circle btn-sm"
+            phx-click={close_drawer(@id)}
+            aria-label="Close"
+          >
+            <.icon name="hero-x-mark" class="size-5" />
+          </button>
+        </div>
+        <div class="max-h-[70dvh] overflow-y-auto p-5">{render_slot(@inner_block)}</div>
+        <div :if={@footer != []} class="border-t border-base-300 px-5 py-3">
+          {render_slot(@footer)}
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button aria-label="Close">close</button>
+      </form>
+    </dialog>
+    """
+  end
+
+  @doc """
+  Opens a `<dialog>` drawer modally in the next frame (no server round-trip).
+
+  Phoenix's `JS.show/2` does not call `showModal/0`, so a tiny client bridge
+  does it. This keeps the backdrop, focus trap and Escape behavior native.
+  """
+  def open_drawer(id) when is_binary(id), do: open_drawer(%JS{}, id)
+
+  def open_drawer(js, id) do
+    JS.dispatch(js, "phx:open-dialog", detail: %{id: id})
+  end
+
+  def close_drawer(id) when is_binary(id), do: close_drawer(%JS{}, id)
+  def close_drawer(js, id), do: JS.dispatch(js, "phx:close-dialog", detail: %{id: id})
+
+  @doc """
+  A button that asks before acting. `data-confirm` is handled by LiveView for
+  `phx-click` and by phoenix_html for form submissions.
+  """
+  attr :message, :string, required: true
+  attr :class, :any, default: "btn btn-error btn-sm"
+  attr :type, :string, default: "button"
+  attr :rest, :global, include: ~w(name value phx-click disabled)
+  slot :inner_block, required: true
+
+  def confirm(assigns) do
+    ~H"""
+    <button type={@type} data-confirm={@message} class={@class} {@rest}>
+      {render_slot(@inner_block)}
+    </button>
     """
   end
 

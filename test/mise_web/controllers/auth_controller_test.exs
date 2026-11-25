@@ -56,7 +56,7 @@ defmodule MiseWeb.AuthControllerTest do
       assert redirected_to(conn) == "/"
 
       conn = get(recycle(conn), "/")
-      assert html_response(conn, 200) =~ "Signed in as #{user.display_name}"
+      assert html_response(conn, 200) =~ user.display_name
     end
 
     test "rejects an invalid code without revealing whether the email exists", %{conn: conn} do

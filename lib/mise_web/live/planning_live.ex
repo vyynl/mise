@@ -19,7 +19,7 @@ defmodule MiseWeb.PlanningLive do
 
   alias Mise.Accounts
   alias Mise.Planning
-  alias Mise.Planning.{CuisineCaps, Profile, TimeBudgets, VarietyTunables}
+  alias Mise.Planning.{CuisineCaps, FallbackMeal, Profile, TimeBudgets, VarietyTunables}
   alias Mise.Week
 
   on_mount {MiseWeb.Auth, :require_authenticated}
@@ -29,6 +29,9 @@ defmodule MiseWeb.PlanningLive do
     socket =
       socket
       |> assign(:page_title, "Planning profile")
+      |> assign(:active, :planning)
+      |> assign(:section, "cooking")
+      |> assign(:fallbacks, default_fallbacks())
       |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
       |> assign(:errors, [])
       |> assign(:draft, nil)
@@ -43,6 +46,21 @@ defmodule MiseWeb.PlanningLive do
       {:ok, load(socket)}
     else
       {:ok, socket}
+    end
+  end
+
+  @impl true
+  def handle_params(params, _uri, socket) do
+    case params["section"] do
+      section when is_binary(section) ->
+        if section in Enum.map(section_tabs(), &elem(&1, 0)) do
+          {:noreply, assign(socket, :section, section)}
+        else
+          {:noreply, socket}
+        end
+
+      _other ->
+        {:noreply, socket}
     end
   end
 
@@ -64,6 +82,21 @@ defmodule MiseWeb.PlanningLive do
     end
   end
 
+  def handle_event("section", %{"section" => section}, socket) do
+    if section in Enum.map(section_tabs(), &elem(&1, 0)) do
+      {:noreply, assign(socket, :section, section)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("save_fallback", %{"fallback" => params}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> save_fallbacks(socket, user, params)
+      {:error, _} -> unauthenticated(socket)
+    end
+  end
+
   def handle_event("compose_statement", _params, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, user} -> compose_statement(socket, user)
@@ -81,25 +114,35 @@ defmodule MiseWeb.PlanningLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
-      <header class="space-y-2">
-        <h1 class="text-2xl font-semibold">Planning profile</h1>
-        <p class="text-sm opacity-70">
+    <Layouts.app flash={@flash} current_user={@current_user} active={:planning}>
+      <.page_header>
+        Planning profile
+        <:subtitle>
           These defaults decide which meals the planner may fill and what a cook
-          can realistically make. They never change on their own; weekly
-          deviations live on the week plan.
-        </p>
-      </header>
+          can realistically make. Weekly deviations live on the week plan, never here.
+        </:subtitle>
+        <:actions>
+          <.link navigate={~p"/plans"} class="btn btn-ghost btn-sm">
+            <.icon name="hero-calendar-days" class="size-4" /> Week plans
+          </.link>
+        </:actions>
+      </.page_header>
 
-      <p :for={message <- @errors} class="text-sm text-error">{message}</p>
+      <p :for={message <- @errors} class="mt-4 rounded-field bg-error/10 p-3 text-sm text-error">
+        {message}
+      </p>
 
-      <form id="planning-profile" phx-submit="save_profile" class="space-y-4">
-        <section class="card border border-base-300 bg-base-100 p-4 space-y-3">
-          <h2 class="font-semibold">Cooking</h2>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <label class="form-control">
-              <span class="label-text">Skill level</span>
-              <select name="profile[skill_level]" class="select select-bordered">
+      <.section_tabs section={@section} />
+
+      <form id="planning-profile" phx-submit="save_profile" class="mt-4 space-y-4">
+        <.section_card class={@section != "cooking" && "hidden"} title="Cooking">
+          <div class="grid gap-4 sm:grid-cols-2">
+            <.field for="profile-skill" label="Skill level">
+              <select
+                id="profile-skill"
+                name="profile[skill_level]"
+                class="select select-bordered w-full"
+              >
                 <option
                   :for={level <- Profile.skill_range()}
                   value={level}
@@ -108,46 +151,51 @@ defmodule MiseWeb.PlanningLive do
                   {level} — {skill_label(level)}
                 </option>
               </select>
-            </label>
-            <label class="form-control">
-              <span class="label-text">Leftovers</span>
-              <select name="profile[leftover_preference]" class="select select-bordered">
-                <option
-                  value="eat_leftovers"
-                  selected={@form.leftover_preference == "eat_leftovers"}
-                >
+            </.field>
+            <.field for="profile-leftovers" label="Leftovers">
+              <select
+                id="profile-leftovers"
+                name="profile[leftover_preference]"
+                class="select select-bordered w-full"
+              >
+                <option value="eat_leftovers" selected={@form.leftover_preference == "eat_leftovers"}>
                   Happy to eat leftovers
                 </option>
                 <option value="cook_own" selected={@form.leftover_preference == "cook_own"}>
                   Prefer cooking fresh
                 </option>
               </select>
-            </label>
+            </.field>
           </div>
-        </section>
+        </.section_card>
 
-        <section class="card border border-base-300 bg-base-100 p-4 space-y-3">
-          <h2 class="font-semibold">When you eat</h2>
-          <p class="text-xs opacity-60">
-            Unchecking a meal removes it from plan generation for you. Per-week
-            changes belong on the week plan, not here.
+        <.section_card
+          class={@section != "availability" && "hidden"}
+          title="Availability"
+          subtitle="Which meals do you normally eat at home, and how long may cooking take?"
+        >
+          <p class="mb-3 text-sm muted">
+            Snacks are off by default. Check a weekday's Snacks box to let the
+            planner generate a snack slot that day.
           </p>
-          <div class="overflow-x-auto">
+          <div class="table-wrap">
             <table class="table table-sm">
+              <caption class="sr-only">Meals and cooking time by weekday</caption>
               <thead>
                 <tr>
-                  <th>Day</th>
-                  <th :for={slot <- Week.slot_types()}>{Week.slot_label(slot)}</th>
-                  <th>Minutes</th>
+                  <th scope="col">Day</th>
+                  <th :for={slot <- Week.slot_types()} scope="col">{Week.slot_label(slot)}</th>
+                  <th scope="col">Cook minutes</th>
                 </tr>
               </thead>
               <tbody>
                 <tr :for={day <- Week.days()}>
-                  <td class="font-medium">{Week.day_long_label(day)}</td>
+                  <th scope="row" class="font-medium">{Week.day_long_label(day)}</th>
                   <td :for={slot <- Week.slot_types()}>
                     <input
                       type="checkbox"
                       class="checkbox checkbox-sm"
+                      aria-label={"#{Week.day_long_label(day)} #{Week.slot_label(slot)}"}
                       name={"availability[#{day}][#{slot}]"}
                       value="true"
                       checked={slot in Map.get(@form.availability, day, [])}
@@ -159,6 +207,7 @@ defmodule MiseWeb.PlanningLive do
                       min="0"
                       max="600"
                       step="5"
+                      aria-label={"#{Week.day_long_label(day)} cooking minutes"}
                       class="input input-bordered input-sm w-24"
                       name={"time_budget[#{day}]"}
                       value={Map.get(@form.time_budget_minutes, day)}
@@ -168,199 +217,351 @@ defmodule MiseWeb.PlanningLive do
               </tbody>
             </table>
           </div>
-        </section>
+        </.section_card>
 
-        <section class="card border border-base-300 bg-base-100 p-4 space-y-4">
-          <div>
-            <h2 class="font-semibold">Variety</h2>
-            <p class="text-xs opacity-60">
-              Per meal type. Cuisine caps use the form <code>Thai: 2, Indian: 1</code>;
-              leave empty for no cap.
-            </p>
-          </div>
-          <div :for={meal_type <- VarietyTunables.meal_types()} class="space-y-2">
-            <h3 class="text-sm font-semibold">{Week.slot_label(meal_type)}</h3>
-            <div class="grid gap-3 sm:grid-cols-4">
-              <label class="form-control">
-                <span class="label-text">No repeat within (days)</span>
+        <.section_card
+          class={@section != "variety" && "hidden"}
+          title="Variety"
+          subtitle="Per meal type. Cuisine caps use Thai: 2, Indian: 1; leave empty for no cap."
+        >
+          <div
+            :for={meal_type <- VarietyTunables.meal_types()}
+            class="space-y-3 border-b border-base-200 py-3 last:border-0"
+          >
+            <h3 class="font-display text-base font-semibold">{Week.slot_label(meal_type)}</h3>
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <.field for={"tunable-#{meal_type}-repeat"} label="No repeat within (days)">
                 <input
+                  id={"tunable-#{meal_type}-repeat"}
                   type="number"
                   min="0"
                   max="30"
-                  class="input input-bordered"
+                  class="input input-bordered w-full"
                   name={"tunables[#{meal_type}][non_repeat_window_days]"}
                   value={tunable(assigns, meal_type).non_repeat_window_days}
                 />
-              </label>
-              <label class="form-control">
-                <span class="label-text">Min protein variety</span>
+              </.field>
+              <.field for={"tunable-#{meal_type}-protein"} label="Min protein variety">
                 <input
+                  id={"tunable-#{meal_type}-protein"}
                   type="number"
                   min="0"
                   max="10"
-                  class="input input-bordered"
+                  class="input input-bordered w-full"
                   name={"tunables[#{meal_type}][protein_variety_min]"}
                   value={tunable(assigns, meal_type).protein_variety_min}
                 />
-              </label>
-              <label class="form-control">
-                <span class="label-text">Max soups / month</span>
+              </.field>
+              <.field for={"tunable-#{meal_type}-soup"} label="Max soups / month">
                 <input
+                  id={"tunable-#{meal_type}-soup"}
                   type="number"
                   min="0"
                   max="31"
-                  class="input input-bordered"
+                  class="input input-bordered w-full"
                   name={"tunables[#{meal_type}][soup_max_per_month]"}
                   value={tunable(assigns, meal_type).soup_max_per_month}
                 />
-              </label>
-              <label class="form-control">
-                <span class="label-text">Cuisine caps</span>
+              </.field>
+              <.field for={"tunable-#{meal_type}-cuisine"} label="Cuisine caps">
                 <input
+                  id={"tunable-#{meal_type}-cuisine"}
                   type="text"
-                  class="input input-bordered"
+                  class="input input-bordered w-full"
                   name={"tunables[#{meal_type}][cuisine_max_per_week]"}
                   value={CuisineCaps.format(tunable(assigns, meal_type).cuisine_max_per_week)}
                 />
-              </label>
+              </.field>
             </div>
-            <label class="label cursor-pointer justify-start gap-2">
-              <input
-                type="checkbox"
-                class="checkbox checkbox-sm"
-                name={"tunables[#{meal_type}][batch_ok]"}
-                value="true"
-                checked={tunable(assigns, meal_type).batch_ok}
-              />
-              <span class="label-text">Batch cooking is fine</span>
-            </label>
+            <.checkbox_field
+              id={"tunable-#{meal_type}-batch"}
+              name={"tunables[#{meal_type}][batch_ok]"}
+              label="Batch cooking is fine"
+              checked={tunable(assigns, meal_type).batch_ok}
+            />
           </div>
-        </section>
+        </.section_card>
 
-        <section :if={@show_nutrition} class="card border border-base-300 bg-base-100 p-4 space-y-3">
-          <div>
-            <h2 class="font-semibold">Goals (optional)</h2>
-            <p class="text-xs opacity-60">
-              Used by the planner only when enabled. Targets are derived from your
-              metrics unless you set them yourself.
-            </p>
-          </div>
-          <label class="label cursor-pointer justify-start gap-2">
-            <input
-              type="checkbox"
-              class="checkbox checkbox-sm"
+        <section
+          :if={@show_nutrition}
+          class={["space-y-4", @section != "goals" && "hidden"]}
+          aria-labelledby="goals-heading"
+        >
+          <.section_card
+            title="Goals (optional)"
+            subtitle="Used by the planner only when enabled. Hidden whenever nutrition display is off."
+          >
+            <.checkbox_field
+              id="profile-goals-opt-in"
               name="profile[goals_opt_in]"
-              value="true"
+              label="Use macro targets when planning my meals"
               checked={@form.goals_opt_in}
             />
-            <span class="label-text">Use macro targets when planning my meals</span>
-          </label>
-          <div class="grid gap-3 sm:grid-cols-3">
-            <label class="form-control">
-              <span class="label-text">Goal</span>
-              <select name="profile[goal]" class="select select-bordered">
-                <option value="" selected={@form.goal in [nil, ""]}>—</option>
-                <option
-                  :for={goal <- Profile.goal_values()}
-                  value={goal}
-                  selected={to_string(goal) == to_string(@form.goal)}
-                >
-                  {goal}
-                </option>
-              </select>
-            </label>
-            <label class="form-control">
-              <span class="label-text">Sex (for the baseline estimate)</span>
-              <select name="profile[sex]" class="select select-bordered">
-                <option value="" selected={@form.sex in [nil, ""]}>—</option>
-                <option
-                  :for={sex <- Profile.sex_values()}
-                  value={sex}
-                  selected={to_string(sex) == to_string(@form.sex)}
-                >
-                  {sex}
-                </option>
-              </select>
-            </label>
-            <label class="form-control">
-              <span class="label-text">Age</span>
-              <input
-                type="number"
-                min="13"
-                max="120"
-                class="input input-bordered"
-                name="profile[age]"
-                value={@form.age}
-              />
-            </label>
-            <label class="form-control">
-              <span class="label-text">Height (cm)</span>
-              <input
-                type="number"
-                step="0.1"
-                class="input input-bordered"
-                name="profile[height_cm]"
-                value={@form.height_cm}
-              />
-            </label>
-            <label class="form-control">
-              <span class="label-text">Weight (kg)</span>
-              <input
-                type="number"
-                step="0.1"
-                class="input input-bordered"
-                name="profile[weight_kg]"
-                value={@form.weight_kg}
-              />
-            </label>
-          </div>
+            <div class="mt-4 grid gap-3 sm:grid-cols-3">
+              <.field for="profile-goal" label="Goal">
+                <select id="profile-goal" name="profile[goal]" class="select select-bordered w-full">
+                  <option value="" selected={@form.goal in [nil, ""]}>—</option>
+                  <option
+                    :for={goal <- Profile.goal_values()}
+                    value={goal}
+                    selected={to_string(goal) == to_string(@form.goal)}
+                  >
+                    {goal}
+                  </option>
+                </select>
+              </.field>
+              <.field for="profile-sex" label="Sex (for the baseline estimate)">
+                <select id="profile-sex" name="profile[sex]" class="select select-bordered w-full">
+                  <option value="" selected={@form.sex in [nil, ""]}>—</option>
+                  <option
+                    :for={sex <- Profile.sex_values()}
+                    value={sex}
+                    selected={to_string(sex) == to_string(@form.sex)}
+                  >
+                    {sex}
+                  </option>
+                </select>
+              </.field>
+              <.field for="profile-age" label="Age">
+                <input
+                  id="profile-age"
+                  type="number"
+                  min="13"
+                  max="120"
+                  class="input input-bordered w-full"
+                  name="profile[age]"
+                  value={@form.age}
+                />
+              </.field>
+              <.field for="profile-height" label="Height (cm)">
+                <input
+                  id="profile-height"
+                  type="number"
+                  step="0.1"
+                  class="input input-bordered w-full"
+                  name="profile[height_cm]"
+                  value={@form.height_cm}
+                />
+              </.field>
+              <.field for="profile-weight" label="Weight (kg)">
+                <input
+                  id="profile-weight"
+                  type="number"
+                  step="0.1"
+                  class="input input-bordered w-full"
+                  name="profile[weight_kg]"
+                  value={@form.weight_kg}
+                />
+              </.field>
+            </div>
+          </.section_card>
         </section>
 
-        <button type="submit" class="btn btn-primary">Save settings</button>
+        <section
+          :if={@section == "goals" and not @show_nutrition}
+          class="index-card p-5 text-sm muted"
+        >
+          Nutrition display is off, so goal fields are not loaded or shown here.
+          The planner still uses any goals you enabled earlier, silently.
+        </section>
+
+        <div :if={@section != "assumed"} class="action-bar flex items-center justify-end gap-2 p-3">
+          <button type="submit" class="btn btn-primary" phx-disable-with="Saving…">Save settings</button>
+        </div>
       </form>
 
-      <section id="preference-statement" class="card border border-base-300 bg-base-100 p-4 space-y-3">
-        <div>
-          <h2 class="font-semibold">Preference statement</h2>
-          <p class="text-xs opacity-60">
-            A frozen summary of these settings. It changes only when you approve a
-            new one.
-          </p>
-        </div>
-
-        <div :if={@current_statement_body not in [nil, ""]} class="rounded-box bg-base-200 p-3">
-          <p class="text-sm whitespace-pre-line">{@current_statement_body}</p>
-          <p class="mt-2 text-xs opacity-60">
-            Frozen {Calendar.strftime(@current_statement.approved_at, "%Y-%m-%d %H:%M")} UTC
-            · {length_plural(@statement_count, "version")}
-          </p>
-        </div>
-        <p :if={is_nil(@current_statement)} class="text-sm opacity-70">
-          No frozen statement yet.
+      <.section_card
+        :if={@show_nutrition}
+        class={@section != "assumed" && "hidden"}
+        title="Assumed meals"
+        subtitle="What you typically eat when a meal is not planned — one row per meal type, every day."
+      >
+        <p class="mb-4 text-sm muted">
+          Breakfast, lunch and dinner count on days when that meal is skipped or
+          absent. Snacks count only on days with no planned snack, so a real snack
+          replaces the buffer instead of adding to it. These values are used by the
+          planner and shown only here.
         </p>
 
-        <form :if={@has_profile} phx-submit="approve_statement" class="space-y-2">
-          <textarea
-            name="statement[body]"
-            rows="6"
-            class="textarea textarea-bordered w-full"
-            placeholder="Compose a draft, edit it, then approve."
-          >{@draft}</textarea>
-          <div class="flex flex-wrap gap-2">
-            <button type="button" phx-click="compose_statement" class="btn btn-ghost">
-              Compose draft
+        <form id="fallback-meals" phx-submit="save_fallback" class="space-y-4">
+          <div
+            :for={meal_type <- Mise.Planning.FallbackMeal.meal_types()}
+            class="space-y-3 border-b border-base-200 pb-4 last:border-0"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="font-display text-base font-semibold">{fallback_label(meal_type)}</h3>
+              <.checkbox_field
+                id={"fallback-#{meal_type}-enabled"}
+                name={"fallback[#{meal_type}][enabled]"}
+                label="Use this assumed meal"
+                checked={fallback(@fallbacks, meal_type).enabled}
+              />
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <.field for={"fallback-#{meal_type}-name"} label="Name">
+                <input
+                  id={"fallback-#{meal_type}-name"}
+                  type="text"
+                  name={"fallback[#{meal_type}][name]"}
+                  value={fallback(@fallbacks, meal_type).name}
+                  placeholder="e.g. protein shake"
+                  maxlength="120"
+                  class="input input-bordered w-full"
+                />
+              </.field>
+              <.field for={"fallback-#{meal_type}-kcal"} label="kcal">
+                <input
+                  id={"fallback-#{meal_type}-kcal"}
+                  type="number"
+                  min="0"
+                  step="any"
+                  name={"fallback[#{meal_type}][kcal]"}
+                  value={decimal_input(fallback(@fallbacks, meal_type).kcal)}
+                  class="input input-bordered w-full"
+                />
+              </.field>
+              <.field for={"fallback-#{meal_type}-protein"} label="Protein (g)">
+                <input
+                  id={"fallback-#{meal_type}-protein"}
+                  type="number"
+                  min="0"
+                  step="any"
+                  name={"fallback[#{meal_type}][protein_g]"}
+                  value={decimal_input(fallback(@fallbacks, meal_type).protein_g)}
+                  class="input input-bordered w-full"
+                />
+              </.field>
+              <.field for={"fallback-#{meal_type}-carbs"} label="Carbs (g)">
+                <input
+                  id={"fallback-#{meal_type}-carbs"}
+                  type="number"
+                  min="0"
+                  step="any"
+                  name={"fallback[#{meal_type}][carbs_g]"}
+                  value={decimal_input(fallback(@fallbacks, meal_type).carbs_g)}
+                  class="input input-bordered w-full"
+                />
+              </.field>
+              <.field for={"fallback-#{meal_type}-fat"} label="Fat (g)">
+                <input
+                  id={"fallback-#{meal_type}-fat"}
+                  type="number"
+                  min="0"
+                  step="any"
+                  name={"fallback[#{meal_type}][fat_g]"}
+                  value={decimal_input(fallback(@fallbacks, meal_type).fat_g)}
+                  class="input input-bordered w-full"
+                />
+              </.field>
+            </div>
+          </div>
+
+          <div class="action-bar flex items-center justify-end gap-2 p-3">
+            <button type="submit" class="btn btn-primary" phx-disable-with="Saving…">
+              Save assumed meals
             </button>
-            <button type="submit" class="btn btn-primary">Approve &amp; freeze</button>
           </div>
         </form>
+      </.section_card>
 
-        <p :if={not @has_profile} class="text-sm opacity-70">
-          Save your settings first, then compose the statement.
+      <.section_card
+        :if={@section == "assumed" and not @show_nutrition}
+        title="Assumed meals"
+        subtitle="Hidden because nutrition display is off."
+      >
+        <p class="text-sm muted">
+          Turn on nutrition display in Security to review assumed meals. Any existing
+          values keep being used silently by the planner when goals are on.
         </p>
+      </.section_card>
+
+      <section
+        id="preference-statement"
+        class={["mt-4 space-y-4", @section != "preferences" && "hidden"]}
+      >
+        <.section_card
+          title="Preference statement"
+          subtitle="A frozen summary of these settings; it changes only when you approve a new one."
+        >
+          <div :if={@current_statement_body not in [nil, ""]} class="rounded-field bg-base-200 p-3">
+            <p class="whitespace-pre-line text-sm">{@current_statement_body}</p>
+            <p class="mt-2 text-xs muted">
+              Frozen {Calendar.strftime(@current_statement.approved_at, "%Y-%m-%d %H:%M")} UTC
+              · {length_plural(@statement_count, "version")}
+            </p>
+          </div>
+          <p :if={is_nil(@current_statement)} class="text-sm muted">No frozen statement yet.</p>
+
+          <form :if={@has_profile} phx-submit="approve_statement" class="mt-3 space-y-2">
+            <label for="statement-body" class="block text-sm font-medium">Draft</label>
+            <textarea
+              id="statement-body"
+              name="statement[body]"
+              rows="8"
+              class="textarea textarea-bordered w-full"
+              placeholder="Compose a draft, edit it, then approve."
+            >{@draft}</textarea>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" phx-click="compose_statement" class="btn btn-ghost">
+                Compose draft
+              </button>
+              <button type="submit" class="btn btn-primary">Approve &amp; freeze</button>
+            </div>
+          </form>
+
+          <p :if={not @has_profile} class="text-sm muted">
+            Save your settings first, then compose the statement.
+          </p>
+        </.section_card>
       </section>
     </Layouts.app>
     """
   end
+
+  attr :section, :string, required: true
+
+  defp section_tabs(assigns) do
+    ~H"""
+    <div class="mt-6 overflow-x-auto">
+      <div class="join" role="tablist" aria-label="Planning sections">
+        <button
+          :for={{key, label} <- section_tabs()}
+          type="button"
+          role="tab"
+          aria-selected={@section == key}
+          phx-click="section"
+          phx-value-section={key}
+          class={["btn join-item btn-sm", @section == key && "btn-active"]}
+        >
+          {label}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp section_tabs do
+    [
+      {"cooking", "Cooking"},
+      {"availability", "Availability"},
+      {"variety", "Variety"},
+      {"goals", "Goals"},
+      {"assumed", "Assumed meals"},
+      {"preferences", "Preferences"}
+    ]
+  end
+
+  defp fallback(fallbacks, meal_type) do
+    Map.get(fallbacks, meal_type, %Mise.Planning.FallbackMeal{
+      meal_type: meal_type,
+      enabled: false
+    })
+  end
+
+  defp fallback_label(:breakfast), do: "Breakfast"
+  defp fallback_label(:lunch), do: "Lunch"
+  defp fallback_label(:dinner), do: "Dinner"
+  defp fallback_label(:snacks), do: "Snacks"
 
   # ---------------------------------------------------------------------------
   # Handlers
@@ -476,6 +677,13 @@ defmodule MiseWeb.PlanningLive do
 
     socket
     |> assign(:has_profile, true)
+    |> assign(
+      :fallbacks,
+      if(socket.assigns.show_nutrition,
+        do: Planning.fallback_meals(profile),
+        else: default_fallbacks()
+      )
+    )
     |> assign(:current_statement, statement)
     |> assign(
       :current_statement_body,
@@ -485,6 +693,72 @@ defmodule MiseWeb.PlanningLive do
     |> assign_form(
       form_state(profile, Planning.variety_tunables(profile), socket.assigns.show_nutrition)
     )
+  end
+
+  defp default_fallbacks do
+    Map.new(FallbackMeal.meal_types(), fn meal_type ->
+      {meal_type, %FallbackMeal{meal_type: meal_type, enabled: false}}
+    end)
+  end
+
+  defp save_fallbacks(socket, user, params) do
+    if socket.assigns.show_nutrition do
+      persist_fallbacks(socket, user, params)
+    else
+      {:noreply, put_flash(socket, :error, "Turn on nutrition display to edit assumed meals.")}
+    end
+  end
+
+  defp persist_fallbacks(socket, user, params) do
+    case Planning.get_profile_by_user(user) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "Save your settings first.")}
+
+      profile ->
+        case upsert_fallbacks(profile, params) do
+          {:ok, _rows} ->
+            {:noreply,
+             socket
+             |> assign(:errors, [])
+             |> assign(:fallbacks, Planning.fallback_meals(profile))
+             |> put_flash(:info, "Assumed meals saved.")}
+
+          {:error, %Ecto.Changeset{} = changeset} ->
+            {:noreply, assign(socket, :errors, error_messages(changeset))}
+        end
+    end
+  end
+
+  defp upsert_fallbacks(profile, params) do
+    rows =
+      FallbackMeal.meal_types()
+      |> Enum.flat_map(&fallback_row(profile, &1, params))
+
+    Planning.save_fallback_meals(profile, rows)
+  end
+
+  defp fallback_row(profile, meal_type, params) do
+    attrs = Map.get(params, Atom.to_string(meal_type), %{})
+
+    if blank_fallback?(attrs),
+      do: disabled_fallback_row(profile, meal_type),
+      else: [{meal_type, attrs}]
+  end
+
+  # A blank row means "not configured". Keep an existing row's values but
+  # switch it off; never insert an empty named row.
+  defp disabled_fallback_row(profile, meal_type) do
+    case Planning.get_fallback_meal(profile, meal_type) do
+      nil -> []
+      row -> [{meal_type, %{name: row.name, enabled: false}}]
+    end
+  end
+
+  defp blank_fallback?(attrs) do
+    blank = fn key -> Map.get(attrs, key) in [nil, ""] end
+
+    blank.("name") and Enum.all?(["kcal", "protein_g", "carbs_g", "fat_g"], blank) and
+      Map.get(attrs, "enabled") != "true"
   end
 
   defp default_form_state do
@@ -587,8 +861,13 @@ defmodule MiseWeb.PlanningLive do
     end)
   end
 
+  # Only the groups the form actually submitted are updated. A meal type the
+  # caller omitted (for example before a new column existed) keeps its stored
+  # row instead of being reset to an invalid empty changeset.
   defp tunable_attrs(params) do
-    Map.new(VarietyTunables.meal_types(), fn meal_type ->
+    VarietyTunables.meal_types()
+    |> Enum.filter(&Map.has_key?(params, Atom.to_string(&1)))
+    |> Map.new(fn meal_type ->
       raw = Map.get(params, Atom.to_string(meal_type), %{})
 
       {meal_type,

@@ -36,59 +36,76 @@ defmodule MiseWeb.PlansLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
-      <header class="space-y-2">
-        <h1 class="text-2xl font-semibold">Week plans</h1>
-        <p class="text-sm opacity-70">
-          Plans are ISO weeks, Monday to Sunday. Slots come from each household
-          member's planning profile; changes made on a week never alter those
-          defaults.
-        </p>
-      </header>
+    <Layouts.app flash={@flash} current_user={@current_user} active={:plans}>
+      <.page_header>
+        Week plans
+        <:subtitle>
+          Plans are ISO weeks, Monday to Sunday. Slots come from each member's
+          planning profile; week edits never change those defaults.
+        </:subtitle>
+        <:actions>
+          <.link navigate={~p"/settings/planning"} class="btn btn-ghost btn-sm">
+            Planning profile
+          </.link>
+        </:actions>
+      </.page_header>
 
-      <section class="card border border-base-300 bg-base-100 p-4 space-y-3">
-        <h2 class="font-semibold">Start a week</h2>
-        <form id="start-week" phx-submit="start_week" class="flex flex-wrap items-end gap-3">
-          <label class="form-control">
-            <span class="label-text">Any day in the week</span>
-            <input
-              type="date"
-              name="week[date]"
-              value={@next_week}
-              required
-              class="input input-bordered"
-            />
-          </label>
-          <button type="submit" class="btn btn-primary">Open week plan</button>
-        </form>
-      </section>
+      <div class="mt-6 grid gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+        <.section_card title="Start a week" subtitle="Pick any day; Mise opens its ISO week.">
+          <form id="start-week" phx-submit="start_week" class="space-y-3">
+            <.field for="start-week-date" label="Any day in the week">
+              <input
+                id="start-week-date"
+                type="date"
+                name="week[date]"
+                value={@next_week}
+                required
+                class="input input-bordered w-full"
+              />
+            </.field>
+            <button type="submit" class="btn btn-primary w-full" phx-disable-with="Opening…">
+              Open week plan
+            </button>
+          </form>
+        </.section_card>
 
-      <section class="card border border-base-300 bg-base-100 p-4">
-        <h2 class="font-semibold">Planned weeks</h2>
-        <ul :if={@plans != []} class="divide-y divide-base-200">
-          <li :for={plan <- @plans} class="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div>
-              <p class="font-medium">
-                <.link navigate={~p"/plans/#{Date.to_iso8601(plan.week_start_date)}"} class="link">
-                  Week of {Calendar.strftime(plan.week_start_date, "%d %b %Y")}
+        <.section_card title="Planned weeks" subtitle={"#{length(@plans)} week(s)"}>
+          <ul :if={@plans != []} class="divide-y divide-base-200">
+            <li :for={plan <- @plans} class="flex flex-wrap items-center justify-between gap-2 py-3">
+              <div class="min-w-0">
+                <p class="font-medium">
+                  <.link
+                    navigate={~p"/plans/#{Date.to_iso8601(plan.week_start_date)}"}
+                    class="link link-hover"
+                  >
+                    Week of {Calendar.strftime(plan.week_start_date, "%d %b %Y")}
+                  </.link>
+                </p>
+                <p class="text-xs muted">
+                  {plan.slot_count} slot(s) · {plan.unassigned_count} without a cook
+                </p>
+              </div>
+              <div class="flex gap-1">
+                <.badge :if={plan.approved_at} tone={:success}>approved</.badge>
+                <.badge :if={!plan.approved_at} tone={:muted}>draft</.badge>
+                <.link
+                  navigate={~p"/plans/#{Date.to_iso8601(plan.week_start_date)}"}
+                  class="btn btn-ghost btn-sm"
+                >
+                  Open
                 </.link>
-              </p>
-              <p class="text-xs opacity-60">
-                {plan.slot_count} slot(s) · {plan.unassigned_count} without a cook
-              </p>
-            </div>
-            <.link
-              navigate={~p"/plans/#{Date.to_iso8601(plan.week_start_date)}"}
-              class="btn btn-ghost btn-sm"
-            >
-              Open
-            </.link>
-          </li>
-        </ul>
-        <p :if={@plans == []} class="py-2 text-sm opacity-70">
-          No week plans yet. Start one above.
-        </p>
-      </section>
+              </div>
+            </li>
+          </ul>
+          <.empty_state
+            :if={@plans == []}
+            icon="hero-calendar-days"
+            title="No week plans yet"
+          >
+            Start one on the left; the planner will fill it from your profile.
+          </.empty_state>
+        </.section_card>
+      </div>
     </Layouts.app>
     """
   end

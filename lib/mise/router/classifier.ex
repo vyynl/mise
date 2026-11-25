@@ -23,7 +23,7 @@ defmodule Mise.Router.Classifier do
 
   @rules [
     {"plan.edit_slot",
-     ~r/^(?:please\s+)?(?:swap|move|change)\b.*\b(?:breakfast|lunch|dinner|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/iu,
+     ~r/^(?:please\s+)?(?:swap|move|change)\b.*\b(?:breakfast|lunch|dinner|snacks?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/iu,
      :request},
     {"shopping.move_category",
      ~r/^(?:please\s+)?(?:move|put)\s+(?<item>.+?)\s+(?:in|to|into)\s+(?:the\s+)?(?<category>[[:alpha:]_ ]+?)(?:\s+category)?$/iu,
@@ -41,7 +41,7 @@ defmodule Mise.Router.Classifier do
      :waste},
     {"plan.propose", ~r/^(?:please\s+)?(?:plan|make\s+a\s+plan|plan\s+out)\b/iu, :plan},
     {"availability.override_week",
-     ~r/\b(?:skip|not\s+eating|don'?t\s+eat)\b.*\b(?:breakfast|lunch|dinner|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/iu,
+     ~r/\b(?:skip|not\s+eating|don'?t\s+eat)\b.*\b(?:breakfast|lunch|dinner|snacks?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/iu,
      :override},
     {"availability.set",
      ~r/^(?:please\s+)?(?:i(?:'m| am)\s+cooking|i\s+cook|i\s+eat|i\s+only\s+eat)\b/iu,
@@ -83,7 +83,9 @@ defmodule Mise.Router.Classifier do
     "breakfast" => "breakfast",
     "lunch" => "lunch",
     "dinner" => "dinner",
-    "supper" => "dinner"
+    "supper" => "dinner",
+    "snack" => "snack",
+    "snacks" => "snack"
   }
 
   @doc """

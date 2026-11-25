@@ -1,15 +1,15 @@
 defmodule MiseWeb.RecipesLive do
   @moduledoc """
-  Signed-in recipe catalog: search, manual creation, and editing.
+  Signed-in recipe catalog.
 
-  Public links point at `/r/:slug`, which is served without authentication.
-  Imports have their own screen (`/recipes/import`).
+  The list is a clean index; creation lives at `/recipes/new` and the signed-in
+  detail page at `/recipes/:id`. Public links point at `/r/:slug`, which is
+  served without authentication.
   """
 
   use MiseWeb, :live_view
 
   alias Mise.Recipes
-  alias Mise.Recipes.Recipe
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
@@ -18,336 +18,213 @@ defmodule MiseWeb.RecipesLive do
     {:ok,
      socket
      |> assign(:page_title, "Recipes")
+     |> assign(:active, :recipes)
      |> assign(:query, "")
      |> assign(:role, "")
-     |> assign(:editing, nil)
-     |> assign(:form_errors, [])
-     |> load()}
+     |> assign(:meal_tag, "")
+     |> assign_async(:recipes, fn -> {:ok, %{recipes: list("", "", "")}} end)}
   end
 
   @impl true
   def handle_event("search", params, socket) do
+    query = params["query"] || ""
+    role = params["role"] || ""
+    meal_tag = params["meal_tag"] || ""
+
     {:noreply,
      socket
-     |> assign(:query, params["query"] || "")
-     |> assign(:role, params["role"] || "")
-     |> load()}
-  end
-
-  def handle_event("create", %{"recipe" => params}, socket) do
-    case MiseWeb.LiveAuth.authorize(socket) do
-      {:ok, user} -> create_recipe(socket, user, params)
-      _ -> unauthenticated(socket)
-    end
-  end
-
-  def handle_event("edit", %{"id" => id}, socket) do
-    case Recipes.get_recipe(parse_id(id)) do
-      nil -> {:noreply, put_flash(socket, :error, "Recipe not found.")}
-      recipe -> {:noreply, assign(socket, :editing, recipe)}
-    end
-  end
-
-  def handle_event("cancel_edit", _params, socket) do
-    {:noreply, assign(socket, :editing, nil)}
-  end
-
-  def handle_event("update", %{"recipe" => params}, socket) do
-    case MiseWeb.LiveAuth.authorize(socket) do
-      {:ok, _user} -> update_recipe(socket, params)
-      _ -> unauthenticated(socket)
-    end
-  end
-
-  defp create_recipe(socket, user, params) do
-    case Recipes.create_recipe(recipe_attrs(params), user) do
-      {:ok, recipe} ->
-        {:noreply,
-         socket
-         |> load()
-         |> assign(:form_errors, [])
-         |> put_flash(:info, "Added #{recipe.title}.")}
-
-      {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, :form_errors, error_messages(changeset))}
-    end
-  end
-
-  defp update_recipe(socket, params) do
-    case socket.assigns.editing do
-      %Recipe{} = recipe -> persist_recipe(socket, recipe, params)
-      _ -> {:noreply, put_flash(socket, :error, "Choose a recipe to edit first.")}
-    end
-  end
-
-  defp persist_recipe(socket, recipe, params) do
-    case Recipes.update_recipe(recipe, recipe_attrs(params)) do
-      {:ok, updated} ->
-        {:noreply,
-         socket
-         |> assign(:editing, nil)
-         |> load()
-         |> put_flash(:info, "Updated #{updated.title}.")}
-
-      {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, :form_errors, error_messages(changeset))}
-    end
+     |> assign(:query, query)
+     |> assign(:role, role)
+     |> assign(:meal_tag, meal_tag)
+     |> assign_async(:recipes, fn -> {:ok, %{recipes: list(query, role, meal_tag)}} end)}
   end
 
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 class="text-2xl font-semibold">Recipes</h1>
-          <p class="text-sm opacity-70">
-            Every recipe has a public URL. Only public recipes appear in the browse catalog.
-          </p>
+    <Layouts.app flash={@flash} current_user={@current_user} active={@active}>
+      <.page_header>
+        Recipes
+        <:subtitle>
+          Everything the household cooks. Public recipes also appear at /browse.
+        </:subtitle>
+        <:meta>
+          <span>{if @recipes.ok?, do: length(@recipes.result), else: "…"} recipe(s)</span>
+        </:meta>
+        <:actions>
+          <a href={~p"/browse"} class="btn btn-ghost btn-sm" target="_blank" rel="noopener">
+            <.icon name="hero-globe-alt" class="size-4" /> Browse
+          </a>
+          <.link navigate={~p"/recipes/import"} class="btn btn-outline btn-sm">
+            <.icon name="hero-arrow-down-tray" class="size-4" /> Import
+          </.link>
+          <.link navigate={~p"/recipes/new"} class="btn btn-primary btn-sm">
+            <.icon name="hero-plus" class="size-4" /> New recipe
+          </.link>
+        </:actions>
+      </.page_header>
+
+      <.section_card class="mt-6">
+        <.toolbar label="Filter recipes">
+          <form
+            id="recipe-filters"
+            phx-change="search"
+            phx-submit="search"
+            phx-debounce="200"
+            class="flex min-w-0 flex-1 flex-wrap gap-2"
+          >
+            <.field for="recipe-query" label="Search" class="min-w-0 flex-1">
+              <input
+                id="recipe-query"
+                type="search"
+                name="query"
+                value={@query}
+                placeholder="Search by title…"
+                class="input input-bordered input-sm w-full"
+              />
+            </.field>
+
+            <.field for="recipe-role-filter" label="Role">
+              <select id="recipe-role-filter" name="role" class="select select-bordered select-sm">
+                <option value="">All roles</option>
+                <option
+                  :for={role <- Mise.Recipes.Recipe.roles()}
+                  value={role}
+                  selected={@role == Atom.to_string(role)}
+                >
+                  {label(role)}
+                </option>
+              </select>
+            </.field>
+
+            <.field for="recipe-meal-filter" label="Meal">
+              <select
+                id="recipe-meal-filter"
+                name="meal_tag"
+                class="select select-bordered select-sm"
+              >
+                <option value="">Any meal</option>
+                <option
+                  :for={{value, option_label} <- meal_tag_options()}
+                  value={value}
+                  selected={@meal_tag == value}
+                >
+                  {option_label}
+                </option>
+              </select>
+            </.field>
+          </form>
+        </.toolbar>
+      </.section_card>
+
+      <.section_card class="mt-4" id="recipe-list">
+        <div :if={!@recipes.ok?} aria-busy="true" class="space-y-3">
+          <div :for={_ <- 1..4} class="skeleton-line w-full"></div>
         </div>
-        <div class="flex gap-2">
-          <.link navigate={~p"/browse"} class="btn btn-ghost">Browse</.link>
-          <.link navigate={~p"/recipes/import"} class="btn btn-primary">Import from URL</.link>
-        </div>
-      </div>
 
-      <section class="card border border-base-300 bg-base-100 p-4">
-        <form id="recipe-search" phx-change="search" phx-debounce="200" class="flex flex-wrap gap-2">
-          <input
-            type="search"
-            name="query"
-            value={@query}
-            placeholder="Search recipes…"
-            class="input input-bordered flex-1"
-          />
-          <select name="role" class="select select-bordered">
-            <option value="">All roles</option>
-            <option
-              :for={role <- Recipe.roles()}
-              value={role}
-              selected={@role == Atom.to_string(role)}
-            >
-              {label(role)}
-            </option>
-          </select>
-        </form>
-      </section>
+        <ul :if={@recipes.ok? and @recipes.result != []} class="divide-y divide-base-200">
+          <li :for={recipe <- @recipes.result} class="flex flex-wrap items-center gap-3 py-3">
+            <div class="grid size-14 shrink-0 place-items-center overflow-hidden rounded-field bg-base-200">
+              <img
+                :if={recipe.image_url}
+                src={recipe.image_url}
+                alt=""
+                loading="lazy"
+                class="size-full object-cover"
+              />
+              <.icon
+                :if={!recipe.image_url}
+                name="hero-photo"
+                class="size-5 text-base-content/30"
+              />
+            </div>
 
-      <section class="card border border-base-300 bg-base-100 p-4 space-y-3">
-        <h2 class="font-semibold">
-          {if @editing, do: "Edit #{@editing.title}", else: "Add a recipe"}
-        </h2>
-
-        <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
-
-        <form
-          id="recipe-form"
-          phx-submit={if @editing, do: "update", else: "create"}
-          class="grid gap-3 sm:grid-cols-3"
-        >
-          <.recipe_fields recipe={@editing} />
-          <div class="sm:col-span-3 flex gap-2">
-            <button type="submit" class="btn btn-primary">
-              {if @editing, do: "Save changes", else: "Add recipe"}
-            </button>
-            <button :if={@editing} type="button" phx-click="cancel_edit" class="btn btn-ghost">Cancel</button>
-          </div>
-        </form>
-      </section>
-
-      <section class="card border border-base-300 bg-base-100 p-4">
-        <ul class="divide-y divide-base-200">
-          <li :for={recipe <- @recipes} class="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div class="min-w-0">
-              <p class="font-medium">
-                <.link href={~p"/r/#{recipe.slug}"} target="_blank" class="link link-hover">
+            <div class="min-w-0 flex-1">
+              <p class="flex flex-wrap items-center gap-2 font-medium">
+                <.link navigate={~p"/recipes/#{recipe.id}"} class="link link-hover">
                   {recipe.title}
                 </.link>
-                <span :if={recipe.public} class="badge badge-sm badge-success">public</span>
+                <.badge :if={recipe.public} tone={:success}>public</.badge>
+                <.badge :if={meal_tags(recipe) == []} tone={:warning}>unplanned</.badge>
               </p>
-              <p class="text-xs opacity-60">
-                {label(recipe.role)} · {recipe.cuisine || "no cuisine"} · {recipe.servings} servings · {time_summary(
-                  recipe
-                )}
+              <p class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs muted">
+                <span class="capitalize">{label(recipe.role)}</span>
+                <span :if={recipe.cuisine}>· {recipe.cuisine}</span>
+                <span>· {recipe.servings} servings</span>
+                <span>· {time_summary(recipe)}</span>
               </p>
+              <div :if={meal_tags(recipe) != []} class="mt-1 flex flex-wrap gap-1">
+                <.badge :for={tag <- meal_tags(recipe)} tone={:muted}>{meal_label(tag)}</.badge>
+              </div>
             </div>
-            <button
-              type="button"
-              class="btn btn-ghost btn-sm"
-              phx-click="edit"
-              phx-value-id={recipe.id}
-            >
-              Edit
-            </button>
-          </li>
-          <li :if={@recipes == []} class="py-3 text-sm opacity-70">
-            No recipes yet. Add one or import from a URL.
+
+            <div class="flex items-center gap-1">
+              <.link navigate={~p"/recipes/#{recipe.id}"} class="btn btn-ghost btn-sm">Open</.link>
+              <a
+                :if={recipe.public}
+                href={~p"/r/#{recipe.slug}"}
+                target="_blank"
+                class="btn btn-ghost btn-sm"
+                aria-label={"Open public page for #{recipe.title}"}
+              >
+                <.icon name="hero-arrow-top-right-on-square" class="size-4" />
+              </a>
+            </div>
           </li>
         </ul>
-      </section>
+
+        <.empty_state
+          :if={@recipes.ok? and @recipes.result == []}
+          icon="hero-book-open"
+          title={
+            if @query != "" or @role != "" or @meal_tag != "",
+              do: "No recipes match",
+              else: "No recipes yet"
+          }
+        >
+          <%= if @query != "" or @role != "" or @meal_tag != "" do %>
+            Try a different search or clear the filters.
+          <% else %>
+            Add a recipe by hand, or import one from a URL.
+          <% end %>
+          <:action>
+            <.link navigate={~p"/recipes/new"} class="btn btn-primary btn-sm">New recipe</.link>
+          </:action>
+        </.empty_state>
+      </.section_card>
     </Layouts.app>
     """
   end
 
-  attr :recipe, :any, default: nil
-
-  defp recipe_fields(assigns) do
-    ~H"""
-    <label class="form-control sm:col-span-2">
-      <span class="label-text">Title</span>
-      <input
-        type="text"
-        name="recipe[title]"
-        value={@recipe && @recipe.title}
-        required
-        class="input input-bordered"
-      />
-    </label>
-    <label class="form-control">
-      <span class="label-text">Role</span>
-      <select name="recipe[role]" class="select select-bordered">
-        <option :for={role <- Recipe.roles()} value={role} selected={@recipe && @recipe.role == role}>
-          {label(role)}
-        </option>
-      </select>
-    </label>
-    <label class="form-control">
-      <span class="label-text">Cuisine</span>
-      <input
-        type="text"
-        name="recipe[cuisine]"
-        value={@recipe && @recipe.cuisine}
-        class="input input-bordered"
-      />
-    </label>
-    <label class="form-control">
-      <span class="label-text">Chef / origin</span>
-      <input
-        type="text"
-        name="recipe[chef_or_origin]"
-        value={@recipe && @recipe.chef_or_origin}
-        class="input input-bordered"
-      />
-    </label>
-    <label class="form-control">
-      <span class="label-text">Servings</span>
-      <input
-        type="number"
-        min="1"
-        name="recipe[servings]"
-        value={(@recipe && @recipe.servings) || 2}
-        class="input input-bordered"
-      />
-    </label>
-    <label class="form-control">
-      <span class="label-text">Prep minutes</span>
-      <input
-        type="number"
-        min="0"
-        name="recipe[prep_minutes]"
-        value={@recipe && @recipe.prep_minutes}
-        class="input input-bordered"
-      />
-    </label>
-    <label class="form-control">
-      <span class="label-text">Cook minutes</span>
-      <input
-        type="number"
-        min="0"
-        name="recipe[cook_minutes]"
-        value={@recipe && @recipe.cook_minutes}
-        class="input input-bordered"
-      />
-    </label>
-    <label class="form-control sm:col-span-2">
-      <span class="label-text">Image URL</span>
-      <input
-        type="url"
-        name="recipe[image_url]"
-        value={@recipe && @recipe.image_url}
-        class="input input-bordered"
-      />
-    </label>
-    <label class="label cursor-pointer justify-start gap-2">
-      <input
-        type="checkbox"
-        name="recipe[public]"
-        value="true"
-        checked={@recipe && @recipe.public}
-        class="checkbox"
-      />
-      <span class="label-text">List in public browse</span>
-    </label>
-    <label class="form-control sm:col-span-3">
-      <span class="label-text">Ingredients (one per line)</span>
-      <textarea name="recipe[raw_ingredients]" rows="5" class="textarea textarea-bordered">{(@recipe && Enum.join(@recipe.raw_ingredients, "\n")) || ""}</textarea>
-    </label>
-    <label class="form-control sm:col-span-3">
-      <span class="label-text">Instructions</span>
-      <textarea name="recipe[instructions]" rows="8" class="textarea textarea-bordered">{(@recipe && @recipe.instructions) || ""}</textarea>
-    </label>
-    """
+  defp list(query, role, meal_tag) do
+    Recipes.list_recipes(query: query, role: role, meal_tag: meal_tag)
   end
 
-  defp unauthenticated(socket) do
-    {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+  defp meal_tag_options do
+    [{"breakfast", "Breakfast"}, {"lunch", "Lunch"}, {"dinner", "Dinner"}, {"snacks", "Snacks"}]
   end
 
-  defp load(socket) do
-    assign(
-      socket,
-      :recipes,
-      Recipes.list_recipes(query: socket.assigns.query, role: socket.assigns.role)
-    )
+  defp meal_tags(recipe) do
+    [
+      meal_breakfast: "Breakfast",
+      meal_lunch: "Lunch",
+      meal_dinner: "Dinner",
+      meal_snacks: "Snacks"
+    ]
+    |> Enum.filter(fn {field, _label} -> Map.get(recipe, field) end)
+    |> Enum.map(&elem(&1, 0))
   end
 
-  defp recipe_attrs(params) do
-    %{
-      title: params["title"],
-      role: params["role"],
-      cuisine: blank_to_nil(params["cuisine"]),
-      chef_or_origin: blank_to_nil(params["chef_or_origin"]),
-      servings: integer(params["servings"]) || 2,
-      prep_minutes: integer(params["prep_minutes"]),
-      cook_minutes: integer(params["cook_minutes"]),
-      image_url: blank_to_nil(params["image_url"]),
-      public: params["public"] == "true",
-      raw_ingredients: params["raw_ingredients"] || "",
-      instructions: blank_to_nil(params["instructions"])
-    }
-  end
-
-  defp integer(nil), do: nil
-  defp integer(""), do: nil
-
-  defp integer(value) do
-    case Integer.parse(to_string(value)) do
-      {number, ""} -> number
-      _ -> nil
-    end
-  end
-
-  defp blank_to_nil(""), do: nil
-  defp blank_to_nil(value), do: value
+  defp meal_label(:meal_breakfast), do: "Breakfast"
+  defp meal_label(:meal_lunch), do: "Lunch"
+  defp meal_label(:meal_dinner), do: "Dinner"
+  defp meal_label(:meal_snacks), do: "Snacks"
+  defp meal_label(other), do: to_string(other)
 
   defp time_summary(recipe) do
     total = (recipe.prep_minutes || 0) + (recipe.cook_minutes || 0)
     if total > 0, do: "#{total} min", else: "time unknown"
   end
 
-  defp label(atom), do: atom |> Atom.to_string() |> String.replace("_", " ")
-
-  defp error_messages(%Ecto.Changeset{} = changeset) do
-    Enum.map(changeset.errors, fn {field, {message, _opts}} -> "#{field} #{message}" end)
-  end
-
-  defp parse_id(id) when is_binary(id) do
-    case Integer.parse(id) do
-      {value, ""} -> value
-      _ -> -1
-    end
-  end
-
-  defp parse_id(id) when is_integer(id), do: id
-  defp parse_id(_), do: -1
+  defp label(atom), do: atom |> to_string() |> String.replace("_", " ")
 end

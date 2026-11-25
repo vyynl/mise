@@ -128,6 +128,7 @@ defmodule Mise.Planner.SolverTest do
 
       assert selection.audit.surplus_portions == 0
       assert selection.audit.blocking == []
+      assert selection.blocked_groups == []
 
       updated = Map.fetch!(selection.slot_updates, lunch.id)
       assert updated.source == :leftover
@@ -431,6 +432,119 @@ defmodule Mise.Planner.SolverTest do
 
     assert one.slot_updates == two.slot_updates
     assert one.audit == two.audit
+  end
+
+  describe "meal tags and snack slots" do
+    test "a lunch/dinner recipe is not offered at breakfast", %{user: user, plan: plan} do
+      recipe =
+        recipe_fixture(user, %{title: "Dinner plate", role: :entree, servings: 1}, ["100 g onion"])
+
+      slot = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :breakfast})
+
+      selection = Solver.solve([slot], [candidate_fixture(recipe)], preferred_limit: 1)
+
+      assert selected_recipe_ids(selection) == []
+      assert selection.blocked_groups != []
+    end
+
+    test "a snacks-tagged recipe fills a snack slot", %{user: user, plan: plan} do
+      recipe =
+        recipe_fixture(user, %{title: "Apple and almonds", role: :snack, servings: 1}, [
+          "100 g onion"
+        ])
+
+      slot = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :snack})
+
+      selection = Solver.solve([slot], [candidate_fixture(recipe)], preferred_limit: 1)
+
+      assert selected_recipe_ids(selection) == [recipe.id]
+    end
+  end
+
+  describe "assumed intake" do
+    setup do
+      assert Mise.Week.slot_label(:snack) == "Snacks"
+      :ok
+    end
+
+    test "a fallback breakfast changes the solver choice", %{plan: plan} do
+      user = user_fixture(%{show_nutrition: false})
+
+      profile =
+        profile_fixture(user, %{
+          goals_opt_in: true,
+          goal: :maintain,
+          target_kcal: 500,
+          target_protein_g: 20,
+          target_carbs_g: 50,
+          target_fat_g: 20
+        })
+
+      ingredient_fixture(%{
+        canonical_name: "oats",
+        kcal: Decimal.new(300),
+        protein_g: Decimal.new(10),
+        carbs_g: Decimal.new(50),
+        fat_g: Decimal.new(5)
+      })
+
+      light = recipe_fixture(user, %{title: "Light oats", servings: 1}, ["100 g oats"])
+      heavy = recipe_fixture(user, %{title: "Heavy oats", servings: 1}, ["200 g oats"])
+
+      slots = [slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})]
+      candidates = [candidate_fixture(light), candidate_fixture(heavy)]
+
+      without =
+        Solver.solve(slots, candidates,
+          preferred_limit: 2,
+          profiles: [profile],
+          recipes: Map.new([light, heavy], &{&1.id, &1})
+        )
+
+      {:ok, _row} =
+        Mise.Planning.upsert_fallback_meal(profile, :breakfast, %{
+          name: "Protein shake",
+          kcal: 400,
+          protein_g: 20,
+          carbs_g: 10,
+          fat_g: 5,
+          enabled: true
+        })
+
+      with_fallback =
+        Solver.solve(slots, candidates,
+          preferred_limit: 2,
+          profiles: [profile],
+          recipes: Map.new([light, heavy], &{&1.id, &1})
+        )
+
+      assert selected_recipe_ids(without) == [heavy.id]
+      assert selected_recipe_ids(with_fallback) == [light.id]
+    end
+
+    test "goals off means fallbacks have no effect", %{plan: plan} do
+      user = user_fixture()
+      profile = profile_fixture(user)
+      recipe = recipe_fixture(user, %{title: "Plain oats", servings: 1}, ["100 g onion"])
+      slot = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+      candidates = [candidate_fixture(recipe)]
+
+      without = Solver.solve([slot], candidates, preferred_limit: 1, profiles: [profile])
+
+      {:ok, _row} =
+        Mise.Planning.upsert_fallback_meal(profile, :breakfast, %{
+          name: "Shake",
+          kcal: 900,
+          protein_g: 60,
+          carbs_g: 10,
+          fat_g: 5,
+          enabled: true
+        })
+
+      with_fallback = Solver.solve([slot], candidates, preferred_limit: 1, profiles: [profile])
+
+      assert selected_recipe_ids(without) == selected_recipe_ids(with_fallback)
+    end
   end
 
   defp selected_recipe_ids(selection) do

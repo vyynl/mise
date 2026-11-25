@@ -117,6 +117,20 @@ defmodule Mise.WeekPlans do
   def ensure_week(_date), do: {:error, :invalid_date}
 
   @doc """
+  Returns the week plan for `date`'s ISO week, creating it **without**
+  generating default slots.
+
+  The Plan Next Week panel uses this so Generate is driven by the explicit
+  panel selection rather than every profile's availability.
+  """
+  def ensure_week_plan(%Date{} = date) do
+    week_start = Week.monday(date)
+    Repo.transaction(fn -> fetch_or_create_week(week_start) end)
+  end
+
+  def ensure_week_plan(_date), do: {:error, :invalid_date}
+
+  @doc """
   Inserts the missing slots implied by each profile's default availability.
 
   Cooks are intentionally left unassigned; the planner (or the household)
@@ -144,6 +158,74 @@ defmodule Mise.WeekPlans do
 
     case Repo.insert_all(Slot, rows, on_conflict: :nothing) do
       {count, _} -> {:ok, count}
+    end
+  end
+
+  @doc """
+  Reconciles the week's empty slots with an explicit panel selection.
+
+  The *Plan Next Week* panel is the week's configuration: selected slots are
+  inserted, and empty unselected slots are pruned so unchecking a meal really
+  removes it. Slots with a recipe, cook or note are preserved. Any change
+  clears an existing approval. Returns `{:ok, changed_count}`.
+  """
+  def ensure_slots(%WeekPlan{} = week_plan, selections) when is_list(selections) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    selected =
+      selections
+      |> Enum.uniq()
+      |> Enum.filter(fn {date, slot_type, user_id} ->
+        Week.within_week?(week_plan.week_start_date, date) and
+          slot_type in Slot.slot_types() and is_integer(user_id)
+      end)
+      |> MapSet.new()
+
+    rows =
+      Enum.map(selected, fn {date, slot_type, user_id} ->
+        %{
+          week_plan_id: week_plan.id,
+          date: date,
+          slot_type: slot_type,
+          user_id: user_id,
+          source: :planned,
+          batch_size: 1,
+          inserted_at: now,
+          updated_at: now
+        }
+      end)
+
+    {inserted, _} = Repo.insert_all(Slot, rows, on_conflict: :nothing)
+    deleted = prune_unselected_empty_slots(week_plan, selected)
+    changed = inserted + deleted
+
+    revoke_approval_after_generation(week_plan, changed)
+    {:ok, changed}
+  rescue
+    # A member can be deleted between the panel building and this write. Never
+    # crash the LiveView over a stale reference; the panel can be regenerated.
+    Ecto.ConstraintError -> {:error, :stale_reference}
+  end
+
+  defp prune_unselected_empty_slots(week_plan, selected) do
+    ids =
+      Slot
+      |> where([s], s.week_plan_id == ^week_plan.id)
+      |> Repo.all()
+      |> Enum.filter(fn slot ->
+        not MapSet.member?(selected, {slot.date, slot.slot_type, slot.user_id}) and
+          slot.source == :planned and is_nil(slot.recipe_id) and is_nil(slot.cook_user_id) and
+          is_nil(slot.override_notes)
+      end)
+      |> Enum.map(& &1.id)
+
+    case ids do
+      [] ->
+        0
+
+      ids ->
+        {count, _} = Repo.delete_all(from s in Slot, where: s.id in ^ids)
+        count
     end
   end
 

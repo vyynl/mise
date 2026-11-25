@@ -4,14 +4,9 @@ defmodule MiseWeb.SessionHTML do
 
   def new(assigns) do
     ~H"""
-    <div class="mx-auto max-w-md space-y-6 py-12">
-      <div class="space-y-1 text-center">
-        <h1 class="text-2xl font-semibold">Mise</h1>
-        <p class="text-sm opacity-70">Everything in its place.</p>
-      </div>
-
+    <Layouts.auth flash={@flash}>
       <%= if @pending_2fa do %>
-        <div class="card border border-base-300 bg-base-100 p-6">
+        <div class="index-card p-6">
           <h2 class="text-lg font-semibold">Two-factor verification</h2>
           <p class="mt-1 text-sm opacity-70">
             Enter the code from your authenticator for {@pending_2fa.email}.
@@ -26,6 +21,7 @@ defmodule MiseWeb.SessionHTML do
             <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
             <label class="form-control w-full">
               <span class="label-text">Authenticator code</span>
+              <span class="text-xs muted">Open your authenticator app and enter the current 6-digit code.</span>
               <input
                 type="text"
                 name="code"
@@ -42,7 +38,7 @@ defmodule MiseWeb.SessionHTML do
           </form>
         </div>
       <% else %>
-        <div class="card border border-base-300 bg-base-100 p-6 space-y-4">
+        <div class="index-card p-6 space-y-4">
           <button
             type="button"
             class="btn btn-primary w-full"
@@ -70,6 +66,7 @@ defmodule MiseWeb.SessionHTML do
             </label>
             <label class="form-control w-full">
               <span class="label-text">Authenticator code</span>
+              <span class="text-xs muted">Open your authenticator app and enter the current 6-digit code.</span>
               <input
                 type="text"
                 name="code"
@@ -98,9 +95,7 @@ defmodule MiseWeb.SessionHTML do
           <% end %>
         </div>
       <% end %>
-
-      <Layouts.flash_group flash={@flash} />
-    </div>
+    </Layouts.auth>
     """
   end
 end

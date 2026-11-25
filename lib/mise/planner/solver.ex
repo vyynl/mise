@@ -32,8 +32,7 @@ defmodule Mise.Planner.Solver do
   """
 
   alias Mise.Ingredients.Ingredient
-  alias Mise.Ingredients.InternalApi, as: IngredientsApi
-  alias Mise.Planner.{Candidate, Waste}
+  alias Mise.Planner.{AssumedIntake, Candidate, Macros, Waste}
   alias Mise.Planning
   alias Mise.Planning.InternalApi, as: PlanningApi
   alias Mise.Recipes.InternalApi, as: RecipesApi
@@ -142,6 +141,7 @@ defmodule Mise.Planner.Solver do
   defp context(slots, candidates, opts) do
     profiles =
       Keyword.get_lazy(opts, :profiles, fn -> PlanningApi.list_profiles() end)
+      |> Enum.map(&override_profile(&1, opts))
       |> Map.new(fn profile -> {profile.user_id, profile} end)
 
     candidates =
@@ -150,6 +150,7 @@ defmodule Mise.Planner.Solver do
       |> Enum.filter(&(&1.source != :needs_import and not is_nil(&1.recipe_id)))
 
     recipes = recipes_for(slots, candidates, opts)
+    targets = targets_by_user(profiles)
 
     %{
       slots: slots,
@@ -160,9 +161,39 @@ defmodule Mise.Planner.Solver do
       profiles: profiles,
       tunables: tunables_by_profile(profiles),
       macros: nil,
-      targets: targets_by_user(profiles),
+      targets: targets,
+      fallbacks: fallbacks_by_user(profiles, targets),
+      cook_user_ids: Keyword.get(opts, :cook_user_ids),
+      batch_ok: Keyword.get(opts, :batch_ok),
+      non_repeat_days: Keyword.get(opts, :non_repeat_days),
       groups: build_groups(slots, profiles)
     }
+  end
+
+  # Per-generation overrides from the Plan Next Week panel. They only affect
+  # this proposal; nothing is written to the profile.
+  defp override_profile(profile, opts) do
+    profile
+    |> maybe_override(:leftover_preference, opts)
+    |> maybe_override_time_budget(opts)
+  end
+
+  defp maybe_override(profile, key, opts) do
+    case Keyword.get(opts, key) do
+      nil -> profile
+      value -> Map.put(profile, key, value)
+    end
+  end
+
+  defp maybe_override_time_budget(profile, opts) do
+    case Keyword.get(opts, :max_minutes) do
+      minutes when is_integer(minutes) and minutes > 0 ->
+        budgets = Map.new(Week.days(), fn day -> {day, minutes} end)
+        %{profile | time_budget_minutes: budgets}
+
+      _other ->
+        profile
+    end
   end
 
   # Ingredient lines and macros are loaded per pass, not for the whole catalog.
@@ -236,37 +267,22 @@ defmodule Mise.Planner.Solver do
     Map.new(profiles, fn {user_id, profile} -> {user_id, PlanningApi.macro_targets(profile)} end)
   end
 
-  defp macros_by_recipe(recipes, ingredients) do
-    Map.new(recipes, fn {recipe_id, recipe} ->
-      {recipe_id, recipe_macros(recipe, Map.get(ingredients, recipe_id, []))}
+  # Assumed meals are read only when goals are enabled, and only complete rows
+  # contribute. They are never rendered here; they adjust the day's intake.
+  defp fallbacks_by_user(profiles, targets) do
+    Map.new(profiles, fn {user_id, profile} ->
+      if match?({:ok, _target}, Map.get(targets, user_id)) do
+        {user_id, PlanningApi.fallback_meals(profile)}
+      else
+        {user_id, %{}}
+      end
     end)
   end
 
-  defp recipe_macros(recipe, lines) do
-    total =
-      Enum.reduce(lines, %{kcal: 0.0, protein_g: 0.0, carbs_g: 0.0, fat_g: 0.0}, &add_macros/2)
-
-    servings = max(recipe.servings || 1, 1)
-    Map.new(total, fn {key, value} -> {key, value / servings} end)
-  end
-
-  defp add_macros(%{ingredient: %Ingredient{} = ingredient, grams: grams}, acc)
-       when not is_nil(grams) do
-    case IngredientsApi.planner_macros(ingredient) do
-      {:ok, macros} -> accumulate_macros(acc, macros, Decimal.to_float(grams) / 100)
-      :unknown -> acc
-    end
-  end
-
-  defp add_macros(_line, acc), do: acc
-
-  defp accumulate_macros(acc, macros, factor) do
-    %{
-      kcal: acc.kcal + Decimal.to_float(macros.kcal) * factor,
-      protein_g: acc.protein_g + Decimal.to_float(macros.protein_g) * factor,
-      carbs_g: acc.carbs_g + Decimal.to_float(macros.carbs_g) * factor,
-      fat_g: acc.fat_g + Decimal.to_float(macros.fat_g) * factor
-    }
+  defp macros_by_recipe(recipes, ingredients) do
+    Map.new(recipes, fn {recipe_id, recipe} ->
+      {recipe_id, Macros.for_recipe(recipe, Map.get(ingredients, recipe_id, []))}
+    end)
   end
 
   # ---------------------------------------------------------------------------
@@ -517,9 +533,12 @@ defmodule Mise.Planner.Solver do
   end
 
   defp existing_cook(state, group, candidate, cook_id) do
-    case Map.get(state.ctx.profiles, cook_id) do
-      nil -> :error
-      profile -> if can_cook?(profile, group.date, candidate), do: {:ok, cook_id}, else: :error
+    with true <- cook_allowed?(state.ctx, cook_id),
+         %{} = profile <- Map.get(state.ctx.profiles, cook_id),
+         true <- can_cook?(profile, group.date, candidate) do
+      {:ok, cook_id}
+    else
+      _other -> :error
     end
   end
 
@@ -527,12 +546,16 @@ defmodule Mise.Planner.Solver do
     group.members
     |> Enum.map(& &1.user_id)
     |> Enum.uniq()
+    |> Enum.filter(&cook_allowed?(state.ctx, &1))
     |> Enum.flat_map(&profile_choice(state, &1))
     |> Enum.sort_by(fn {user_id, _profile, skill} -> {-skill, user_id} end)
     |> Enum.find_value(:error, fn {user_id, profile, _skill} ->
       if can_cook?(profile, group.date, candidate), do: {:ok, user_id}
     end)
   end
+
+  defp cook_allowed?(%{cook_user_ids: nil}, _user_id), do: true
+  defp cook_allowed?(%{cook_user_ids: ids}, user_id), do: user_id in ids
 
   defp profile_choice(state, user_id) do
     case Map.get(state.ctx.profiles, user_id) do
@@ -559,7 +582,9 @@ defmodule Mise.Planner.Solver do
 
   defp recipe_repeat_ok?(state, group, recipe_id) do
     Enum.all?(group.members, fn member ->
-      window = tunable(state.ctx, member.user_id, group.slot_type).non_repeat_window_days
+      window =
+        state.ctx.non_repeat_days ||
+          tunable(state.ctx, member.user_id, group.slot_type).non_repeat_window_days
 
       window == 0 or
         not Enum.any?(eaten_slots(state, member.user_id, group.slot_type), fn slot ->
@@ -664,21 +689,23 @@ defmodule Mise.Planner.Solver do
 
   defp batch_ok_for_group?(state, group, batch) do
     batch <= 1 or
-      Enum.all?(group.members, fn member ->
-        tunable(state.ctx, member.user_id, group.slot_type).batch_ok != false
-      end)
+      (state.ctx.batch_ok != false and
+         Enum.all?(group.members, fn member ->
+           tunable(state.ctx, member.user_id, group.slot_type).batch_ok != false
+         end))
   end
 
   defp batch_ok_for_eaters?(state, producer, batch, extra_user_ids \\ []) do
     batch <= 1 or
-      (producer_eaters(state.slots, producer.id) ++ extra_user_ids)
-      |> Enum.uniq()
-      |> Enum.all?(fn user_id ->
-        case Map.get(state.ctx.profiles, user_id) do
-          nil -> true
-          _profile -> producer_batch_ok?(state, user_id, producer.slot_type)
-        end
-      end)
+      (state.ctx.batch_ok != false and
+         (producer_eaters(state.slots, producer.id) ++ extra_user_ids)
+         |> Enum.uniq()
+         |> Enum.all?(fn user_id ->
+           case Map.get(state.ctx.profiles, user_id) do
+             nil -> true
+             _profile -> producer_batch_ok?(state, user_id, producer.slot_type)
+           end
+         end))
   end
 
   defp producer_batch_ok?(state, user_id, slot_type),
@@ -827,22 +854,39 @@ defmodule Mise.Planner.Solver do
     |> Enum.filter(&(&1.user_id == user_id))
     |> Enum.group_by(& &1.date)
     |> Enum.reduce(0, fn {_date, slots}, acc ->
-      acc + day_penalty(state, ctx, slots, target)
+      acc + day_penalty(state, ctx, slots, target, user_id)
     end)
   end
 
-  defp day_penalty(state, ctx, slots, target) do
-    actual =
-      Enum.reduce(slots, %{kcal: 0.0, protein_g: 0.0}, fn slot, acc ->
-        add_slot_macros(acc, Map.get(ctx.macros, eaten_recipe_id(state, slot)))
+  # Intake = eaten recipe macros + assumed meals for meal types that produced no
+  # recipe (skipped or absent). A planned meal suppresses its fallback as soon
+  # as the solver assigns a recipe, so nothing is double-counted. Breakfast,
+  # lunch and dinner are judged per meal; snacks are replaced by a real snack.
+  defp day_penalty(state, ctx, slots, target, user_id) do
+    {actual, consumed} =
+      Enum.reduce(slots, {%{kcal: 0.0, protein_g: 0.0}, MapSet.new()}, fn slot, {acc, eaten} ->
+        case eaten_recipe_id(state, slot) do
+          nil ->
+            {acc, eaten}
+
+          recipe_id ->
+            {add_slot_macros(acc, Map.get(ctx.macros, recipe_id)),
+             MapSet.put(eaten, slot.slot_type)}
+        end
       end)
+
+    assumed =
+      AssumedIntake.for_day(consumed, Map.get(ctx.fallbacks, user_id, %{}))
+
+    total_kcal = actual.kcal + assumed.macros.kcal
+    total_protein = actual.protein_g + assumed.macros.protein_g
 
     target_kcal = Decimal.to_float(target.kcal)
     target_protein = Decimal.to_float(target.protein_g)
-    protein_shortfall = max(target_protein - actual.protein_g, 0.0)
+    protein_shortfall = max(target_protein - total_protein, 0.0)
 
     kcal_deviation =
-      if target_kcal > 0, do: abs(actual.kcal - target_kcal) / target_kcal, else: 0.0
+      if target_kcal > 0, do: abs(total_kcal - target_kcal) / target_kcal, else: 0.0
 
     round(protein_shortfall) * 100 + round(kcal_deviation * 100)
   end
@@ -951,13 +995,36 @@ defmodule Mise.Planner.Solver do
     end)
   end
 
+  # A group is blocked only when one of its members has neither a recipe of
+  # its own nor a leftover link to an earlier producer that does. A group that
+  # resolves to leftovers is a valid assignment, not a blocked one.
   defp blocked_groups(groups, slots) do
     Enum.filter(groups, fn group ->
-      case Map.get(slots, group.producer.id) do
-        nil -> true
-        producer -> is_nil(producer.recipe_id) or is_nil(producer.cook_user_id)
-      end
+      Enum.any?(group.members, &blocked_member?(&1, slots))
     end)
+  end
+
+  defp blocked_member?(member, slots) do
+    case Map.get(slots, member.id) do
+      nil ->
+        true
+
+      %{source: :planned} = slot ->
+        is_nil(slot.recipe_id) or is_nil(slot.cook_user_id)
+
+      %{source: :leftover, leftover_of_slot_id: producer_id} ->
+        leftover_unresolved?(slots, producer_id)
+
+      _slot ->
+        false
+    end
+  end
+
+  defp leftover_unresolved?(slots, producer_id) do
+    case Map.get(slots, producer_id) do
+      nil -> true
+      producer -> is_nil(producer.recipe_id)
+    end
   end
 
   # ---------------------------------------------------------------------------

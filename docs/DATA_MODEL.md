@@ -37,12 +37,19 @@ text). See `priv/repo/migrations/` for the authoritative definitions.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `recipes` | `slug` (unique), `title`, `role`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `created_by` | Every recipe has a public URL; `public` only gates `/browse`. |
+| `recipes` | `slug` (unique), `title`, `role`, `meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `created_by` | Every recipe has a public URL; `public` only gates `/browse`. |
 | `recipe_ingredients` | `recipe_id`, `ingredient_id` (nullable), `raw_text`, `quantity`, `unit`, `grams`, `display_order` | `raw_text` is always preserved; the catalog link may be a pending stub. |
 | `recipe_links` | `from_recipe_id`, `to_type` (`recipe`/`ingredient`), `to_id`, `link_type`, `display_order` | Unique per `(from, to_type, to_id, link_type)`. |
 
 **Role values:** `entree`, `side`, `snack`, `breakfast`, `dessert`, `sauce`,
 `bread`, `drink`, `component`.
+
+**Meal tags.** The four `meal_*` booleans answer "when may the planner use
+this recipe". They are separate from `role`: `role` still describes the dish and
+drives pairings/import defaults. New rows start from the role mapping in
+[ADR 0014](ADRs/0014-assumed-intake-and-meal-tags.md); the form sends an
+explicit value for each tag, so clearing all four is possible and the recipe is
+then never auto-planned.
 
 **Link semantics**
 
@@ -84,11 +91,14 @@ gate (`mise-spec.md` §7 item 9). See [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.m
 | `planning_profiles` | `user_id` (unique), `skill_level` (1–5), `availability` (JSON), `time_budget_minutes` (JSON), `leftover_preference` (`cook_own`/`eat_leftovers`), `goals_opt_in`, `goal`, `sex`, `age`, `height_cm`, `weight_kg`, `target_*` | Optional 1:1 with a user. A user without a profile takes no part in plan generation. |
 | `planning_variety_tunables` | `profile_id`, `meal_type` (unique together), `non_repeat_window_days`, `cuisine_max_per_week` (JSON), `protein_variety_min`, `soup_max_per_month`, `batch_ok` | One row per meal type; absent rows fall back to defaults. |
 | `planning_preference_statements` | `profile_id`, `body`, `source`, `approved_at`, `superseded_at` | Frozen statements. Immutable except `superseded_at`. |
+| `planning_fallback_meals` | `profile_id`, `meal_type` (`breakfast`/`lunch`/`dinner`/`snacks`), `name`, `kcal`, `protein_g`, `carbs_g`, `fat_g`, `enabled` | Assumed intake. Unique per `(profile, meal_type)`, no day dimension. Decimals; incomplete or disabled rows are ignored. |
 
 **Availability and budgets.** Both are JSON objects covering all seven weekdays
 (`mon`..`sun`). `availability` maps a day to a list of meals
-(`breakfast`/`lunch`/`dinner`); `time_budget_minutes` maps a day to 0–600
-minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
+(`breakfast`/`lunch`/`dinner`/`snack`); `time_budget_minutes` maps a day to
+0–600 minutes. Unknown weekdays and unknown meals are rejected rather than
+dropped. The default availability is breakfast/lunch/dinner only, so snack
+planning is opt-in per weekday.
 
 **Invariants**
 
@@ -96,17 +106,20 @@ minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
    page — only by saving the profile form.
 2. `goals_opt_in` requires a goal **and** either complete body metrics
    (`sex, age, height_cm, weight_kg`) or all four explicit targets.
-3. `Planning.macro_targets/1` returns `:disabled` (goals off), `:incomplete`
+3. `planning_fallback_meals` has at most one row per `(profile, meal_type)`.
+   `complete?/1` requires `enabled` plus all four macro values; the planner
+   ignores anything less.
+4. `Planning.macro_targets/1` returns `:disabled` (goals off), `:incomplete`
    (no metrics or targets) or `{:ok, targets}`. It never returns zeros, and the
    planner treats every non-`{:ok, _}` as "no macro targeting". Targets are
    applied **silently**: `show_nutrition` gates rendering only, so a user who
    opted into goals keeps getting macro-aware plans after hiding nutrition.
-4. Targets are derived deterministically (Mifflin-St Jeor × 1.4 activity,
+5. Targets are derived deterministically (Mifflin-St Jeor × 1.4 activity,
    goal-adjusted energy, protein g/kg by goal). Explicit targets win per field;
    a single value is never guessed.
-5. Only the profile's owner can approve a statement. Approval freezes the text
+6. Only the profile's owner can approve a statement. Approval freezes the text
    and supersedes the previous statement in one transaction.
-6. Statements contain food preferences only. Goal and macro language is never
+7. Statements contain food preferences only. Goal and macro language is never
    composed into one, because a frozen sentence would outlive an opt-out.
    Goals are configured through the structured fields and applied silently; the
    statement is not where they belong.
@@ -114,7 +127,7 @@ minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
    from statements approved by earlier versions when the owner no longer
    displays nutrition, and `InternalApi.current_statement_text/1` is the reader
    model prompts must use.
-7. Nothing in this context is rendered to a `show_nutrition: false` user: the
+8. Nothing in this context is rendered to a `show_nutrition: false` user: the
    goals block is absent, goal form fields are ignored server-side, goal and
    body-metric values are not loaded into the LiveView's assigns, and statement
    goal language is filtered at read time.
@@ -130,6 +143,8 @@ minutes. Unknown weekdays and unknown meals are rejected rather than dropped.
 
 - `user_id` is the eater; `cook_user_id` is whose skill and time budget filter
   the recipe. `recipe_id` stays nullable until the planner runs.
+- `slot_type`: `breakfast`, `lunch`, `dinner`, or the opt-in `snack` slot
+  (labelled "Snacks", after dinner).
 - `source`: `planned` (cook it), `leftover` (reheat an earlier slot),
   `skip` (nobody eats at home).
 - `leftover_of_slot_id` references the producing slot in the same week. It

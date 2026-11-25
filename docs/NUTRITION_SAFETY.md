@@ -12,7 +12,9 @@ claim is enforced and how it is tested.
    `false`.
 2. The flag gates **rendering only**. An opted-in user keeps macro-aware plans
    without seeing numbers, because the planner reads targets silently through
-   `Planning.macro_targets/1`.
+   `Planning.macro_targets/1`. Assumed/fallback meals follow the same rule: they
+   are counted silently and rendered only in the owner's nutrition settings and
+   dashboard, and only when the flag is true.
 3. Every model output that can reach a hidden-nutrition user passes through
    `Mise.Nutrition.filter/2`, even when the prompt already carried a constraint.
 4. A filter result is binary: safe content or a block. There is no "almost
@@ -30,6 +32,7 @@ claim is enforced and how it is tested.
 | UI | Goal/metrics blocks are absent; goal fields are ignored server-side; values are not placed in assigns | `PlanningLive` and the planning templates |
 | Live updates | A flag change broadcasts on `planning:user:<id>` so idle sockets drop goal content | `Planning` + `PlanningLive` |
 | Planner page | The candidate pool is never rendered; the week summary is rendered on demand with the fresh flag, and a flag broadcast clears it | `PlanLive` + `Planner.Narrative` |
+| Assumed meals | Fallback macros are planner input only. The settings section and dashboard overview render only when `show_nutrition` is true; shared plan, shopping, chat and public views never receive them | `PlanningLive`, `Dashboard`, `Planner.AssumedIntake` |
 | Chat prose | `qa.general` answers are prompt-constrained and output-filtered; card/clarify text is filtered again with the viewer's flag | `MiseWeb.ChatLive` + `Mise.Llm` |
 | Chat cards | Only typed results render — dish names, portions, waste counts, shopping rows. No planner pool, candidate tags or macro field | `Mise.Router.Handlers` + `ChatLive` |
 | Chat flag change | A `planning:user:<id>` broadcast clears model prose from the open conversation | `ChatLive` |

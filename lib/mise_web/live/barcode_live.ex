@@ -83,154 +83,168 @@ defmodule MiseWeb.BarcodeLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
-      <div class="flex items-center justify-between gap-3">
-        <div>
-          <h1 class="text-2xl font-semibold">Scan a barcode</h1>
-          <p class="text-sm opacity-70">
-            Lookup goes Open Food Facts → USDA → manual. You confirm before saving.
-          </p>
-        </div>
-        <.link navigate={~p"/ingredients"} class="btn btn-ghost">Back</.link>
-      </div>
+    <Layouts.app flash={@flash} current_user={@current_user} active={:ingredients}>
+      <.page_header>
+        Scan a barcode
+        <:subtitle>Lookup goes Open Food Facts → USDA → manual. You confirm before saving.</:subtitle>
+        <:actions>
+          <.link navigate={~p"/ingredients"} class="btn btn-ghost btn-sm">Back to ingredients</.link>
+        </:actions>
+      </.page_header>
 
-      <section class="card border border-base-300 bg-base-100 p-4">
-        <form id="barcode-lookup" phx-submit="lookup" class="flex flex-wrap gap-2">
-          <input
-            type="text"
-            name="barcode"
-            value={@barcode}
-            inputmode="numeric"
-            pattern="[0-9]{8,14}"
-            placeholder="8–14 digit GTIN / EAN"
-            required
-            class="input input-bordered flex-1 font-mono"
-            autofocus
-          />
-          <button type="submit" class="btn btn-primary">Look up</button>
-        </form>
-        <p :if={@lookup_error} class="mt-2 text-sm text-error">{@lookup_error}</p>
-      </section>
+      <div class="mx-auto mt-6 max-w-3xl space-y-4">
+        <section class="rounded-field border border-info/40 bg-info/10 p-3 text-sm">
+          Camera scanning is not enabled yet. Type the 8–14 digit barcode below; manual
+          entry remains the fallback.
+        </section>
 
-      <section :if={@barcode != ""} class="card border border-base-300 bg-base-100 p-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="font-semibold">
-            {if @candidate, do: "Confirm match", else: "Manual entry"}
-          </h2>
-          <span :if={@candidate} class="badge badge-info">
-            {source_label(@candidate.source)} · {@candidate.brand || "unbranded"}
-          </span>
-        </div>
-
-        <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
-
-        <form id="barcode-save" phx-submit="save" class="grid gap-3 sm:grid-cols-3">
-          <label class="form-control sm:col-span-2">
-            <span class="label-text">Name</span>
+        <section class="index-card p-4">
+          <form id="barcode-lookup" phx-submit="lookup" class="flex flex-wrap gap-2">
             <input
               type="text"
-              name="ingredient[canonical_name]"
-              value={@form_params["canonical_name"]}
+              name="barcode"
+              aria-label="Barcode"
+              value={@barcode}
+              inputmode="numeric"
+              pattern="[0-9]{8,14}"
+              placeholder="8–14 digit GTIN / EAN"
               required
-              class="input input-bordered"
+              class="input input-bordered flex-1 font-mono"
+              autofocus
             />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Category</span>
-            <select name="ingredient[category]" class="select select-bordered">
-              <option
-                :for={category <- Mise.Ingredients.Ingredient.categories()}
-                value={category}
-                selected={@form_params["category"] == Atom.to_string(category)}
-              >
-                {category_label(category)}
-              </option>
-            </select>
-          </label>
-          <label class="form-control">
-            <span class="label-text">Default unit</span>
-            <input
-              type="text"
-              name="ingredient[default_unit]"
-              value={@form_params["default_unit"]}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Grams per unit</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[default_grams_per_unit]"
-              value={@form_params["default_grams_per_unit"]}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="label cursor-pointer justify-start gap-2 self-end pb-3">
-            <input
-              type="checkbox"
-              name="ingredient[is_perishable]"
-              value="true"
-              checked={@form_params["is_perishable"] == "true"}
-              class="checkbox"
-            />
-            <span class="label-text">Perishable</span>
-          </label>
+            <button type="submit" class="btn btn-primary">Look up</button>
+          </form>
+          <p :if={@lookup_error} class="mt-2 text-sm text-error">{@lookup_error}</p>
+        </section>
 
-          <p class="sm:col-span-3 text-xs font-semibold uppercase tracking-wide opacity-60">
-            Per 100g
-          </p>
-          <label class="form-control">
-            <span class="label-text">kcal</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[kcal]"
-              value={@form_params["kcal"]}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Protein (g)</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[protein_g]"
-              value={@form_params["protein_g"]}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Carbs (g)</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[carbs_g]"
-              value={@form_params["carbs_g"]}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Fat (g)</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              name="ingredient[fat_g]"
-              value={@form_params["fat_g"]}
-              class="input input-bordered"
-            />
-          </label>
-
-          <div class="sm:col-span-3">
-            <button type="submit" class="btn btn-primary">Save ingredient</button>
+        <section :if={@barcode != ""} class="index-card p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="font-semibold">
+              {if @candidate, do: "Confirm match", else: "Manual entry"}
+            </h2>
+            <span :if={@candidate} class="badge badge-info">
+              {source_label(@candidate.source)} · {@candidate.brand || "unbranded"}
+            </span>
           </div>
-        </form>
-      </section>
+
+          <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
+
+          <form id="barcode-save" phx-submit="save" class="grid gap-3 sm:grid-cols-3">
+            <label class="form-control sm:col-span-2">
+              <span class="label-text">Name</span>
+              <input
+                type="text"
+                name="ingredient[canonical_name]"
+                value={@form_params["canonical_name"]}
+                required
+                class="input input-bordered"
+              />
+            </label>
+            <label class="form-control">
+              <span class="label-text">Category</span>
+              <select name="ingredient[category]" class="select select-bordered">
+                <option
+                  :for={category <- Mise.Ingredients.Ingredient.categories()}
+                  value={category}
+                  selected={@form_params["category"] == Atom.to_string(category)}
+                >
+                  {category_label(category)}
+                </option>
+              </select>
+            </label>
+            <label class="form-control">
+              <span class="label-text">Default unit</span>
+              <input
+                type="text"
+                name="ingredient[default_unit]"
+                value={@form_params["default_unit"]}
+                class="input input-bordered"
+              />
+            </label>
+            <label class="form-control">
+              <span class="label-text">Grams per unit</span>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                name="ingredient[default_grams_per_unit]"
+                value={@form_params["default_grams_per_unit"]}
+                class="input input-bordered"
+              />
+            </label>
+            <label class="label cursor-pointer justify-start gap-2 self-end pb-3">
+              <input
+                type="checkbox"
+                name="ingredient[is_perishable]"
+                value="true"
+                checked={@form_params["is_perishable"] == "true"}
+                class="checkbox"
+              />
+              <span class="label-text">Perishable</span>
+            </label>
+
+            <div :if={@current_user.show_nutrition} class="sm:col-span-3 space-y-3">
+              <p class="text-xs font-semibold uppercase tracking-wide opacity-60">
+                Per 100g
+              </p>
+              <div class="grid gap-3 sm:grid-cols-4">
+                <label class="form-control">
+                  <span class="label-text">kcal</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    name="ingredient[kcal]"
+                    value={@form_params["kcal"]}
+                    class="input input-bordered"
+                  />
+                </label>
+                <label class="form-control">
+                  <span class="label-text">Protein (g)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    name="ingredient[protein_g]"
+                    value={@form_params["protein_g"]}
+                    class="input input-bordered"
+                  />
+                </label>
+                <label class="form-control">
+                  <span class="label-text">Carbs (g)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    name="ingredient[carbs_g]"
+                    value={@form_params["carbs_g"]}
+                    class="input input-bordered"
+                  />
+                </label>
+                <label class="form-control">
+                  <span class="label-text">Fat (g)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    name="ingredient[fat_g]"
+                    value={@form_params["fat_g"]}
+                    class="input input-bordered"
+                  />
+                </label>
+              </div>
+            </div>
+            <p :if={!@current_user.show_nutrition} class="sm:col-span-3 text-xs muted">
+              Nutrition fields are hidden because nutrition display is off. The
+              ingredient still saves with whatever the lookup returned.
+            </p>
+
+            <div class="sm:col-span-3">
+              <button type="submit" class="btn btn-primary">Save ingredient</button>
+            </div>
+          </form>
+        </section>
+      </div>
     </Layouts.app>
     """
   end

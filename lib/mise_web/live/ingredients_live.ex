@@ -17,16 +17,43 @@ defmodule MiseWeb.IngredientsLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok,
-     socket
-     |> assign(:page_title, "Ingredients")
-     |> assign(:query, "")
-     |> assign(:category, "")
-     |> assign(:editing, nil)
-     |> assign(:form_errors, [])
-     |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
-     |> load()}
+    socket =
+      socket
+      |> assign(:page_title, "Ingredients")
+      |> assign(:query, "")
+      |> assign(:category, "")
+      |> assign(:editing, nil)
+      |> assign(:editor_open, false)
+      |> assign(:editor_nonce, 0)
+      |> assign(:form_errors, [])
+      |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
+      |> assign(:ingredients, [])
+      |> assign(:pending_count, 0)
+
+    if connected?(socket) do
+      Mise.Planning.subscribe(socket.assigns.current_user.id)
+      {:ok, load(socket)}
+    else
+      {:ok, socket}
+    end
   end
+
+  @impl true
+  def handle_info(:nutrition_changed, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} ->
+        {:noreply,
+         socket
+         |> assign(:current_user, user)
+         |> assign(:show_nutrition, user.show_nutrition)
+         |> load()}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  def handle_info(_message, socket), do: {:noreply, socket}
 
   @impl true
   def handle_event("search", params, socket) do
@@ -46,15 +73,35 @@ defmodule MiseWeb.IngredientsLive do
     end
   end
 
+  def handle_event("open_new_ingredient", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:editing, nil)
+     |> assign(:editor_open, true)
+     |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
+     |> assign(:form_errors, [])}
+  end
+
   def handle_event("edit", %{"id" => id}, socket) do
     case Ingredients.get_ingredient(parse_id(id)) do
-      nil -> {:noreply, put_flash(socket, :error, "Ingredient not found.")}
-      ingredient -> {:noreply, assign(socket, :editing, ingredient)}
+      nil ->
+        {:noreply, put_flash(socket, :error, "Ingredient not found.")}
+
+      ingredient ->
+        {:noreply,
+         socket
+         |> assign(:editing, ingredient)
+         |> assign(:editor_open, true)
+         |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)}
     end
   end
 
   def handle_event("cancel_edit", _params, socket) do
-    {:noreply, assign(socket, :editing, nil)}
+    {:noreply,
+     socket
+     |> assign(:editing, nil)
+     |> assign(:editor_open, false)
+     |> push_event("slot-saved", %{})}
   end
 
   def handle_event("update", %{"ingredient" => params}, socket) do
@@ -70,11 +117,16 @@ defmodule MiseWeb.IngredientsLive do
         {:noreply,
          socket
          |> load()
+         |> assign(:editor_open, false)
          |> assign(:form_errors, [])
+         |> push_event("slot-saved", %{})
          |> put_flash(:info, "Added #{ingredient.canonical_name}.")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, :form_errors, error_messages(changeset))}
+        {:noreply,
+         socket
+         |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
+         |> assign(:form_errors, error_messages(changeset))}
     end
   end
 
@@ -91,119 +143,195 @@ defmodule MiseWeb.IngredientsLive do
         {:noreply,
          socket
          |> assign(:editing, nil)
+         |> assign(:editor_open, false)
          |> assign(:form_errors, [])
          |> load()
+         |> push_event("slot-saved", %{})
          |> put_flash(:info, "Updated #{updated.canonical_name}.")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, :form_errors, error_messages(changeset))}
+        {:noreply,
+         socket
+         |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
+         |> assign(:form_errors, error_messages(changeset))}
     end
   end
 
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 class="text-2xl font-semibold">Ingredients</h1>
-          <p class="text-sm opacity-70">
-            Per-100g records are the source of nutrition math. Spices are zeroed.
-          </p>
+    <Layouts.app flash={@flash} current_user={@current_user} active={:ingredients}>
+      <.page_header>
+        Ingredients
+        <:subtitle>
+          Per-100g records are the source of nutrition math. Spices are zeroed.
+        </:subtitle>
+        <:meta>
+          <span>{length(@ingredients)} shown</span>
+        </:meta>
+        <:actions>
+          <.link navigate={~p"/ingredients/scan"} class="btn btn-outline btn-sm">
+            <.icon name="hero-camera" class="size-4" /> Scan barcode
+          </.link>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            phx-click={JS.push("open_new_ingredient") |> open_drawer("ingredient-editor")}
+            aria-controls="ingredient-editor"
+          >
+            <.icon name="hero-plus" class="size-4" /> Add ingredient
+          </button>
+        </:actions>
+      </.page_header>
+
+      <section
+        :if={@pending_count > 0}
+        class="mt-4 rounded-field border border-warning/50 bg-warning/10 p-3 text-sm"
+      >
+        <span class="font-semibold">{@pending_count}</span>
+        ingredient(s) were generic-seeded by recipe imports and need review.
+      </section>
+
+      <.section_card class="mt-4">
+        <.toolbar label="Filter ingredients">
+          <form
+            id="ingredient-search"
+            phx-change="search"
+            phx-submit="search"
+            phx-debounce="200"
+            class="flex min-w-0 flex-1 flex-wrap gap-2"
+          >
+            <.field for="ingredient-query" label="Search" class="min-w-0 flex-1">
+              <input
+                id="ingredient-query"
+                type="search"
+                name="query"
+                value={@query}
+                placeholder="Search ingredients…"
+                class="input input-bordered input-sm w-full"
+              />
+            </.field>
+            <.field for="ingredient-category-filter" label="Category">
+              <select
+                id="ingredient-category-filter"
+                name="category"
+                class="select select-bordered select-sm"
+              >
+                <option value="">All categories</option>
+                <option
+                  :for={category <- Ingredient.categories()}
+                  value={category}
+                  selected={@category == Atom.to_string(category)}
+                >
+                  {category_label(category)}
+                </option>
+              </select>
+            </.field>
+          </form>
+        </.toolbar>
+      </.section_card>
+
+      <.section_card class="mt-4">
+        <div class="table-wrap">
+          <table class="table table-sm">
+            <caption class="sr-only">Ingredient catalog</caption>
+            <thead>
+              <tr>
+                <th scope="col">Ingredient</th>
+                <th scope="col">Category</th>
+                <th scope="col">Purchase unit</th>
+                <th scope="col">Grams / unit</th>
+                <th scope="col">Nutrition</th>
+                <th scope="col"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={ingredient <- @ingredients}>
+                <td>
+                  <p class="font-medium">{ingredient.canonical_name}</p>
+                  <p class="text-xs muted">{source_label(ingredient.source)}</p>
+                </td>
+                <td>{category_label(ingredient.category)}</td>
+                <td>{ingredient.default_unit || "—"}</td>
+                <td>{grams_per_unit(ingredient)}</td>
+                <td class="max-w-48 text-xs">{macros_summary(ingredient, @show_nutrition)}</td>
+                <td class="text-right">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    phx-click={
+                      JS.push("edit", value: %{"id" => ingredient.id})
+                      |> open_drawer("ingredient-editor")
+                    }
+                    aria-label={"Edit #{ingredient.canonical_name}"}
+                  >
+                    Edit
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-        <.link navigate={~p"/ingredients/scan"} class="btn btn-primary">Scan barcode</.link>
-      </div>
 
-      <section :if={@pending_count > 0} class="card border border-warning/50 bg-warning/10 p-4">
-        <p class="text-sm">
-          <span class="font-semibold">{@pending_count}</span>
-          ingredient(s) were generic-seeded by recipe imports and need review.
-        </p>
-      </section>
-
-      <section class="card border border-base-300 bg-base-100 p-4">
-        <form
-          id="ingredient-search"
-          phx-change="search"
-          phx-debounce="200"
-          class="flex flex-wrap gap-2"
+        <.empty_state
+          :if={@ingredients == []}
+          icon="hero-beaker"
+          title="No ingredients match"
         >
-          <input
-            type="search"
-            name="query"
-            value={@query}
-            placeholder="Search ingredients…"
-            class="input input-bordered flex-1"
-          />
-          <select name="category" class="select select-bordered">
-            <option value="">All categories</option>
-            <option
-              :for={category <- Ingredient.categories()}
-              value={category}
-              selected={@category == Atom.to_string(category)}
+          Add one, or scan a barcode to start from a package.
+          <:action>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              phx-click={JS.push("open_new_ingredient") |> open_drawer("ingredient-editor")}
             >
-              {category_label(category)}
-            </option>
-          </select>
-        </form>
-      </section>
+              Add ingredient
+            </button>
+          </:action>
+        </.empty_state>
+      </.section_card>
 
-      <section class="card border border-base-300 bg-base-100 p-4 space-y-3">
-        <h2 class="font-semibold">
-          {if @editing, do: "Edit #{@editing.canonical_name}", else: "Add an ingredient"}
-        </h2>
+      <.drawer
+        id="ingredient-editor"
+        title={if @editing, do: "Edit #{@editing.canonical_name}", else: "Add an ingredient"}
+      >
+        <div
+          :if={@editor_open}
+          id={"ingredient-editor-open-#{@editor_nonce}"}
+          phx-mounted={open_drawer("ingredient-editor")}
+        >
+        </div>
 
-        <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
+        <p
+          :for={message <- @form_errors}
+          class="mb-3 rounded-field bg-error/10 p-2 text-sm text-error"
+        >
+          {message}
+        </p>
 
         <form
           id="ingredient-form"
           phx-submit={if @editing, do: "update", else: "create"}
-          class="grid gap-3 sm:grid-cols-3"
+          class="grid gap-3 sm:grid-cols-2"
         >
           <.ingredient_fields ingredient={@editing} show_nutrition={@show_nutrition} />
-          <div class="sm:col-span-3 flex gap-2">
-            <button type="submit" class="btn btn-primary">
-              {if @editing, do: "Save changes", else: "Add ingredient"}
-            </button>
-            <button :if={@editing} type="button" phx-click="cancel_edit" class="btn btn-ghost">
+        </form>
+        <:footer>
+          <div class="flex justify-end gap-2">
+            <button
+              :if={@editing}
+              type="button"
+              phx-click="cancel_edit"
+              class="btn btn-ghost btn-sm"
+            >
               Cancel
             </button>
-          </div>
-        </form>
-      </section>
-
-      <section class="card border border-base-300 bg-base-100 p-4">
-        <ul class="divide-y divide-base-200">
-          <li
-            :for={ingredient <- @ingredients}
-            class="flex flex-wrap items-center justify-between gap-2 py-3"
-          >
-            <div class="min-w-0">
-              <p class="font-medium">
-                {ingredient.canonical_name}
-                <span :if={ingredient.category == :spices} class="badge badge-sm badge-ghost">zeroed</span>
-              </p>
-              <p class="text-xs opacity-60">
-                {category_label(ingredient.category)} · {source_label(ingredient.source)} · {macros_summary(
-                  ingredient,
-                  @show_nutrition
-                )} · {unit_summary(ingredient)}
-              </p>
-            </div>
-            <button
-              type="button"
-              class="btn btn-ghost btn-sm"
-              phx-click="edit"
-              phx-value-id={ingredient.id}
-            >
-              Edit
+            <button type="submit" form="ingredient-form" class="btn btn-primary btn-sm">
+              {if @editing, do: "Save changes", else: "Add ingredient"}
             </button>
-          </li>
-          <li :if={@ingredients == []} class="py-3 text-sm opacity-70">
-            No ingredients match. Add one or scan a barcode.
-          </li>
-        </ul>
-      </section>
+          </div>
+        </:footer>
+      </.drawer>
     </Layouts.app>
     """
   end
@@ -377,11 +505,10 @@ defmodule MiseWeb.IngredientsLive do
     end
   end
 
-  defp unit_summary(%{default_unit: nil}), do: "no purchase unit"
-  defp unit_summary(%{default_unit: unit, default_grams_per_unit: nil}), do: "per #{unit}"
+  defp grams_per_unit(%{default_grams_per_unit: nil}), do: "—"
 
-  defp unit_summary(%{default_unit: unit, default_grams_per_unit: grams}),
-    do: "per #{unit} (#{Decimal.round(grams, 0)}g)"
+  defp grams_per_unit(%{default_grams_per_unit: grams}),
+    do: "#{Decimal.round(grams, 1)} g"
 
   defp source_label(:generic_pending_review), do: "needs review"
   defp source_label(:manual_over_off), do: "manual (from OFF)"

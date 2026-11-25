@@ -35,6 +35,7 @@ defmodule Mise.Recipes do
     Recipe
     |> filter_query(opts[:query])
     |> filter_role(opts[:role])
+    |> filter_meal_tag(opts[:meal_tag])
     |> filter_cuisine(opts[:cuisine])
     |> filter_public(opts[:public])
     |> order_by([r], desc: r.inserted_at)
@@ -218,20 +219,25 @@ defmodule Mise.Recipes do
     components = Keyword.get(opts, :components, Map.get(proposal, :components, []))
     public = Keyword.get(opts, :public, false)
 
-    attrs = %{
-      title: proposal[:title],
-      role: proposal[:role] || :entree,
-      cuisine: proposal[:cuisine],
-      chef_or_origin: proposal[:chef_or_origin],
-      servings: proposal[:servings] || 2,
-      prep_minutes: proposal[:prep_minutes],
-      cook_minutes: proposal[:cook_minutes],
-      instructions: proposal[:instructions],
-      image_url: proposal[:image_url],
-      source_url: proposal[:source_url],
-      raw_ingredients: proposal[:raw_ingredients] || [],
-      public: public
-    }
+    meal_tags =
+      Map.take(proposal, [:meal_breakfast, :meal_lunch, :meal_dinner, :meal_snacks])
+
+    attrs =
+      %{
+        title: proposal[:title],
+        role: proposal[:role] || :entree,
+        cuisine: proposal[:cuisine],
+        chef_or_origin: proposal[:chef_or_origin],
+        servings: proposal[:servings] || 2,
+        prep_minutes: proposal[:prep_minutes],
+        cook_minutes: proposal[:cook_minutes],
+        instructions: proposal[:instructions],
+        image_url: proposal[:image_url],
+        source_url: proposal[:source_url],
+        raw_ingredients: proposal[:raw_ingredients] || [],
+        public: public
+      }
+      |> Map.merge(meal_tags)
 
     Repo.transaction(fn ->
       with {:ok, recipe} <- do_create_recipe(attrs, user),
@@ -250,8 +256,8 @@ defmodule Mise.Recipes do
   @doc "Portion weight: cooked override → raw × yield → `:unknown`."
   def portion_weight(%Recipe{} = recipe), do: Recipe.cooked_weight_per_serving(recipe)
 
-  def slot_compatible?(%Recipe{role: role}, slot_type),
-    do: Recipe.slot_compatible?(role, slot_type)
+  def slot_compatible?(%Recipe{} = recipe, slot_type),
+    do: Recipe.slot_compatible?(recipe, slot_type)
 
   # ---------------------------------------------------------------------------
   # Internals
@@ -423,6 +429,19 @@ defmodule Mise.Recipes do
       atom -> where(query, [r], r.role == ^atom)
     end
   end
+
+  defp filter_meal_tag(query, nil), do: query
+  defp filter_meal_tag(query, ""), do: query
+
+  defp filter_meal_tag(query, "breakfast"), do: where(query, [r], r.meal_breakfast == true)
+  defp filter_meal_tag(query, :breakfast), do: where(query, [r], r.meal_breakfast == true)
+  defp filter_meal_tag(query, "lunch"), do: where(query, [r], r.meal_lunch == true)
+  defp filter_meal_tag(query, :lunch), do: where(query, [r], r.meal_lunch == true)
+  defp filter_meal_tag(query, "dinner"), do: where(query, [r], r.meal_dinner == true)
+  defp filter_meal_tag(query, :dinner), do: where(query, [r], r.meal_dinner == true)
+  defp filter_meal_tag(query, "snacks"), do: where(query, [r], r.meal_snacks == true)
+  defp filter_meal_tag(query, :snacks), do: where(query, [r], r.meal_snacks == true)
+  defp filter_meal_tag(query, _other), do: query
 
   defp filter_cuisine(query, nil), do: query
   defp filter_cuisine(query, ""), do: query

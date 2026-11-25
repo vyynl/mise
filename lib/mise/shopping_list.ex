@@ -276,6 +276,27 @@ defmodule Mise.ShoppingList do
 
   def delete_item(_item, _user), do: {:error, :forbidden}
 
+  @doc """
+  Removes every bought rolling/manual item. Plan-generated rows are kept: they
+  are reconciled from the approved plan and would only be recreated.
+
+  Returns `{:ok, count}`; each removal is announced so other open lists reload.
+  """
+  def clear_bought(%User{} = user) do
+    with {:ok, user} <- authorize(user) do
+      {count, _} =
+        Repo.delete_all(
+          from i in Item,
+            where: i.checked == true and i.source != :plan_generated
+        )
+
+      broadcast_change(user.id)
+      {:ok, count}
+    end
+  end
+
+  def clear_bought(_user), do: {:error, :forbidden}
+
   # ---------------------------------------------------------------------------
   # Offline replay
   # ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@ defmodule Mise.WeekPlansTest do
   import Mise.PlannerFixtures
   import Mise.PlanningFixtures
 
+  alias Mise.Planning
   alias Mise.Recipes
   alias Mise.Week
   alias Mise.WeekPlans
@@ -65,6 +66,49 @@ defmodule Mise.WeekPlansTest do
       dates = Enum.map(slots, & &1.date)
       assert Week.date_for(plan.week_start_date, "mon") in dates
       assert Week.date_for(plan.week_start_date, "tue") in dates
+    end
+
+    test "snack slots are generated only when a weekday opts in", %{user: user} do
+      profile = profile_fixture(user)
+
+      assert {:ok, default_plan} = WeekPlans.ensure_week(week_start_fixture(1))
+      refute Enum.any?(WeekPlans.list_slots(default_plan), &(&1.slot_type == :snack))
+
+      {:ok, _profile} =
+        Planning.update_profile(profile, %{
+          availability: availability(%{"mon" => ["breakfast", "lunch", "dinner", "snack"]})
+        })
+
+      assert {:ok, plan} = WeekPlans.ensure_week(week_start_fixture(2))
+      snacks = Enum.filter(WeekPlans.list_slots(plan), &(&1.slot_type == :snack))
+
+      assert [%{slot_type: :snack}] = snacks
+      assert Week.weekday_key(hd(snacks).date) == "mon"
+    end
+
+    test "ensure_week_plan creates a plan without generating default slots", %{user: user} do
+      profile_fixture(user)
+      monday = week_start_fixture(1)
+
+      assert {:ok, plan} = WeekPlans.ensure_week_plan(monday)
+      assert plan.week_start_date == monday
+      assert WeekPlans.list_slots(plan) == []
+    end
+
+    test "ensure_slots inserts the selection and prunes empty unselected slots", %{user: user} do
+      profile_fixture(user)
+      monday = week_start_fixture(1)
+      assert {:ok, plan} = WeekPlans.ensure_week_plan(monday)
+
+      dinner = {monday, :dinner, user.id}
+      breakfast = {monday, :breakfast, user.id}
+
+      assert {:ok, 2} = WeekPlans.ensure_slots(plan, [dinner, breakfast])
+      assert length(WeekPlans.list_slots(plan)) == 2
+
+      assert {:ok, 1} = WeekPlans.ensure_slots(plan, [dinner])
+      slots = WeekPlans.list_slots(plan)
+      assert [%{slot_type: :dinner}] = slots
     end
 
     test "adding a profile later adds only the missing slots", %{user: user} do

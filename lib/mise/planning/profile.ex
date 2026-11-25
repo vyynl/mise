@@ -136,7 +136,7 @@ defmodule Mise.Planning.Profile do
   def leftover_values, do: @leftover_values
 
   @doc "Default variety tunables for a meal type."
-  def tunable_defaults(meal_type) when meal_type in [:breakfast, :lunch, :dinner] do
+  def tunable_defaults(meal_type) when meal_type in [:breakfast, :lunch, :dinner, :snack] do
     %{
       meal_type: meal_type,
       non_repeat_window_days: 7,

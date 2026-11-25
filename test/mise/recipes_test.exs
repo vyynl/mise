@@ -183,13 +183,61 @@ defmodule Mise.RecipesTest do
     end
   end
 
-  describe "slot compatibility" do
-    test "breads and sauces cannot fill a dinner slot alone" do
-      assert Recipes.slot_compatible?(%Recipe{role: :entree}, :dinner)
-      assert Recipes.slot_compatible?(%Recipe{role: :side}, :dinner)
-      refute Recipes.slot_compatible?(%Recipe{role: :bread}, :dinner)
-      refute Recipes.slot_compatible?(%Recipe{role: :dessert}, :dinner)
+  describe "meal tags" do
+    test "tags, not role, decide slot eligibility" do
+      assert Recipes.slot_compatible?(%Recipe{meal_lunch: true, meal_dinner: true}, :dinner)
+      assert Recipes.slot_compatible?(%Recipe{meal_lunch: true, meal_dinner: true}, :lunch)
+      refute Recipes.slot_compatible?(%Recipe{meal_snacks: true}, :dinner)
+      refute Recipes.slot_compatible?(%Recipe{}, :dinner)
+      assert Recipes.slot_compatible?(%Recipe{meal_snacks: true}, :snack)
     end
+
+    test "new recipes default their tags from the culinary role" do
+      entree = recipe_fixture_role(:entree)
+      assert entree.meal_lunch
+      assert entree.meal_dinner
+      refute entree.meal_breakfast
+      refute entree.meal_snacks
+
+      snack = recipe_fixture_role(:snack)
+      assert snack.meal_lunch
+      assert snack.meal_snacks
+      refute snack.meal_dinner
+
+      component = recipe_fixture_role(:component)
+      refute component.meal_breakfast
+      refute component.meal_lunch
+      refute component.meal_dinner
+      refute component.meal_snacks
+    end
+
+    test "explicit tag fields override the role defaults, including none" do
+      user = user_fixture()
+
+      {:ok, recipe} =
+        Recipes.create_recipe(
+          %{
+            title: "Tagged by hand",
+            role: :entree,
+            meal_breakfast: true,
+            meal_lunch: false,
+            meal_dinner: false,
+            meal_snacks: true
+          },
+          user
+        )
+
+      assert recipe.meal_breakfast
+      refute recipe.meal_lunch
+      refute recipe.meal_dinner
+      assert recipe.meal_snacks
+    end
+  end
+
+  defp recipe_fixture_role(role) do
+    user = user_fixture()
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Role #{role}", role: role}, user)
+    recipe
   end
 
   describe "import commit" do

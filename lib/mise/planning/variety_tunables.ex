@@ -12,7 +12,7 @@ defmodule Mise.Planning.VarietyTunables do
 
   alias Mise.Planning.{CuisineCaps, Profile}
 
-  @meal_types [:breakfast, :lunch, :dinner]
+  @meal_types [:breakfast, :lunch, :dinner, :snack]
   @max_repeat_window_days 30
   @max_protein_variety 10
   @max_soups_per_month 31

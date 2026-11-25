@@ -19,7 +19,7 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Accounts` | `users`, `passkeys`, `identities`, `user_tokens` | Public read/session API; `MiseWeb.UserAuth` and `MiseWeb.Auth` consume it |
 | `Mise.Ingredients` | `ingredients` | `Mise.Ingredients.InternalApi` for recipes/planner |
 | `Mise.Recipes` | `recipes`, `recipe_ingredients`, `recipe_links` | `Mise.Recipes.InternalApi` for planner/shopping |
-| `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements` | `Mise.Planning.InternalApi` (reads) for planner |
+| `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements`, `planning_fallback_meals` | `Mise.Planning.InternalApi` (reads) for planner |
 | `Mise.WeekPlans` | `week_plans`, `week_plan_slots` | `Mise.WeekPlans.InternalApi` for planner/shopping |
 | `Mise.Planner` | `planner_waste_acknowledgements` | Pool, solver, waste audit, approval gate, narrative; slot writes go through `WeekPlans.InternalApi` |
 | `Mise.ShoppingList` | `shopping_lists`, `shopping_items` | Plan-derived and manual items; offline replay through `replay_operation/2`/`replay_batch/2`; reads slots/approval through `WeekPlans.InternalApi` |
@@ -299,6 +299,14 @@ availability ──▶ Mise.WeekPlans.ensure_week/1 ──▶ week_plans + slots
                                           leftover, notes) stay per-week
 ```
 
+- **Meal tags and snack slots.** `recipes` carries four explicit meal tags,
+  separate from `role`; they decide planner eligibility. `:snack` is an optional
+  fourth slot type, off in the default availability and enabled per weekday.
+- **Assumed intake.** `planning_fallback_meals` holds one row per meal type
+  (including snacks), no day dimension. The solver counts a row only when it is
+  enabled, complete and that meal is not planned/eaten; a planned snack
+  replaces the snacks buffer. Owner-only rendering, silent targeting. See
+  [`ADRs/0014-assumed-intake-and-meal-tags.md`](ADRs/0014-assumed-intake-and-meal-tags.md).
 - **A profile is optional.** The planner reads skill level, per-weekday
   availability, per-weekday time budget and per-meal-type variety tunables
   through `Mise.Planning.InternalApi`. A user without a profile is simply not
@@ -383,6 +391,22 @@ narrative ── Llm.propose("plan.narrative") ── Nutrition.filter/2 ── 
 
 See [`PLANNER.md`](PLANNER.md) and
 [`ADRs/0006-meal-planner.md`](ADRs/0006-meal-planner.md).
+
+## Application shell and design system
+
+The signed-in shell uses one kitchen-notebook visual system: warm cream/ink
+DaisyUI tokens, a single paprika accent, a serif display face for headings, and
+flat index cards. Desktop has a condensed top navigation with an active state
+and a native `<details>` user menu. Mobile has four bottom tabs (Home / Plan /
+Shop / Recipes) and a checkbox-driven More drawer; both are instant local UI and
+need no server round-trip. The theme toggle is a named three-button group whose
+`aria-pressed` state follows `data-theme`. Every page chooses `page` (wide) or
+`page-reading`; the layout no longer forces a single `max-w-3xl`.
+
+Shared primitives live in `MiseWeb.CoreComponents`: `page_header`,
+`section_card`, `empty_state`, `field`, `checkbox_field`, `toolbar`, `badge`,
+`stat`, `drawer`, and `confirm`. Drawers are native `<dialog>` elements opened
+with `JS.show`; confirmations use `data-confirm`.
 
 ## Planner UI and approval
 

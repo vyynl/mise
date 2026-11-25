@@ -56,6 +56,89 @@ window.liveSocket = liveSocket
 registerServiceWorker()
 installLogoutCleanup()
 
+// The More drawer and user menu are local UI: toggle/close them in the next
+// frame without a server round-trip.
+const moreDrawer = () => document.getElementById("more-drawer")
+
+window.addEventListener("phx:toggle-more", () => {
+  const drawer = moreDrawer()
+  if (!drawer) return
+  drawer.checked = !drawer.checked
+  syncMoreExpanded()
+})
+
+const syncMoreExpanded = () => {
+  const open = Boolean(moreDrawer() && moreDrawer().checked)
+  document.querySelectorAll("[aria-controls='more-drawer']").forEach((button) => {
+    button.setAttribute("aria-expanded", String(open))
+  })
+
+  const panel = document.getElementById("more-drawer-panel")
+  if (panel) {
+    panel.inert = !open
+    panel.setAttribute("aria-hidden", String(!open))
+  }
+}
+
+document.addEventListener("change", (event) => {
+  if (event.target && event.target.id === "more-drawer") syncMoreExpanded()
+})
+
+window.addEventListener("phx:page-loading-stop", syncMoreExpanded)
+syncMoreExpanded()
+
+window.addEventListener("phx:close-more", () => {
+  const drawer = moreDrawer()
+  if (drawer) drawer.checked = false
+  syncMoreExpanded()
+})
+
+window.addEventListener("phx:close-menus", () => {
+  document.querySelectorAll("details.dropdown[open]").forEach((details) => {
+    details.open = false
+  })
+})
+
+// Native <dialog> drawers: JS.show does not call showModal, so bridge the
+// open/close commands explicitly. The browser keeps the focus trap and Escape.
+window.addEventListener("phx:open-dialog", (event) => {
+  const dialog = document.getElementById(event.detail.id)
+  if (dialog && !dialog.open) dialog.showModal()
+})
+
+window.addEventListener("phx:close-dialog", (event) => {
+  const dialog = document.getElementById(event.detail.id)
+  if (dialog && dialog.open) dialog.close()
+})
+
+// Close an open slot-editor dialog only after the server confirmed the save.
+window.addEventListener("phx:slot-saved", () => {
+  document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close())
+})
+
+// Keep the accessible theme toggle's pressed state in sync with the attribute
+// the root layout applies before paint. Feedback is local and instant.
+const syncThemeButtons = () => {
+  const root = document.documentElement
+  const source = root.getAttribute("data-theme-source") || "system"
+  const current = source === "system" ? "system" : root.getAttribute("data-theme")
+
+  document.querySelectorAll("[data-theme-option]").forEach(button => {
+    const active = button.dataset.themeOption === current
+    button.setAttribute("aria-pressed", active ? "true" : "false")
+    button.classList.toggle("bg-base-100", active)
+    button.classList.toggle("shadow-sm", active)
+  })
+}
+
+syncThemeButtons()
+window.addEventListener("phx:set-theme", () => setTimeout(syncThemeButtons, 0))
+window.addEventListener("phx:page-loading-stop", syncThemeButtons)
+new MutationObserver(syncThemeButtons).observe(document.documentElement, {
+  attributes: true,
+  attributeFilter: ["data-theme", "data-theme-source"]
+})
+
 // The lines below enable quality of life phoenix_live_reload
 // development features:
 //

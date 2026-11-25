@@ -15,14 +15,19 @@ defmodule MiseWeb.SecurityLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok,
-     socket
-     |> assign(:page_title, "Security")
-     |> assign(:qr_svg, nil)
-     |> assign(:totp_secret, nil)
-     |> assign(:totp_uri, nil)
-     |> assign_oauth_providers()
-     |> load_security()}
+    socket =
+      socket
+      |> assign(:page_title, "Security")
+      |> assign(:qr_svg, nil)
+      |> assign(:totp_secret, nil)
+      |> assign(:totp_uri, nil)
+      |> assign(:passkeys, [])
+      |> assign(:identities, [])
+      |> assign(:totp_enabled, false)
+      |> assign(:totp_pending, false)
+      |> assign_oauth_providers()
+
+    {:ok, if(connected?(socket), do: load_security(socket), else: socket)}
   end
 
   @impl true
@@ -115,10 +120,13 @@ defmodule MiseWeb.SecurityLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
-      <h1 class="text-2xl font-semibold">Security</h1>
+    <Layouts.app flash={@flash} current_user={@current_user} active={:security}>
+      <.page_header>
+        Security
+        <:subtitle>Passkeys, authenticator codes, connected accounts and your profile.</:subtitle>
+      </.page_header>
 
-      <section class="card border border-base-300 bg-base-100 p-6 space-y-4">
+      <section class="index-card p-5 sm:p-6 space-y-4">
         <div class="flex items-center justify-between gap-4">
           <div>
             <h2 class="font-semibold">Passkeys</h2>
@@ -164,7 +172,7 @@ defmodule MiseWeb.SecurityLive do
         </ul>
       </section>
 
-      <section class="card border border-base-300 bg-base-100 p-6 space-y-4">
+      <section class="index-card p-5 sm:p-6 space-y-4">
         <div class="flex items-center justify-between gap-4">
           <div>
             <h2 class="font-semibold">Authenticator app</h2>
@@ -192,6 +200,7 @@ defmodule MiseWeb.SecurityLive do
                 <input
                   type="text"
                   name="code"
+                  aria-label="6-digit authenticator code"
                   inputmode="numeric"
                   pattern="[0-9]{6}"
                   maxlength="6"
@@ -210,6 +219,7 @@ defmodule MiseWeb.SecurityLive do
             :if={@totp_enabled}
             type="button"
             phx-click="disable_totp"
+            data-confirm="Disable authenticator codes for this account?"
             class="btn btn-ghost text-error"
           >
             Disable authenticator
@@ -219,7 +229,7 @@ defmodule MiseWeb.SecurityLive do
 
       <section
         :if={@oauth_providers != []}
-        class="card border border-base-300 bg-base-100 p-6 space-y-3"
+        class="index-card p-5 sm:p-6 space-y-3"
       >
         <h2 class="font-semibold">Connected accounts</h2>
         <div class="flex flex-wrap gap-2">
@@ -236,7 +246,7 @@ defmodule MiseWeb.SecurityLive do
         </ul>
       </section>
 
-      <section class="card border border-base-300 bg-base-100 p-6 space-y-3">
+      <section class="index-card p-5 sm:p-6 space-y-3">
         <h2 class="font-semibold">Profile</h2>
         <form id="profile-form" phx-submit="update_profile" class="space-y-3">
           <label class="form-control">
@@ -244,27 +254,19 @@ defmodule MiseWeb.SecurityLive do
             <input
               type="text"
               name="user[display_name]"
+              aria-label="Display name"
               value={@current_user.display_name}
               required
               class="input input-bordered"
             />
           </label>
-          <label class="label cursor-pointer justify-start gap-3">
-            <input
-              type="checkbox"
-              name="user[show_nutrition]"
-              value="true"
-              checked={@current_user.show_nutrition}
-              class="checkbox"
-            />
-            <span class="label-text">
-              Show nutrition to me (calories, macros, targets)
-            </span>
-          </label>
-          <p class="text-xs opacity-60">
-            Off by default. When off, no Mise surface — including chat — will show
-            calories, macros, targets, or judgmental food language.
-          </p>
+          <.checkbox_field
+            id="security-show-nutrition"
+            name="user[show_nutrition]"
+            label="Show nutrition to me (calories, macros, targets)"
+            checked={@current_user.show_nutrition}
+            hint="Off by default. When off, no Mise surface — including chat — shows numbers or judgmental food language."
+          />
           <button type="submit" class="btn btn-primary">Save profile</button>
         </form>
       </section>

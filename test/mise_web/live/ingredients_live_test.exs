@@ -122,7 +122,8 @@ defmodule MiseWeb.IngredientsLiveTest do
   end
 
   test "barcode fallback leads to manual entry and saves the confirmed record", %{conn: conn} do
-    conn = log_in(conn, user_fixture())
+    # Entering per-100g values requires nutrition display to be on.
+    conn = log_in(conn, user_fixture(%{show_nutrition: true}))
     {:ok, view, _html} = live(conn, ~p"/ingredients/scan")
 
     html =

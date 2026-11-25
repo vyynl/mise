@@ -57,9 +57,11 @@ defmodule MiseWeb.ChatLive do
     socket =
       socket
       |> assign(:page_title, "Ask Mise")
+      |> assign(:active, :chat)
       |> assign(:messages, [])
       |> assign(:state, %{})
       |> assign(:pending_proposal, nil)
+      |> assign(:pending_turn, nil)
       |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
 
     if connected?(socket) do
@@ -91,7 +93,14 @@ defmodule MiseWeb.ChatLive do
   @impl true
   def handle_event("send", %{"message" => %{"text" => text}}, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
-      {:ok, user} -> handle_turn(socket, user, text)
+      {:ok, user} -> start_turn(socket, user, text)
+      {:error, _reason} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("suggest", %{"text" => text}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> start_turn(socket, user, text)
       {:error, _reason} -> unauthenticated(socket)
     end
   end
@@ -113,42 +122,91 @@ defmodule MiseWeb.ChatLive do
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_async(:chat_turn, {:ok, result}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} ->
+        socket = assign(socket, :pending_turn, nil)
+
+        case result do
+          {:commit, %Action{} = action} -> committed(socket, user, action)
+          {:reply, reply} -> answered(socket, reply, user.show_nutrition)
+          {:clarify, reason} -> clarified(socket, reason, user.show_nutrition)
+          {:reject, reason} -> rejected(socket, reason, user.show_nutrition)
+        end
+
+      {:error, _reason} ->
+        unauthenticated(assign(socket, :pending_turn, nil))
+    end
+  end
+
+  def handle_async(:chat_turn, {:exit, _reason}, socket) do
+    {:noreply,
+     socket
+     |> assign(:pending_turn, nil)
+     |> append(%{
+       role: :system,
+       text: "That turn could not finish. Nothing was written; try again."
+     })}
+  end
+
+  @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
-      <header class="space-y-1">
-        <h1 class="text-2xl font-semibold">Ask Mise</h1>
-        <p class="text-sm opacity-70">
+    <Layouts.app flash={@flash} current_user={@current_user} active={@active}>
+      <.page_header>
+        Ask Mise
+        <:subtitle>
           Add to the shopping list, plan a week, or ask a cooking question. Every
           change comes back as a typed card; a plan shown here is still a draft.
-        </p>
-      </header>
+        </:subtitle>
+        <:meta>
+          <span class="inline-flex items-center gap-1">
+            <.icon name="hero-clock" class="size-3.5" />
+            Transcripts are ephemeral — this page forgets when you leave.
+          </span>
+        </:meta>
+      </.page_header>
 
-      <section class="card border border-base-300 bg-base-100 p-4">
-        <p :if={@messages == []} class="text-sm opacity-70">
-          Try “add milk”, “plan next week”, “check off onions”, or “how do I crisp
-          roast potatoes?”. Prose answers and classification misses may call the
-          model; typed actions never write without a handler.
-        </p>
+      <section class="index-card mt-4 overflow-hidden" aria-labelledby="chat-log-heading">
+        <h2 id="chat-log-heading" class="sr-only">Conversation</h2>
 
-        <ol id="chat-log" class="space-y-3">
+        <div :if={@messages == [] and !@pending_turn} class="p-4 sm:p-5">
+          <.empty_state icon="hero-chat-bubble-left-right" title="What can I do?">
+            Ask in plain language. Changes come back as cards you can check before
+            anything is written.
+          </.empty_state>
+
+          <div class="mt-2 flex flex-wrap justify-center gap-2" role="group" aria-label="Suggestions">
+            <button
+              :for={suggestion <- suggestions()}
+              type="button"
+              phx-click="suggest"
+              phx-value-text={suggestion}
+              class="btn btn-outline btn-sm"
+            >
+              {suggestion}
+            </button>
+          </div>
+        </div>
+
+        <ol id="chat-log" class="max-h-[60dvh] space-y-3 overflow-y-auto p-4 sm:p-5">
           <li :for={message <- @messages} id={"message-#{message.id}"} class="space-y-2">
-            <p :if={message.role == :user} class="text-right">
-              <span class="inline-block rounded-box bg-primary px-3 py-2 text-sm text-primary-content">
+            <p :if={message.role == :user} class="flex justify-end">
+              <span class="max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content">
                 {message.text}
               </span>
             </p>
 
             <div
               :if={message.role == :assistant}
-              class="rounded-box bg-base-200 px-3 py-2 text-sm whitespace-pre-line"
+              class="max-w-[90%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm whitespace-pre-line"
             >
               {message.text}
             </div>
 
-            <div :if={message.role == :system} class="px-3 text-xs italic opacity-70">
+            <p :if={message.role == :system} class="text-center text-xs italic muted">
               {message.text}
-            </div>
+            </p>
 
             <div
               :if={message.card_kind == :plan_proposal and message.proposal_live}
@@ -168,11 +226,25 @@ defmodule MiseWeb.ChatLive do
               </.link>
             </p>
           </li>
+
+          <li :if={@pending_turn} id="chat-pending" aria-busy="true" aria-live="polite">
+            <div class="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm">
+              <span class="loading loading-dots loading-sm" aria-hidden="true"></span>
+              <span>Thinking…</span>
+            </div>
+          </li>
         </ol>
       </section>
 
-      <form id="chat-form" phx-submit="send" class="flex flex-wrap gap-2">
+      <form
+        id="chat-form"
+        phx-submit="send"
+        class="action-bar mt-4 flex flex-wrap items-end gap-2 p-2"
+        aria-busy={to_string(@pending_turn != nil)}
+      >
+        <label for="chat-message" class="sr-only">Message</label>
         <input
+          id="chat-message"
           type="text"
           name="message[text]"
           maxlength="2000"
@@ -181,20 +253,46 @@ defmodule MiseWeb.ChatLive do
           placeholder="e.g. add 2 kg onions"
           class="input input-bordered flex-1"
         />
-        <button type="submit" class="btn btn-primary">Send</button>
+        <button
+          type="submit"
+          class="btn btn-primary"
+          phx-disable-with="Sending…"
+          disabled={@pending_turn}
+        >
+          Send
+        </button>
       </form>
+
+      <p class="mt-2 text-xs muted">
+        Plan previews never approve themselves. Applying a proposal still leaves the
+        waste gate in place.
+      </p>
     </Layouts.app>
     """
+  end
+
+  defp suggestions do
+    ["add 2 kg onions", "plan next week", "check off onions", "how do I crisp roast potatoes?"]
   end
 
   # ---------------------------------------------------------------------------
   # Turns
   # ---------------------------------------------------------------------------
 
-  defp handle_turn(socket, user, text) do
+  # The user's message and the pending marker paint immediately; the router
+  # (which may call the model) runs in a supervised task and lands in
+  # handle_async. Nothing blocks the frame before the round-trip.
+  defp start_turn(socket, user, text) do
     text = normalize(text)
 
     cond do
+      socket.assigns.pending_turn ->
+        {:noreply,
+         append(socket, %{
+           role: :system,
+           text: "Still working on the previous message. Send again when it answers."
+         })}
+
       text == "" ->
         {:noreply, socket}
 
@@ -207,13 +305,12 @@ defmodule MiseWeb.ChatLive do
 
       true ->
         socket = append(socket, %{role: :user, text: text})
+        ctx = context(socket, user)
 
-        case Router.handle(text, context(socket, user)) do
-          {:commit, %Action{} = action} -> committed(socket, user, action)
-          {:reply, reply} -> answered(socket, reply)
-          {:clarify, reason} -> clarified(socket, reason, user.show_nutrition)
-          {:reject, reason} -> rejected(socket, reason, user.show_nutrition)
-        end
+        {:noreply,
+         socket
+         |> assign(:pending_turn, text)
+         |> start_async(:chat_turn, fn -> Router.handle(text, ctx) end)}
     end
   end
 
@@ -321,12 +418,29 @@ defmodule MiseWeb.ChatLive do
     )
   end
 
-  defp answered(socket, reply) do
-    # `reply` already passed through Nutrition.filter/2 inside Mise.Llm.
-    {:noreply,
-     socket
-     |> assign(:state, Map.put(socket.assigns.state, :last_intent, "qa.general"))
-     |> append(%{role: :assistant, text: reply})}
+  defp answered(socket, reply, show_nutrition) do
+    # The model reply was filtered for the flag captured when the turn started.
+    # Re-filter against the freshly authorized flag: a flag change while the
+    # task was in flight must not append prose that is now hidden.
+    {text, state_extra} =
+      case Nutrition.filter(reply, show_nutrition: show_nutrition) do
+        {:ok, safe} ->
+          {safe, %{}}
+
+        {:blocked, _reason} ->
+          {"That answer is hidden under your current nutrition settings. Ask again if you still need it.",
+           %{cleared: true}}
+      end
+
+    socket =
+      socket
+      |> assign(
+        :state,
+        Map.merge(socket.assigns.state, Map.put(state_extra, :last_intent, "qa.general"))
+      )
+      |> append(%{role: :assistant, text: text})
+
+    {:noreply, socket}
   end
 
   defp clarified(socket, reason, show_nutrition) do

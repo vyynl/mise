@@ -28,6 +28,30 @@ defmodule MiseWeb.RecipeImportLive do
 
   @impl true
   def handle_event("preview", %{"url" => url}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} -> preview(socket, url)
+      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  def handle_event("commit", %{"import" => params}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> commit(socket, user, params)
+      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  def handle_event("role_changed", %{"import" => %{"role" => role}}, socket) do
+    case socket.assigns.proposal do
+      nil ->
+        {:noreply, socket}
+
+      proposal ->
+        {:noreply, assign(socket, :proposal, Map.put(proposal, :role, role_atom(role)))}
+    end
+  end
+
+  defp preview(socket, url) do
     case Importer.fetch(url) do
       {:ok, proposal} ->
         {:noreply,
@@ -47,7 +71,7 @@ defmodule MiseWeb.RecipeImportLive do
     end
   end
 
-  def handle_event("commit", %{"import" => params}, socket) do
+  defp commit(socket, user, params) do
     case socket.assigns.proposal do
       nil ->
         {:noreply, put_flash(socket, :error, "Preview a URL before importing.")}
@@ -56,7 +80,7 @@ defmodule MiseWeb.RecipeImportLive do
         merged = Map.merge(proposal, overrides(params))
         components = if params["include_components"] == "true", do: proposal.components, else: []
 
-        case Recipes.commit_import(merged, socket.assigns.current_user,
+        case Recipes.commit_import(merged, user,
                components: components,
                public: params["public"] == "true"
              ) do
@@ -79,141 +103,214 @@ defmodule MiseWeb.RecipeImportLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
-      <h1 class="text-2xl font-semibold">Import a recipe</h1>
-      <p class="text-sm opacity-70">
-        JSON-LD first, then a heuristic fallback. You confirm every field before it is saved.
-      </p>
+    <Layouts.app flash={@flash} current_user={@current_user} active={:recipes}>
+      <.page_header>
+        Import a recipe
+        <:subtitle>
+          JSON-LD first, then a heuristic fallback. You review every field before
+          anything is written.
+        </:subtitle>
+        <:actions>
+          <.link navigate={~p"/recipes"} class="btn btn-ghost btn-sm">Back to recipes</.link>
+        </:actions>
+      </.page_header>
 
-      <section class="card border border-base-300 bg-base-100 p-4 space-y-2">
-        <form id="import-url" phx-submit="preview" class="flex flex-wrap gap-2">
-          <input
-            type="url"
-            name="url"
-            value={@url}
-            placeholder="https://example.com/recipe"
-            required
-            class="input input-bordered flex-1"
-          />
-          <button type="submit" class="btn btn-primary">Preview</button>
-        </form>
-        <p :if={@error} class="text-sm text-error">{@error}</p>
-      </section>
+      <div class="mx-auto mt-6 max-w-3xl space-y-4">
+        <.section_card title="Recipe URL">
+          <form id="import-url" phx-submit="preview" class="space-y-3">
+            <.field for="import-url-field" label="Recipe URL" hint="Public http(s) pages only.">
+              <input
+                id="import-url-field"
+                type="url"
+                name="url"
+                value={@url}
+                placeholder="https://example.com/recipe"
+                required
+                class="input input-bordered w-full"
+              />
+            </.field>
+            <div class="flex items-center gap-3">
+              <button type="submit" class="btn btn-primary" phx-disable-with="Fetching…">
+                Preview
+              </button>
+              <span class="hidden items-center gap-2 text-sm muted phx-submit-loading:flex">
+                <span class="loading loading-spinner loading-sm" aria-hidden="true"></span>
+                Fetching and parsing…
+              </span>
+            </div>
+            <p :if={@error} class="rounded-field bg-error/10 p-2 text-sm text-error" role="alert">
+              {@error}
+            </p>
+          </form>
+        </.section_card>
 
-      <section :if={@proposal} class="card border border-base-300 bg-base-100 p-4 space-y-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <h2 class="font-semibold">Review</h2>
-          <span class="badge badge-ghost">{length(@proposal.raw_ingredients)} ingredients</span>
-          <span :if={@proposal.components != []} class="badge badge-info">
-            {length(@proposal.components)} component(s) proposed
-          </span>
-        </div>
+        <section :if={@proposal} class="space-y-4" aria-labelledby="import-review-heading">
+          <.section_card title="Review before saving" id="import-review">
+            <div class="mb-3 flex flex-wrap items-center gap-2">
+              <.badge tone={:muted}>{length(@proposal.raw_ingredients)} ingredients</.badge>
+              <.badge :if={@proposal.components != []} tone={:info}>
+                {length(@proposal.components)} component(s) proposed
+              </.badge>
+            </div>
 
-        <p :for={warning <- @proposal.warnings} class="text-sm text-warning">{warning}</p>
-        <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
+            <p :for={warning <- @proposal.warnings} class="text-sm text-warning">{warning}</p>
+            <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
 
-        <form id="import-commit" phx-submit="commit" class="grid gap-3 sm:grid-cols-3">
-          <label class="form-control sm:col-span-2">
-            <span class="label-text">Title</span>
-            <input
-              type="text"
-              name="import[title]"
-              value={@proposal.title}
-              required
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Role</span>
-            <select name="import[role]" class="select select-bordered">
-              <option :for={role <- Recipe.roles()} value={role} selected={@proposal.role == role}>
-                {label(role)}
-              </option>
-            </select>
-          </label>
-          <label class="form-control">
-            <span class="label-text">Cuisine</span>
-            <input
-              type="text"
-              name="import[cuisine]"
-              value={@proposal.cuisine}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Servings</span>
-            <input
-              type="number"
-              min="1"
-              name="import[servings]"
-              value={@proposal.servings}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Prep minutes</span>
-            <input
-              type="number"
-              min="0"
-              name="import[prep_minutes]"
-              value={@proposal.prep_minutes}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control">
-            <span class="label-text">Cook minutes</span>
-            <input
-              type="number"
-              min="0"
-              name="import[cook_minutes]"
-              value={@proposal.cook_minutes}
-              class="input input-bordered"
-            />
-          </label>
-          <label class="form-control sm:col-span-3">
-            <span class="label-text">Ingredients (one per line)</span>
-            <textarea name="import[raw_ingredients]" rows="8" class="textarea textarea-bordered">{Enum.join(@proposal.raw_ingredients, "\n")}</textarea>
-          </label>
-          <label class="form-control sm:col-span-3">
-            <span class="label-text">Instructions</span>
-            <textarea name="import[instructions]" rows="10" class="textarea textarea-bordered">{@proposal.instructions}</textarea>
-          </label>
+            <form id="import-commit" phx-submit="commit" class="mt-3 space-y-5">
+              <fieldset class="space-y-3">
+                <legend class="eyebrow mb-2">Basics</legend>
+                <.field for="import-title" label="Title">
+                  <input
+                    id="import-title"
+                    type="text"
+                    name="import[title]"
+                    value={@proposal.title}
+                    required
+                    class="input input-bordered w-full"
+                  />
+                </.field>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <.field for="import-role" label="Culinary role">
+                    <select
+                      id="import-role"
+                      name="import[role]"
+                      phx-change="role_changed"
+                      class="select select-bordered w-full"
+                    >
+                      <option
+                        :for={role <- Recipe.roles()}
+                        value={role}
+                        selected={@proposal.role == role}
+                      >
+                        {label(role)}
+                      </option>
+                    </select>
+                  </.field>
+                  <.field for="import-cuisine" label="Cuisine">
+                    <input
+                      id="import-cuisine"
+                      type="text"
+                      name="import[cuisine]"
+                      value={@proposal.cuisine}
+                      class="input input-bordered w-full"
+                    />
+                  </.field>
+                  <.field for="import-servings" label="Servings">
+                    <input
+                      id="import-servings"
+                      type="number"
+                      min="1"
+                      name="import[servings]"
+                      value={@proposal.servings}
+                      class="input input-bordered w-full"
+                    />
+                  </.field>
+                </div>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <.field for="import-prep" label="Prep minutes">
+                    <input
+                      id="import-prep"
+                      type="number"
+                      min="0"
+                      name="import[prep_minutes]"
+                      value={@proposal.prep_minutes}
+                      class="input input-bordered w-full"
+                    />
+                  </.field>
+                  <.field for="import-cook" label="Cook minutes">
+                    <input
+                      id="import-cook"
+                      type="number"
+                      min="0"
+                      name="import[cook_minutes]"
+                      value={@proposal.cook_minutes}
+                      class="input input-bordered w-full"
+                    />
+                  </.field>
+                </div>
+              </fieldset>
 
-          <label
-            :if={@proposal.components != []}
-            class="label cursor-pointer justify-start gap-2 sm:col-span-2"
-          >
-            <input
-              type="checkbox"
-              name="import[include_components]"
-              value="true"
-              checked={@include_components}
-              class="checkbox"
-            />
-            <span class="label-text">
-              Create {length(@proposal.components)} component recipe(s): {Enum.map_join(
-                @proposal.components,
-                ", ",
-                & &1.title
-              )}
-            </span>
-          </label>
+              <fieldset class="space-y-1 border-t border-base-200 pt-4">
+                <legend class="eyebrow mb-2">Meal tags</legend>
+                <div class="grid gap-1 sm:grid-cols-2">
+                  <.checkbox_field
+                    :for={{field, label} <- import_tag_options()}
+                    id={"import-#{field}"}
+                    name={"import[#{field}]"}
+                    label={label}
+                    checked={Map.get(Recipe.default_meal_tags(@proposal.role), field, false)}
+                  />
+                </div>
+              </fieldset>
 
-          <label class="label cursor-pointer justify-start gap-2">
-            <input type="checkbox" name="import[public]" value="true" class="checkbox" />
-            <span class="label-text">List in public browse</span>
-          </label>
+              <fieldset class="space-y-3 border-t border-base-200 pt-4">
+                <legend class="eyebrow mb-2">Content</legend>
+                <.field for="import-ingredients" label="Ingredients (one per line)">
+                  <textarea
+                    id="import-ingredients"
+                    name="import[raw_ingredients]"
+                    rows="8"
+                    class="textarea textarea-bordered w-full"
+                  >{Enum.join(@proposal.raw_ingredients, "\n")}</textarea>
+                </.field>
+                <.field for="import-instructions" label="Instructions">
+                  <textarea
+                    id="import-instructions"
+                    name="import[instructions]"
+                    rows="10"
+                    class="textarea textarea-bordered w-full"
+                  >{@proposal.instructions}</textarea>
+                </.field>
+              </fieldset>
 
-          <div class="sm:col-span-3">
-            <button type="submit" class="btn btn-primary">Import recipe</button>
-          </div>
-        </form>
-      </section>
+              <fieldset class="space-y-2 border-t border-base-200 pt-4">
+                <legend class="eyebrow mb-2">Publishing</legend>
+                <.checkbox_field
+                  :if={@proposal.components != []}
+                  id="import-components"
+                  name="import[include_components]"
+                  label={"Create #{length(@proposal.components)} component recipe(s): #{Enum.map_join(@proposal.components, ", ", & &1.title)}"}
+                  checked={@include_components}
+                />
+                <.checkbox_field
+                  id="import-public"
+                  name="import[public]"
+                  label="List in public browse"
+                />
+              </fieldset>
+
+              <div class="flex justify-end gap-2 border-t border-base-200 pt-4">
+                <button type="submit" class="btn btn-primary" phx-disable-with="Saving…">
+                  Import recipe
+                </button>
+              </div>
+            </form>
+          </.section_card>
+        </section>
+      </div>
     </Layouts.app>
     """
   end
 
+  defp import_tag_options do
+    [
+      {:meal_breakfast, "Breakfast"},
+      {:meal_lunch, "Lunch"},
+      {:meal_dinner, "Dinner"},
+      {:meal_snacks, "Snacks"}
+    ]
+  end
+
   defp overrides(params) do
+    tag_fields = [:meal_breakfast, :meal_lunch, :meal_dinner, :meal_snacks]
+
+    tag_attrs =
+      for field <- tag_fields,
+          Map.has_key?(params, Atom.to_string(field)),
+          into: %{} do
+        {field, params[Atom.to_string(field)] == "true"}
+      end
+
     %{
       title: params["title"],
       role: role_atom(params["role"]),
@@ -224,6 +321,7 @@ defmodule MiseWeb.RecipeImportLive do
       instructions: blank_to_nil(params["instructions"]),
       raw_ingredients: split_lines(params["raw_ingredients"])
     }
+    |> Map.merge(tag_attrs)
   end
 
   defp role_atom(role) when is_binary(role) do

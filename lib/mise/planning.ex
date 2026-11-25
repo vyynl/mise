@@ -2,9 +2,10 @@ defmodule Mise.Planning do
   @moduledoc """
   Planning profiles and preference capture.
 
-  This context owns `planning_profiles`, `planning_variety_tunables` and
-  `planning_preference_statements`. It is the only writer of those tables; the
-  planner reads them through `Mise.Planning.InternalApi`.
+  This context owns `planning_profiles`, `planning_variety_tunables`,
+  `planning_preference_statements` and `planning_fallback_meals`. It is the only
+  writer of those tables; the planner reads them through
+  `Mise.Planning.InternalApi`.
 
   ## What a profile is for
 
@@ -35,6 +36,7 @@ defmodule Mise.Planning do
   alias Mise.Accounts
 
   alias Mise.Planning.{
+    FallbackMeal,
     PreferenceCapture,
     PreferenceStatement,
     Profile,
@@ -177,6 +179,138 @@ defmodule Mise.Planning do
       :disabled
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # Assumed / fallback meals
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Fallback rows for a profile, keyed by meal type, with an empty row of
+  defaults for every type that has not been configured.
+  """
+  def fallback_meals(%Profile{id: profile_id}) do
+    rows =
+      Repo.all(
+        from f in FallbackMeal,
+          where: f.profile_id == ^profile_id,
+          order_by: [asc: f.meal_type]
+      )
+
+    Map.new(FallbackMeal.meal_types(), fn meal_type ->
+      row = Enum.find(rows, &(&1.meal_type == meal_type))
+
+      {meal_type,
+       row || %FallbackMeal{profile_id: profile_id, meal_type: meal_type, enabled: false}}
+    end)
+  end
+
+  def get_fallback_meal(%Profile{id: profile_id}, meal_type)
+      when meal_type in [:breakfast, :lunch, :dinner, :snacks] do
+    Repo.get_by(FallbackMeal, profile_id: profile_id, meal_type: meal_type)
+  end
+
+  @doc """
+  Creates or updates the fallback for one meal type.
+
+  There is no day dimension and at most one row per type. Blank numeric fields
+  are stored as `nil`, so an incomplete row is ignored by the planner rather
+  than read as zero.
+  """
+  def upsert_fallback_meal(%Profile{} = profile, meal_type, attrs)
+      when meal_type in [:breakfast, :lunch, :dinner, :snacks] do
+    attrs =
+      attrs
+      |> normalize_fallback_attrs()
+      |> Map.put(:meal_type, meal_type)
+
+    case get_fallback_meal(profile, meal_type) do
+      nil ->
+        %FallbackMeal{profile_id: profile.id}
+        |> FallbackMeal.changeset(attrs)
+        |> Repo.insert()
+
+      existing ->
+        existing |> FallbackMeal.changeset(attrs) |> Repo.update()
+    end
+  end
+
+  @doc """
+  Saves several fallback rows in one transaction.
+
+  `rows` is `[{meal_type, attrs}]`. A validation error rolls every row back, so
+  the planning form can never leave half of the assumed meals written.
+  """
+  def save_fallback_meals(%Profile{} = profile, rows) when is_list(rows) do
+    Repo.transaction(fn -> put_fallback_rows(profile, rows) end)
+  end
+
+  defp put_fallback_rows(profile, rows) do
+    Enum.reduce_while(rows, [], fn {meal_type, attrs}, acc ->
+      case upsert_fallback_meal(profile, meal_type, attrs) do
+        {:ok, row} -> {:cont, [row | acc]}
+        {:error, changeset} -> {:halt, Repo.rollback(changeset)}
+      end
+    end)
+  end
+
+  def delete_fallback_meal(%Profile{} = profile, meal_type)
+      when meal_type in [:breakfast, :lunch, :dinner, :snacks] do
+    case get_fallback_meal(profile, meal_type) do
+      nil ->
+        {:ok, 0}
+
+      row ->
+        Repo.delete!(row)
+        {:ok, 1}
+    end
+  end
+
+  @doc "Fallback rows that should contribute to planning: enabled and complete."
+  def complete_fallback_meals(%Profile{} = profile) do
+    profile
+    |> fallback_meals()
+    |> Enum.filter(fn {_meal_type, row} -> FallbackMeal.complete?(row) end)
+    |> Map.new()
+  end
+
+  defp normalize_fallback_attrs(attrs) when is_map(attrs) do
+    allowed = %{
+      "name" => :name,
+      "kcal" => :kcal,
+      "protein_g" => :protein_g,
+      "carbs_g" => :carbs_g,
+      "fat_g" => :fat_g,
+      "enabled" => :enabled
+    }
+
+    Enum.reduce(attrs, %{}, fn {key, value}, acc ->
+      case key do
+        key when is_atom(key) -> Map.put(acc, key, normalize_fallback_value(value))
+        key when is_binary(key) -> maybe_put_fallback(acc, allowed, key, value)
+        _other -> acc
+      end
+    end)
+  end
+
+  defp normalize_fallback_attrs(_attrs), do: %{}
+
+  defp maybe_put_fallback(acc, allowed, key, value) do
+    case Map.fetch(allowed, key) do
+      {:ok, field} -> Map.put(acc, field, normalize_fallback_value(value))
+      :error -> acc
+    end
+  end
+
+  defp normalize_fallback_value(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      "true" -> true
+      "false" -> false
+      trimmed -> trimmed
+    end
+  end
+
+  defp normalize_fallback_value(value), do: value
 
   # ---------------------------------------------------------------------------
   # Display-flag events

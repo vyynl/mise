@@ -258,7 +258,18 @@ defmodule Mise.Planner do
   end
 
   defp solver_opts(opts) do
-    [:profiles, :recipes, :ingredients, :preferred_limit, :max_passes]
+    [
+      :profiles,
+      :recipes,
+      :ingredients,
+      :preferred_limit,
+      :max_passes,
+      :cook_user_ids,
+      :batch_ok,
+      :leftover_preference,
+      :max_minutes,
+      :non_repeat_days
+    ]
     |> Enum.reduce([], fn key, acc ->
       case Keyword.fetch(opts, key) do
         {:ok, value} -> [{key, value} | acc]

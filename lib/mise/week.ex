@@ -3,12 +3,14 @@ defmodule Mise.Week do
   Weekday and slot vocabulary shared by planning, week plans and the solver.
 
   Weeks are ISO weeks: `week_start_date` is always a Monday, days are keyed
-  `mon`..`sun`, and a day is split into the three meal slots a household plans
-  for. Keys are strings because they are stored in JSON maps.
+  `mon`..`sun`, and a day is split into the meal slots a household plans for.
+  Breakfast, lunch and dinner are always available; `:snack` is an optional
+  fourth slot that is off by default (see `Mise.Planning.Availability`). Keys
+  are strings because they are stored in JSON maps.
   """
 
   @days ~w(mon tue wed thu fri sat sun)
-  @slot_types [:breakfast, :lunch, :dinner]
+  @slot_types [:breakfast, :lunch, :dinner, :snack]
   @long_days ~w(Monday Tuesday Wednesday Thursday Friday Saturday Sunday)
 
   def days, do: @days
@@ -30,8 +32,9 @@ defmodule Mise.Week do
   def slot_label(:breakfast), do: "Breakfast"
   def slot_label(:lunch), do: "Lunch"
   def slot_label(:dinner), do: "Dinner"
+  def slot_label(:snack), do: "Snacks"
 
-  @doc "Meal order inside a day: breakfast 0, lunch 1, dinner 2."
+  @doc "Meal order inside a day: breakfast 0, lunch 1, dinner 2, snack 3."
   def meal_index(slot_type), do: Enum.find_index(@slot_types, &(&1 == slot_type))
 
   @doc "The JSON key for a date's weekday."

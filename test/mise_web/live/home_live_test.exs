@@ -1,0 +1,117 @@
+defmodule MiseWeb.HomeLiveTest do
+  use MiseWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+  import Mise.PlanningFixtures
+
+  alias Mise.Accounts
+  alias Mise.Planning
+  alias Mise.Recipes
+  alias Mise.Repo
+  alias Mise.Week
+  alias Mise.WeekPlans
+  alias Mise.WeekPlans.Slot
+
+  test "requires authentication", %{conn: conn} do
+    assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/")
+  end
+
+  test "hidden nutrition renders no nutrition block", %{conn: conn} do
+    user = user_fixture(%{show_nutrition: false})
+    profile_fixture(user)
+
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/")
+    html = render_async(view)
+
+    refute html =~ "Today’s target"
+    refute html =~ "Nutrition targets"
+    refute html =~ "kcal"
+  end
+
+  test "shown nutrition with goals off shows a CTA, not numbers", %{conn: conn} do
+    user = user_fixture(%{show_nutrition: true})
+    profile_fixture(user)
+
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/")
+    html = render_async(view)
+
+    assert html =~ "Nutrition targets"
+    assert html =~ "Set nutrition targets"
+    refute html =~ "Today’s target"
+  end
+
+  test "shown nutrition with goals on renders target progress", %{conn: conn} do
+    user = user_fixture(%{show_nutrition: true})
+
+    profile_fixture(user, %{
+      goals_opt_in: true,
+      goal: :maintain,
+      target_kcal: 2000,
+      target_protein_g: 120,
+      target_carbs_g: 220,
+      target_fat_g: 60
+    })
+
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/")
+    html = render_async(view)
+
+    assert html =~ "Today’s target"
+    assert html =~ "Protein"
+    assert html =~ "Update targets"
+  end
+
+  test "a nutrition opt-out broadcast clears the dashboard targets", %{conn: conn} do
+    user = user_fixture(%{show_nutrition: true})
+
+    profile_fixture(user, %{
+      goals_opt_in: true,
+      goal: :maintain,
+      target_kcal: 2000,
+      target_protein_g: 120,
+      target_carbs_g: 220,
+      target_fat_g: 60
+    })
+
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/")
+    assert render_async(view) =~ "Today’s target"
+
+    {:ok, updated} = Accounts.update_user_profile(user, %{show_nutrition: false})
+    Planning.broadcast_nutrition_change(updated.id)
+
+    html = render_async(view)
+    refute html =~ "Today’s target"
+    refute html =~ "Daily calories"
+  end
+
+  test "today's meals link the signed-in recipe page", %{conn: conn} do
+    user = user_fixture()
+    profile_fixture(user)
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Tuesday soup", servings: 2}, user)
+
+    today = Date.utc_today()
+    plan = week_plan_fixture(%{week_start_date: Week.monday(today)})
+
+    {:ok, _slot} =
+      Slot.changeset(
+        %Slot{week_plan_id: plan.id},
+        %{
+          date: today,
+          slot_type: :dinner,
+          user_id: user.id,
+          source: :planned,
+          recipe_id: recipe.id,
+          cook_user_id: user.id,
+          batch_size: 1
+        },
+        plan.week_start_date
+      )
+      |> Repo.insert()
+
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/")
+    html = render_async(view)
+
+    assert html =~ "Tuesday soup"
+    assert html =~ ~p"/recipes/#{recipe.id}"
+    assert WeekPlans.get_week_plan_by_week_start(Week.monday(today))
+  end
+end

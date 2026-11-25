@@ -265,6 +265,9 @@ defmodule MiseWeb.ChatLiveTest do
     view
     |> form("#chat-form", %{"message" => %{"text" => text}})
     |> render_submit()
+
+    # The router runs in a supervised task; wait for its result before asserting.
+    render_async(view)
   end
 
   defp configure_qa(answer) do

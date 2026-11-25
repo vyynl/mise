@@ -49,7 +49,7 @@ defmodule MiseWeb.PlansLiveTest do
     [slot] = WeekPlans.list_slots(plan)
 
     {:ok, view, html} = live(conn, ~p"/plans/#{Date.to_iso8601(monday)}")
-    assert html =~ "no recipe yet"
+    assert html =~ "No recipe yet"
 
     html =
       render_submit(view, "save_slot", %{

@@ -15,13 +15,15 @@ defmodule MiseWeb.AdminLive.Users do
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok,
-     socket
-     |> assign(:page_title, "Household")
-     |> assign(:setup_url, nil)
-     |> assign(:setup_for, nil)
-     |> assign(:form_errors, [])
-     |> load_users()}
+    socket =
+      socket
+      |> assign(:page_title, "Household")
+      |> assign(:setup_url, nil)
+      |> assign(:setup_for, nil)
+      |> assign(:form_errors, [])
+      |> assign(:users, [])
+
+    {:ok, if(connected?(socket), do: load_users(socket), else: socket)}
   end
 
   @impl true
@@ -92,17 +94,18 @@ defmodule MiseWeb.AdminLive.Users do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user}>
-      <h1 class="text-2xl font-semibold">Household</h1>
-      <p class="text-sm opacity-70">
-        Accounts are admin-managed. There is no self-registration.
-      </p>
+      <.page_header>
+        Household
+        <:subtitle>Accounts are admin-managed. There is no self-registration.</:subtitle>
+      </.page_header>
 
       <%= if @setup_url do %>
-        <section class="card border border-success/50 bg-success/10 p-5 space-y-2">
+        <section class="mt-6 rounded-box border border-success/50 bg-success/10 p-5 space-y-2">
           <h2 class="font-semibold">One-time setup link for {@setup_for}</h2>
           <input
             type="text"
             readonly
+            aria-label="One-time setup link"
             value={@setup_url}
             class="input input-bordered w-full font-mono text-xs"
           />
@@ -112,7 +115,7 @@ defmodule MiseWeb.AdminLive.Users do
         </section>
       <% end %>
 
-      <section class="card border border-base-300 bg-base-100 p-6 space-y-4">
+      <section class="index-card mt-6 p-5 sm:p-6 space-y-4">
         <h2 class="font-semibold">Add a user</h2>
 
         <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
@@ -143,7 +146,7 @@ defmodule MiseWeb.AdminLive.Users do
         </form>
       </section>
 
-      <section class="card border border-base-300 bg-base-100 p-6 space-y-4">
+      <section class="index-card mt-6 p-5 sm:p-6 space-y-4">
         <h2 class="font-semibold">Users</h2>
 
         <article :for={user <- @users} class="border-t border-base-200 pt-4 first:border-0 first:pt-0">

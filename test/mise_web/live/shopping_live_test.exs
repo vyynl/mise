@@ -17,7 +17,7 @@ defmodule MiseWeb.ShoppingLiveTest do
     conn = log_in(conn, user)
     {:ok, view, html} = live(conn, ~p"/shopping")
 
-    assert html =~ "Nothing on the list yet"
+    assert html =~ "The list is empty"
 
     html =
       render_submit(view, "add", %{

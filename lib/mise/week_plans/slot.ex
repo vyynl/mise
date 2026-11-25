@@ -24,7 +24,7 @@ defmodule Mise.WeekPlans.Slot do
 
   alias Mise.Week
 
-  @slot_types [:breakfast, :lunch, :dinner]
+  @slot_types [:breakfast, :lunch, :dinner, :snack]
   @sources [:planned, :leftover, :skip]
   @max_batch_size 20
 

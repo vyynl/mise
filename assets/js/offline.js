@@ -139,6 +139,14 @@ export const ShoppingOutbox = {
       if (!this.offline()) return;
       if (!(event.target instanceof Element)) return;
 
+      const needsNetwork = event.target.closest("[data-offline-requires-network]");
+      if (needsNetwork) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.note("That action needs a connection. Try again once you are back online.");
+        return;
+      }
+
       const target = event.target.closest("[data-outbox]");
       if (!target) return;
 
@@ -197,34 +205,47 @@ export const ShoppingOutbox = {
     }
   },
 
-  queueCheck(button) {
+  async queueCheck(button) {
     if (!button.dataset.itemUuid) return;
 
-    const checked = button.dataset.checked !== "true";
+    const wasChecked = button.dataset.checked === "true";
+    const checked = !wasChecked;
     paintChecked(button, checked);
 
-    this.enqueue({
+    const seq = await this.enqueue({
       op: "check",
       uuid: button.dataset.itemUuid,
       fields: { checked },
       client_ts: now(),
     });
+
+    if (seq === null) {
+      paintChecked(button, wasChecked);
+      this.note("The check was not queued. The list was restored.");
+    }
   },
 
-  queueDelete(button) {
+  async queueDelete(button) {
     if (!button.dataset.itemUuid) return;
 
     if (!window.confirm(button.dataset.confirm || "Remove this item?")) return;
 
     const row = button.closest("li");
+    const parent = row ? row.parentNode : null;
+    const next = row ? row.nextSibling : null;
     if (row) row.remove();
 
-    this.enqueue({
+    const seq = await this.enqueue({
       op: "delete",
       uuid: button.dataset.itemUuid,
       fields: {},
       client_ts: now(),
     });
+
+    if (seq === null && parent && row) {
+      parent.insertBefore(row, next);
+      this.note("The removal was not queued. The item was restored.");
+    }
   },
 
   queueAdd(form) {
@@ -248,24 +269,36 @@ export const ShoppingOutbox = {
     const operation = { op: "add", uuid: uuid(), fields, client_ts: now() };
 
     this.enqueue(operation).then((seq) => {
-      if (seq !== null && seq !== undefined) this.renderPending(seq, trimmed);
-    });
+      if (seq === null || seq === undefined) {
+        this.note("The item was not queued. The form was left intact.");
+        return;
+      }
 
-    form.reset();
-    this.note("Added offline; it will sync when the connection returns.");
+      this.renderPending(seq, trimmed);
+      form.reset();
+      this.note("Added offline; it will sync when the connection returns.");
+    });
   },
 
-  queueUpdate(form) {
+  async queueUpdate(form) {
     const select = form.querySelector("select[name='item[category]']");
     if (!select || !form.dataset.itemUuid) return;
 
-    this.enqueue({
+    const previous = select.dataset.previousValue || select.value;
+    const seq = await this.enqueue({
       op: "update",
       uuid: form.dataset.itemUuid,
       fields: { category: select.value },
       client_ts: now(),
     });
 
+    if (seq === null) {
+      select.value = previous;
+      this.note("The category change was not queued. The value was restored.");
+      return;
+    }
+
+    select.dataset.previousValue = select.value;
     this.note("Category change queued.");
   },
 
@@ -483,11 +516,13 @@ export const ShoppingOutbox = {
     item.dataset.seq = String(seq);
     item.textContent = `${name} — queued`;
     list.appendChild(item);
+    setOutboxBanner();
   },
 
   clearPendingDom() {
     const list = document.getElementById("outbox-pending");
     if (list) list.replaceChildren();
+    setOutboxBanner();
   },
 
   note(message) {
@@ -495,12 +530,28 @@ export const ShoppingOutbox = {
     if (!status) return;
 
     status.textContent = message;
+    setOutboxBanner();
     clearTimeout(this.noteTimer);
     this.noteTimer = setTimeout(() => {
       status.textContent = "";
+      setOutboxBanner();
     }, 10000);
   },
 };
+
+// The queue banner is hidden until there is something to say, but it is always
+// in the DOM so the first optimistic change paints without a server render.
+function setOutboxBanner() {
+  const banner = document.getElementById("outbox-banner");
+  if (!banner) return;
+
+  const list = document.getElementById("outbox-pending");
+  const status = document.getElementById("outbox-status");
+  const visible =
+    (list && list.children.length > 0) ||
+    (status && status.textContent.trim().length > 0)
+  banner.classList.toggle("hidden", !visible)
+}
 
 function paintChecked(button, checked) {
   button.dataset.checked = String(checked);

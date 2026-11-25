@@ -20,11 +20,16 @@ defmodule Mise.Recipes.Recipe do
   alias Mise.Recipes.StringList
 
   @roles [:entree, :side, :snack, :breakfast, :dessert, :sauce, :bread, :drink, :component]
+  @meal_tags [:breakfast, :lunch, :dinner, :snacks]
 
   schema "recipes" do
     field :slug, :string
     field :title, :string
     field :role, Ecto.Enum, values: @roles, default: :entree
+    field :meal_breakfast, :boolean, default: false
+    field :meal_lunch, :boolean, default: false
+    field :meal_dinner, :boolean, default: false
+    field :meal_snacks, :boolean, default: false
     field :source_url, :string
     field :cuisine, :string
     field :chef_or_origin, :string
@@ -52,11 +57,17 @@ defmodule Mise.Recipes.Recipe do
   end
 
   def changeset(recipe, attrs) do
+    attrs = default_meal_tags_on_insert(recipe, attrs)
+
     recipe
     |> cast(attrs, [
       :slug,
       :title,
       :role,
+      :meal_breakfast,
+      :meal_lunch,
+      :meal_dinner,
+      :meal_snacks,
       :source_url,
       :cuisine,
       :chef_or_origin,
@@ -86,13 +97,106 @@ defmodule Mise.Recipes.Recipe do
     |> unique_constraint(:slug)
   end
 
-  @doc "Roles a slot may accept. `component` and `sauce` never fill a slot alone."
+  @doc """
+  The meal tags a new recipe starts with, derived from its culinary role.
+
+  Tags are the planner's eligibility vocabulary; `role` still describes the
+  dish. A user can override or clear every tag in the form, so this is only a
+  starting point.
+  """
+  def default_meal_tags(:breakfast), do: %{meal_breakfast: true}
+  def default_meal_tags(:snack), do: %{meal_lunch: true, meal_snacks: true}
+
+  def default_meal_tags(role) when role in [:entree, :side, :sauce],
+    do: %{meal_lunch: true, meal_dinner: true}
+
+  def default_meal_tags(role) when role in [:bread, :drink],
+    do: %{meal_breakfast: true, meal_lunch: true, meal_dinner: true}
+
+  def default_meal_tags(:dessert), do: %{meal_snacks: true}
+  def default_meal_tags(_role), do: %{}
+
+  @doc "The meal tags set on a recipe, in canonical order."
+  def meal_tags(%__MODULE__{} = recipe) do
+    Enum.filter(@meal_tags, &meal_tag_set?(recipe, &1))
+  end
+
+  @doc "True when the recipe is eligible for the given slot type."
+  def slot_compatible?(%__MODULE__{} = recipe, slot_type) do
+    case slot_type do
+      :breakfast -> recipe.meal_breakfast == true
+      :lunch -> recipe.meal_lunch == true
+      :dinner -> recipe.meal_dinner == true
+      :snack -> recipe.meal_snacks == true
+      _other -> false
+    end
+  end
+
+  def slot_compatible?(role, slot_type) when is_atom(role) do
+    default_meal_tags(role)
+    |> Map.get(tag_field(slot_type), false)
+  end
+
+  def slot_compatible?(_recipe, _slot_type), do: false
+
+  defp meal_tag_set?(recipe, :breakfast), do: recipe.meal_breakfast == true
+  defp meal_tag_set?(recipe, :lunch), do: recipe.meal_lunch == true
+  defp meal_tag_set?(recipe, :dinner), do: recipe.meal_dinner == true
+  defp meal_tag_set?(recipe, :snacks), do: recipe.meal_snacks == true
+
+  defp tag_field(:breakfast), do: :meal_breakfast
+  defp tag_field(:lunch), do: :meal_lunch
+  defp tag_field(:dinner), do: :meal_dinner
+  defp tag_field(:snack), do: :meal_snacks
+  defp tag_field(_slot_type), do: :meal_unknown
+
+  @doc """
+  Roles a slot may accept, kept for presentation only.
+
+  Planning eligibility is decided by meal tags (`slot_compatible?/2`).
+  `component` and `sauce` never fill a slot alone.
+  """
   def slot_roles(:breakfast), do: [:breakfast, :bread, :drink, :side]
   def slot_roles(:lunch), do: [:entree, :side, :sauce, :snack]
   def slot_roles(:dinner), do: [:entree, :side, :sauce]
+  def slot_roles(:snack), do: [:snack, :dessert, :side]
   def slot_roles(_), do: [:entree]
 
-  def slot_compatible?(role, slot_type), do: role in slot_roles(slot_type)
+  # A brand-new recipe starts from its role's tags unless the caller supplied
+  # tag fields explicitly (the form always does, so clearing every box sticks).
+  defp default_meal_tags_on_insert(recipe, attrs) do
+    if is_nil(recipe.id) and not meal_tag_attrs?(attrs) do
+      role = attrs_role(attrs)
+      Map.merge(default_meal_tags(role), Map.new(attrs))
+    else
+      attrs
+    end
+  end
+
+  defp meal_tag_attrs?(attrs) do
+    Enum.any?(Map.keys(Map.new(attrs)), &(tag_field_for_key(&1) != nil))
+  end
+
+  defp tag_field_for_key(key)
+       when key in [:meal_breakfast, :meal_lunch, :meal_dinner, :meal_snacks],
+       do: key
+
+  defp tag_field_for_key(key) when is_binary(key) do
+    Enum.find([:meal_breakfast, :meal_lunch, :meal_dinner, :meal_snacks], fn field ->
+      Atom.to_string(field) == key
+    end)
+  end
+
+  defp tag_field_for_key(_key), do: nil
+
+  defp attrs_role(attrs) do
+    case Map.get(Map.new(attrs), :role) || Map.get(Map.new(attrs), "role") do
+      nil -> :entree
+      role when is_atom(role) -> role
+      role when is_binary(role) -> Enum.find(@roles, :entree, &(Atom.to_string(&1) == role))
+      _other -> :entree
+    end
+  end
 
   @doc """
   Cooked weight per serving.
