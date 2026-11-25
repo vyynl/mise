@@ -10,6 +10,7 @@ defmodule MiseWeb.RecipeImportLive do
 
   use MiseWeb, :live_view
 
+  alias Mise.Ingredients.Matcher
   alias Mise.Recipes
   alias Mise.Recipes.{Importer, Measurement, Recipe}
 
@@ -42,15 +43,74 @@ defmodule MiseWeb.RecipeImportLive do
     end
   end
 
-  def handle_event("role_changed", %{"import" => %{"role" => role}}, socket) do
-    case socket.assigns.proposal do
-      nil ->
+  def handle_event("preview_changed", %{"import" => params}, socket) do
+    case {MiseWeb.LiveAuth.authorize(socket), socket.assigns.proposal} do
+      {{:ok, _user}, %{} = proposal} ->
+        {:noreply, assign(socket, :proposal, apply_preview_changes(proposal, params))}
+
+      {{:ok, _user}, nil} ->
         {:noreply, socket}
 
-      proposal ->
-        {:noreply, assign(socket, :proposal, Map.put(proposal, :role, role_atom(role)))}
+      {{:error, _reason}, _proposal} ->
+        {:noreply, put_flash(socket, :error, "Sign in to continue.")}
     end
   end
+
+  def handle_event("move_ingredient_up", %{"index" => index}, socket) do
+    ingredient_order_event(socket, :up, index)
+  end
+
+  def handle_event("move_ingredient_down", %{"index" => index}, socket) do
+    ingredient_order_event(socket, :down, index)
+  end
+
+  def handle_event("remove_ingredient", %{"index" => index}, socket) do
+    ingredient_order_event(socket, :remove, index)
+  end
+
+  defp ingredient_order_event(socket, action, index) do
+    case {MiseWeb.LiveAuth.authorize(socket), socket.assigns.proposal} do
+      {{:ok, _user}, %{ingredients: rows} = proposal} ->
+        rows = reorder_rows(rows, action, parse_index(index))
+        {:noreply, assign(socket, :proposal, %{proposal | ingredients: rows})}
+
+      {{:ok, _user}, _proposal} ->
+        {:noreply, socket}
+
+      {{:error, _reason}, _proposal} ->
+        {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  defp reorder_rows(rows, _action, nil), do: rows
+  defp reorder_rows(rows, _action, index) when index < 0 or index >= length(rows), do: rows
+
+  defp reorder_rows(rows, :remove, index), do: List.delete_at(rows, index)
+
+  defp reorder_rows(rows, :up, 0), do: rows
+
+  defp reorder_rows(rows, :up, index) do
+    {row, rest} = List.pop_at(rows, index)
+    List.insert_at(rest, index - 1, row)
+  end
+
+  defp reorder_rows(rows, :down, index) when index == length(rows) - 1, do: rows
+
+  defp reorder_rows(rows, :down, index) do
+    {row, rest} = List.pop_at(rows, index)
+    List.insert_at(rest, index + 1, row)
+  end
+
+  defp parse_index(index) when is_integer(index), do: index
+
+  defp parse_index(index) when is_binary(index) do
+    case Integer.parse(index) do
+      {value, _} -> value
+      :error -> nil
+    end
+  end
+
+  defp parse_index(_index), do: nil
 
   defp preview(socket, url) do
     case Importer.fetch(url) do
@@ -171,7 +231,12 @@ defmodule MiseWeb.RecipeImportLive do
             </p>
             <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
 
-            <form id="import-commit" phx-submit="commit" class="mt-3 space-y-5">
+            <form
+              id="import-commit"
+              phx-submit="commit"
+              phx-change="preview_changed"
+              class="mt-3 space-y-5"
+            >
               <fieldset class="space-y-3">
                 <legend class="eyebrow mb-2">Basics</legend>
                 <.field for="import-title" label="Title">
@@ -189,7 +254,6 @@ defmodule MiseWeb.RecipeImportLive do
                     <select
                       id="import-role"
                       name="import[role]"
-                      phx-change="role_changed"
                       class="select select-bordered w-full"
                     >
                       <option
@@ -281,6 +345,7 @@ defmodule MiseWeb.RecipeImportLive do
                   <table class="table table-sm">
                     <thead>
                       <tr>
+                        <th scope="col">Order</th>
                         <th scope="col">Group</th>
                         <th scope="col">Quantity</th>
                         <th scope="col">Measure</th>
@@ -291,6 +356,42 @@ defmodule MiseWeb.RecipeImportLive do
                     </thead>
                     <tbody>
                       <tr :for={{row, index} <- Enum.with_index(@proposal.ingredients)}>
+                        <td class="w-24">
+                          <div class="join">
+                            <button
+                              type="button"
+                              class="btn btn-ghost btn-xs join-item"
+                              phx-click="move_ingredient_up"
+                              phx-value-index={index}
+                              disabled={index == 0}
+                              aria-label={"Move ingredient #{index + 1} up"}
+                              title="Move up"
+                            >
+                              <.icon name="hero-arrow-up" class="size-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-ghost btn-xs join-item"
+                              phx-click="move_ingredient_down"
+                              phx-value-index={index}
+                              disabled={index == length(@proposal.ingredients) - 1}
+                              aria-label={"Move ingredient #{index + 1} down"}
+                              title="Move down"
+                            >
+                              <.icon name="hero-arrow-down" class="size-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-ghost btn-xs join-item text-error"
+                              phx-click="remove_ingredient"
+                              phx-value-index={index}
+                              aria-label={"Remove ingredient #{index + 1}"}
+                              title="Remove"
+                            >
+                              <.icon name="hero-trash" class="size-3.5" />
+                            </button>
+                          </div>
+                        </td>
                         <td class="min-w-24">
                           <input
                             type="text"
@@ -418,7 +519,7 @@ defmodule MiseWeb.RecipeImportLive do
                         </td>
                       </tr>
                       <tr :for={{row, index} <- Enum.with_index(@proposal.ingredients)}>
-                        <td colspan="6" class="pt-0 text-xs muted">
+                        <td colspan="8" class="pt-0 text-xs muted">
                           <span class="font-mono">raw:</span> {row.raw}
                           <span :if={row.warnings != []}>
                             · {Enum.join(row.warnings, "; ")}
@@ -530,6 +631,65 @@ defmodule MiseWeb.RecipeImportLive do
 
     Map.merge(base, tag_attrs)
   end
+
+  defp apply_preview_changes(proposal, params) do
+    proposal
+    |> Map.put(:title, blank_to_nil(params["title"]) || proposal.title)
+    |> Map.put(:role, preview_role(params["role"], proposal.role))
+    |> Map.put(:cuisine, blank_to_nil(params["cuisine"]))
+    |> Map.put(:servings, integer(params["servings"]) || proposal.servings)
+    |> Map.put(:prep_minutes, integer(params["prep_minutes"]))
+    |> Map.put(:cook_minutes, integer(params["cook_minutes"]))
+    |> Map.put(:active_minutes, integer(params["active_minutes"]))
+    |> Map.put(:instructions, blank_to_nil(params["instructions"]))
+    |> Map.put(:ingredients, merge_ingredient_rows(proposal.ingredients, params["ingredients"]))
+  end
+
+  defp preview_role(nil, current), do: current
+  defp preview_role("", current), do: current
+  defp preview_role(role, _current), do: role_atom(role)
+
+  defp merge_ingredient_rows(existing, nil), do: existing
+
+  defp merge_ingredient_rows(existing, params) do
+    params
+    |> ingredient_rows()
+    |> List.wrap()
+    |> Enum.with_index()
+    |> Enum.map(fn {row, index} -> carry_match(row, Enum.at(existing, index)) end)
+  end
+
+  defp carry_match(row, nil), do: row
+
+  defp carry_match(row, old) do
+    old_match = Map.get(old, :match) || %{}
+    candidates = Map.get(old_match, :candidates, [])
+    status = row_match_status(row, candidates)
+
+    match =
+      Map.merge(row.match, %{
+        candidates: candidates,
+        status: status,
+        conversions: Map.get(old_match, :conversions)
+      })
+
+    %{row | match: match, warnings: Map.get(old, :warnings) || []}
+  end
+
+  defp row_match_status(%{create_new: true}, _candidates), do: :new
+
+  defp row_match_status(%{match: %{selected_id: selected_id}}, candidates)
+       when is_integer(selected_id) do
+    case Enum.find(candidates, &(&1.ingredient_id == selected_id)) do
+      %{score: score} ->
+        if score >= Matcher.auto_threshold(), do: :auto, else: :suggested
+
+      nil ->
+        :suggested
+    end
+  end
+
+  defp row_match_status(_row, _candidates), do: :new
 
   defp ingredient_rows(nil), do: nil
 

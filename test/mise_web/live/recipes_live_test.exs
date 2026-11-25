@@ -43,6 +43,28 @@ defmodule MiseWeb.RecipesLiveTest do
   </html>
   """
 
+  @two_ingredient_import_html """
+  <html>
+    <head><title>Garlic Onion Soup</title></head>
+    <body>
+      <script type="application/ld+json">
+      {
+        "@type": "Recipe",
+        "name": "Garlic Onion Soup",
+        "recipeInstructions": [
+          {"@type": "HowToStep", "text": "Simmer."}
+        ],
+        "recipeYield": "2 servings"
+      }
+      </script>
+      <ul class="recipe-ingredients">
+        <li>1 onion</li>
+        <li>2 cloves garlic</li>
+      </ul>
+    </body>
+  </html>
+  """
+
   test "requires authentication", %{conn: conn} do
     assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/recipes")
     assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/recipes/import")
@@ -223,5 +245,44 @@ defmodule MiseWeb.RecipesLiveTest do
     assert line.unit == "each"
     assert line.amount_dimension == :count
     assert line.notes == "large"
+  end
+
+  test "reorders and removes ingredients in the import review", %{conn: conn} do
+    Req.Test.stub(:recipe_import, fn conn -> Req.Test.html(conn, @two_ingredient_import_html) end)
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/import")
+    Req.Test.allow(:recipe_import, self(), view.pid)
+
+    view
+    |> form("form[phx-submit=preview]", %{"url" => "https://example.com/garlic-onion-soup"})
+    |> render_submit()
+
+    assert has_element?(view, ~s(input[name="import[ingredients][0][name]"][value="onion"]))
+    assert has_element?(view, ~s(input[name="import[ingredients][1][name]"][value="garlic"]))
+
+    view
+    |> element(~s(button[phx-click="move_ingredient_down"][phx-value-index="0"]))
+    |> render_click()
+
+    assert has_element?(view, ~s(input[name="import[ingredients][0][name]"][value="garlic"]))
+    assert has_element?(view, ~s(input[name="import[ingredients][1][name]"][value="onion"]))
+
+    view
+    |> element(~s(button[phx-click="remove_ingredient"][phx-value-index="1"]))
+    |> render_click()
+
+    assert has_element?(view, ~s(input[name="import[ingredients][0][name]"][value="garlic"]))
+    refute has_element?(view, ~s(input[name="import[ingredients][1][name]"]))
+
+    assert {:error, {:live_redirect, %{to: "/recipes"}}} =
+             view
+             |> form("form[phx-submit=commit]", %{})
+             |> render_submit()
+
+    recipe = Recipes.get_recipe_by_slug("garlic-onion-soup")
+    assert recipe
+    assert [line] = Recipes.core_ingredients(recipe)
+    assert line.ingredient.canonical_name == "garlic"
   end
 end
