@@ -72,11 +72,14 @@ defmodule MiseWeb.CoreComponents do
       data-flash-auto-hide={to_string(@auto_hide)}
       data-flash-duration={to_string(@duration)}
       style={"--flash-duration: #{@duration}ms"}
-      class={["toast toast-top toast-end top-16 z-50", @auto_hide && "flash-auto-hide"]}
+      class={[
+        "toast toast-top toast-end top-16 z-50 max-h-[calc(100dvh_-_5rem)] overflow-y-auto overscroll-contain",
+        @auto_hide && "flash-auto-hide"
+      ]}
       {@rest}
     >
       <div class={[
-        "alert relative w-[calc(100vw-2rem)] max-w-96 overflow-hidden text-wrap",
+        "alert relative w-[calc(100vw_-_2rem)] max-w-96 overflow-hidden text-wrap",
         @kind == :info && "alert-info",
         @kind == :error && "alert-error"
       ]}>
@@ -689,9 +692,12 @@ defmodule MiseWeb.CoreComponents do
 
   def drawer(assigns) do
     ~H"""
-    <dialog id={@id} class="modal" aria-labelledby={"#{@id}-title"}>
-      <div class={["modal-box max-h-[85dvh] w-[min(38rem,94vw)] p-0", @class]}>
-        <div class="flex items-center justify-between gap-3 border-b border-base-300 px-5 py-3">
+    <dialog id={@id} class="modal overscroll-contain" aria-labelledby={"#{@id}-title"}>
+      <div class={[
+        "modal-box flex max-h-[min(85dvh,calc(100dvh_-_2rem))] w-[min(38rem,calc(100vw_-_2rem))] flex-col overflow-hidden p-0",
+        @class
+      ]}>
+        <div class="flex shrink-0 items-center justify-between gap-3 border-b border-base-300 px-5 py-3">
           <h2 id={"#{@id}-title"} class="font-display text-lg font-semibold">{@title}</h2>
           <button
             type="button"
@@ -702,8 +708,10 @@ defmodule MiseWeb.CoreComponents do
             <.icon name="hero-x-mark" class="size-5" />
           </button>
         </div>
-        <div class="max-h-[70dvh] overflow-y-auto p-5">{render_slot(@inner_block)}</div>
-        <div :if={@footer != []} class="border-t border-base-300 px-5 py-3">
+        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
+          {render_slot(@inner_block)}
+        </div>
+        <div :if={@footer != []} class="shrink-0 border-t border-base-300 px-5 py-3">
           {render_slot(@footer)}
         </div>
       </div>

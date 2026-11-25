@@ -179,7 +179,7 @@ defmodule MiseWeb.Layouts do
           {initial(@current_user.display_name)}
         </span>
       </summary>
-      <ul class="menu dropdown-content z-50 mt-2 w-56 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+      <ul class="menu dropdown-content z-50 mt-2 max-h-[min(70dvh,24rem)] w-56 overflow-y-auto overscroll-contain rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
         <li class="menu-title">
           <span class="truncate">{@current_user.display_name}</span>
           <span class="truncate text-xs font-normal muted">{@current_user.email}</span>
@@ -230,7 +230,7 @@ defmodule MiseWeb.Layouts do
 
     <aside
       id="more-drawer-panel"
-      class="fixed inset-y-0 right-0 z-50 w-[min(20rem,88vw)] translate-x-full border-l border-base-300 bg-base-100 p-4 shadow-2xl transition-transform duration-150 peer-checked:translate-x-0 lg:hidden"
+      class="fixed inset-y-0 right-0 z-50 w-[min(20rem,88vw)] translate-x-full overflow-y-auto overscroll-contain border-l border-base-300 bg-base-100 p-4 shadow-2xl transition-transform duration-150 peer-checked:translate-x-0 lg:hidden"
       aria-label="More"
       aria-hidden="true"
       inert

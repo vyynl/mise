@@ -526,7 +526,7 @@ defmodule MiseWeb.IngredientsLive do
                     >
                       <.icon name="hero-ellipsis-horizontal" class="size-5" />
                     </summary>
-                    <ul class="dropdown-content menu z-50 w-52 rounded-box bg-base-100 p-2 shadow">
+                    <ul class="dropdown-content menu z-50 max-h-[min(70dvh,24rem)] w-52 max-w-[calc(100vw_-_2rem)] overflow-y-auto overscroll-contain rounded-box bg-base-100 p-2 shadow">
                       <li>
                         <button
                           type="button"
