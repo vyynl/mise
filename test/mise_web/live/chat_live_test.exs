@@ -1,0 +1,297 @@
+defmodule MiseWeb.ChatLiveTest do
+  use MiseWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+  import Mise.PlannerFixtures
+  import Mise.PlanningFixtures
+
+  alias Mise.Llm.Fixture
+  alias Mise.Planning
+  alias Mise.Repo
+  alias Mise.ShoppingList
+  alias Mise.ShoppingList.Item
+  alias Mise.WeekPlans
+
+  setup do
+    Fixture.reset()
+    previous = Application.get_env(:mise, :llm_fixture, %{})
+
+    on_exit(fn ->
+      Application.put_env(:mise, :llm_fixture, previous)
+      Fixture.reset()
+    end)
+
+    Application.put_env(:mise, :llm_fixture, %{})
+    :ok
+  end
+
+  describe "authentication" do
+    test "an anonymous visitor is redirected to sign-in", %{conn: conn} do
+      assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/chat")
+    end
+
+    test "an actor deleted mid-session cannot write", %{conn: conn} do
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      Repo.delete!(user)
+
+      html = send_message(view, "add milk")
+      assert html =~ "Sign in to continue."
+      assert Repo.all(Item) == []
+    end
+  end
+
+  describe "shopping turns" do
+    test "adds and checks an item, showing a typed card for each change", %{conn: conn} do
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "add 2 kg onions")
+      assert html =~ "Added 2 kg onions to the shopping list."
+
+      item = Repo.get_by(Item, name: "onions")
+      assert item.source == :manual
+      assert Decimal.equal?(item.quantity, Decimal.new("2"))
+
+      html = send_message(view, "check off onions")
+      assert html =~ "Marked onions as bought."
+      assert ShoppingList.get_item(item.id).checked
+
+      html = send_message(view, "remove onions")
+      assert html =~ "Removed onions from the shopping list."
+      assert ShoppingList.get_item(item.id) == nil
+    end
+
+    test "an unknown item clarifies and changes nothing", %{conn: conn} do
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "check off milk")
+      assert html =~ "couldn&#39;t find that item" or html =~ "couldn't find that item"
+      assert Repo.all(Item) == []
+    end
+  end
+
+  describe "plan turns" do
+    test "a proposal is applied explicitly and approval still waits on the waste panel", %{
+      conn: conn
+    } do
+      {user, plan} = planned_week(%{servings: 1}, ["75 g onion"])
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "plan next week")
+      assert html =~ "Proposed plan"
+      assert html =~ "nothing applied yet"
+      assert html =~ "Apply proposal"
+
+      # Showing a plan is not approval, and it is not a write.
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+      slot = plan |> WeekPlans.list_slots() |> List.first()
+      assert is_nil(slot.recipe_id)
+
+      html = render_click(view, "apply_proposal")
+      assert html =~ "Applied the proposal"
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+      assert plan |> WeekPlans.list_slots() |> List.first() |> Map.get(:recipe_id)
+
+      html = send_message(view, "approve the plan")
+      assert html =~ "can&#39;t be approved yet" or html =~ "can't be approved yet"
+      assert html =~ "waste"
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+
+      send_message(view, "accept the waste")
+      html = send_message(view, "approve the plan")
+      assert html =~ "Plan approved"
+      assert WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+      assert ShoppingList.plan_items(plan) != []
+    end
+
+    test "an unimplemented intent clarifies instead of writing", %{conn: conn} do
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "import https://example.com/curry")
+      assert html =~ "can&#39;t do that from chat yet" or html =~ "can't do that from chat yet"
+    end
+
+    test "a yes confirmation applies the held proposal", %{conn: conn} do
+      {user, plan} = planned_week(%{servings: 1}, ["1 each onion"])
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      send_message(view, "plan next week")
+      html = send_message(view, "yes")
+
+      assert html =~ "Applied the proposal"
+      assert plan |> WeekPlans.list_slots() |> List.first() |> Map.get(:recipe_id)
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+
+    test "discarding a proposal clears it and writes nothing", %{conn: conn} do
+      {user, plan} = planned_week(%{servings: 1}, ["1 each onion"])
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      send_message(view, "plan next week")
+      html = render_click(view, "discard_proposal")
+
+      assert html =~ "Proposal discarded"
+      slot = plan |> WeekPlans.list_slots() |> List.first()
+      assert is_nil(slot.recipe_id)
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+  end
+
+  describe "nutrition safety" do
+    test "a hidden-nutrition partner never sees a nutrition sentence", %{conn: conn} do
+      user = user_fixture(%{show_nutrition: false})
+      configure_qa("Roast it at 220C for 25 minutes. Aim for 2000 calories a day.")
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "what should I eat tonight?")
+      assert html =~ "Roast it at 220C"
+      refute html =~ "2000 calories"
+      refute html =~ "calories"
+    end
+
+    test "an opted-in viewer sees the same answer unchanged", %{conn: conn} do
+      user = user_fixture(%{show_nutrition: true})
+      configure_qa("Roast it at 220C for 25 minutes. Aim for 2000 calories a day.")
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "what should I eat tonight?")
+      assert html =~ "2000 calories"
+    end
+
+    test "a display-flag change clears stale model prose", %{conn: conn} do
+      user = user_fixture(%{show_nutrition: true})
+      configure_qa("Roast it at 220C. Aim for 2000 calories a day.")
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "what should I eat tonight?")
+      assert html =~ "2000 calories"
+
+      Planning.broadcast_nutrition_change(user.id)
+
+      html = render(view)
+      refute html =~ "2000 calories"
+      assert html =~ "model answers were cleared"
+
+      # A second broadcast must not stack clearing notes.
+      Planning.broadcast_nutrition_change(user.id)
+      html = render(view)
+      assert html |> String.split("model answers were cleared") |> length() == 2
+    end
+
+    test "a hidden viewer's card never echoes a nutrition-shaped item name", %{conn: conn} do
+      user = user_fixture(%{show_nutrition: false})
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "add protein target bars")
+      assert html =~ "Added item to the shopping list."
+      # The user's own bubble echoes what they typed; the confirmation card must
+      # not repeat the nutrition-shaped name.
+      refute html =~ "Added protein target bars"
+    end
+  end
+
+  describe "clarifications" do
+    test "asks a human question instead of echoing a changeset field", %{conn: conn} do
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "approve the plan")
+      assert html =~ "Which plan?"
+      refute html =~ "week_plan_id"
+
+      html = send_message(view, "plan")
+      assert html =~ "Which week should I plan?"
+      assert html =~ "plan next week"
+      refute html =~ "week_start"
+    end
+
+    test "a proposal for a deleted week stops being clickable", %{conn: conn} do
+      {user, plan} = planned_week(%{servings: 1}, ["1 each onion"])
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      send_message(view, "plan next week")
+      {:ok, _deleted} = WeekPlans.delete_week_plan(plan)
+
+      html = render_click(view, "apply_proposal")
+      assert html =~ "Start it from the planner page"
+      refute html =~ "Apply proposal"
+    end
+  end
+
+  describe "budget" do
+    test "a turn budget refuses extra turns without writing", %{conn: conn} do
+      previous_router = Application.get_env(:mise, :router, [])
+      previous_enabled = Application.get_env(:mise, :rate_limit_enabled, true)
+
+      Application.put_env(
+        :mise,
+        :router,
+        previous_router
+        |> Keyword.put(:chat_turns_per_minute, 2)
+        |> Keyword.put(:chat_turn_window_ms, 3_600_000)
+      )
+
+      Application.put_env(:mise, :rate_limit_enabled, true)
+
+      on_exit(fn ->
+        Application.put_env(:mise, :router, previous_router)
+        Application.put_env(:mise, :rate_limit_enabled, previous_enabled)
+      end)
+
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      send_message(view, "add milk")
+      send_message(view, "add milk")
+      html = send_message(view, "add milk")
+
+      assert html =~ "Too many messages"
+      assert length(Repo.all(Item)) == 2
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Helpers
+  # ---------------------------------------------------------------------------
+
+  defp send_message(view, text) do
+    view
+    |> form("#chat-form", %{"message" => %{"text" => text}})
+    |> render_submit()
+  end
+
+  defp configure_qa(answer) do
+    Application.put_env(:mise, :llm_fixture, %{
+      "router.classify" => %{
+        "intent" => "qa.general",
+        "confidence" => 0.9,
+        "entities" => %{}
+      },
+      "qa.general" => %{"answer" => answer, "confidence" => 0.9}
+    })
+  end
+
+  defp planned_week(recipe_attrs, lines) do
+    seed_ingredients()
+    user = user_fixture()
+    profile_fixture(user)
+    plan = week_plan_fixture()
+    _recipe = recipe_fixture(user, Map.merge(%{title: "Onion"}, Map.new(recipe_attrs)), lines)
+
+    slot_fixture(plan, user, %{
+      date: plan.week_start_date,
+      slot_type: :dinner,
+      source: :planned,
+      batch_size: 1
+    })
+
+    {user, plan}
+  end
+end

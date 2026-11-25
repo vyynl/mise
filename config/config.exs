@@ -103,10 +103,15 @@ config :tailwind,
   ]
 
 # Router confidence and observability. A low-confidence action clarifies rather
-# than committing, and the turn log is pruned to this many newest rows.
+# than committing, and the turn log is pruned to this many newest rows. The chat
+# surface spends this many turns per user per window; a turn can cost at most two
+# model calls, so this is the flow's rate/cost budget (mise-spec.md §4). A
+# non-positive `chat_turns_per_minute` disables the budget.
 config :mise, :router,
   confidence_threshold: 0.7,
-  turn_log_cap: 5_000
+  turn_log_cap: 5_000,
+  chat_turns_per_minute: 30,
+  chat_turn_window_ms: 60_000
 
 # Meal planner bounds. The solver is deterministic; these only cap work.
 # `preferred_candidates` is the first-pass pool size; if that pass still wastes

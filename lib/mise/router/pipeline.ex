@@ -205,9 +205,9 @@ defmodule Mise.Router.Pipeline do
     handle_handler_result(result, action, meta)
   end
 
-  defp handle_handler_result({:ok, _result}, action, meta) do
+  defp handle_handler_result({:ok, result}, action, meta) do
     record(meta, action_intent(action), :commit)
-    {:commit, action}
+    {:commit, %{action | result: result}}
   end
 
   defp handle_handler_result({:clarify, reason}, action, meta) do

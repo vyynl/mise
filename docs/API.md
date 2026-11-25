@@ -93,9 +93,10 @@ There is no planner HTTP endpoint. The in-app boundary is `Mise.Planner`:
 - `Planner.Narrative.render/2` is the only rendered model output; it requires
   `show_nutrition:` and passes through `Mise.Nutrition.filter/2`.
 
-The user-facing surface is `/plans/:week_start` (authenticated, LiveView). A
-future chat `plan.approve` handler must call the same `Planner.approve/2` and
-authorize its actor.
+The user-facing surface is `/plans/:week_start` (authenticated, LiveView). The
+same functions back the chat handlers: `plan.propose` previews and
+`plan.approve` calls `Planner.approve/2`, so approval cannot be granted from chat
+without the two gates.
 
 ## Shopping list (internal, no HTTP API)
 
@@ -116,23 +117,45 @@ to-buy/bought/all, and receive live updates over PubSub.
 - Every item has a client-generatable UUID. The offline outbox and replay
   handler are not implemented in this wave.
 
-## Chat/router (internal, no HTTP endpoint)
+## Chat surface — `GET /chat`
 
-There is no chat HTTP endpoint in this wave. `Mise.Router.handle/2` is an
-in-app boundary: it classifies a turn, validates a typed action and returns
-`{:commit, action}`, `{:reply, text}`, `{:clarify, reason}` or
-`{:reject, reason}`. It never exposes a write route, and the production handler
-map is empty until the remaining contexts add authorized handlers.
+Authenticated LiveView. There is no chat HTTP/JSON endpoint and no public chat
+route; `/r/:slug` and `/browse` remain read-only and carry no action endpoint.
 
-The planner and shopping boundaries are now callable, so a future chat wave can
-map `plan.propose`, `plan.approve`, `plan.edit_slot`, `plan.waste_resolve` and
-`shopping.*` to the same functions. Each handler must authorize its actor and
-re-read live state; a validated action is "could be executed", not "is
-allowed".
+One text box routes a turn through `Mise.Router.handle/2`:
+`{:commit, action}` (a typed handler wrote something), `{:reply, text}` (filtered
+prose), `{:clarify, reason}` (needs more detail, or blocked) or
+`{:reject, reason}` (not allowed). Every turn re-authorizes the signed-in user
+against the database; every write also re-reads the live row.
 
-If a chat surface is added, it must sit behind `:require_authenticated` and
-re-authorize every turn; the public `/r/:slug` and `/browse` surfaces remain
-read-only and carry no chat or action endpoint.
+| Intent | Handler behaviour |
+|---|---|
+| `plan.propose` | Loads or starts the week, returns a `Planner.propose/2` preview. **Assigns no slots** (opening a new week creates the plan row and its slots). |
+| `plan.propose` (`apply: true`) | Applies the server-held proposal through `Planner.apply/3`. Only a rule-classified confirmation may set the flag; a model-classified turn clarifies. |
+| `plan.approve` | `Planner.approve/2` only; blocked plans clarify with the readiness/waste rows, then `ShoppingList.sync_for_plan/1`. |
+| `plan.edit_slot` | Re-checks `authorize_slot_edit/2`, updates the slot (which clears approval), then reconciles the list. |
+| `plan.waste_resolve` | Accepts a blocking row by slot/ingredient; an untargeted accept applies only when one row remains. |
+| `shopping.add` | Manual item (`source: :manual`), never reconciled away. |
+| `shopping.check` | Idempotent check through the `toggle_item/3` compare-and-set. |
+| `shopping.remove` / `shopping.move_category` | Manual rows only; plan-generated rows clarify. |
+
+Other intents have no production handler and clarify with
+`:handler_unavailable`; their pages are linked from the header. See
+[`ADRs/0009-chat-surface.md`](ADRs/0009-chat-surface.md).
+
+The transcript lives in socket assigns only, newest first, capped at 40 messages,
+and the `router_turns` table records intent/path/latency/cost/outcome without
+message text. `qa.general` prose passes through `Mise.Nutrition.filter/2`; card
+text is filtered again with the viewer's `show_nutrition`. A display-flag change
+clears model prose in the open conversation (cards already on screen are not
+recomposed). Turns are rate limited per user
+(`config :mise, :router, chat_turns_per_minute`, default 30, over
+`chat_turn_window_ms`, default 60_000; `<= 0` turns means no budget). A turn can
+make at most two model calls, so the rate is the flow's cost budget. The window
+is fixed, so a boundary can admit up to one extra window's worth.
+
+A plan shown in chat is never approved by being shown: *Apply* writes draft slots
+and approval is a separate turn through `Planner.approve/2` and the waste panel.
 
 ## Authentication endpoints
 
@@ -164,6 +187,7 @@ exists.
 | `/plans` | Week-plan list and "start a week". |
 | `/plans/:week_start` | Slot grid, planner propose/apply, waste panel, approval, week summary (any date resolves to its Monday). |
 | `/shopping` | Rolling + plan-generated shopping list with live co-edit. |
+| `/chat` | Household chat: typed plan/shopping actions, filtered Q&A, clarifications. |
 | `/settings/planning` | Planning profile and preference-statement capture. |
 | `/settings/security` | Passkeys, TOTP enrolment, OAuth identities, profile (`show_nutrition`). |
 | `/admin/users` | Admin-only provisioning, roles, nutrition flag, setup links. |

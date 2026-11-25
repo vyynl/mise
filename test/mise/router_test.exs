@@ -101,6 +101,37 @@ defmodule Mise.RouterTest do
                Router.classify("onions", state: %{pending: "shopping.add"})
     end
 
+    test "a pending proposal turns a confirmation into an apply turn" do
+      monday = Week.monday(Date.utc_today())
+
+      assert {:ok, %{kind: "plan.propose", entities: entities}} =
+               Router.classify("yes",
+                 state: %{
+                   last_intent: "plan.propose",
+                   proposal_pending: true,
+                   week_start: monday
+                 }
+               )
+
+      assert entities.apply == true
+      assert entities.week_start == monday
+    end
+
+    test "reads the live plan and week from conversation state" do
+      monday = Week.monday(Date.utc_today())
+
+      assert {:ok, %{kind: "plan.approve", entities: %{week_plan_id: 42}}} =
+               Router.classify("approve the plan", state: %{week_plan_id: 42})
+
+      assert {:ok, %{kind: "plan.waste_resolve", entities: entities}} =
+               Router.classify("accept the waste",
+                 state: %{week_plan_id: 42, week_start: monday}
+               )
+
+      assert entities.week_plan_id == 42
+      assert [%{"action" => "accept"}] = entities.resolutions
+    end
+
     test "misses so the pipeline can consult the model" do
       assert :miss = Router.classify("random question about salt")
       assert :miss = Router.classify("onions", state: %{pending: "admin.users"})
@@ -276,6 +307,7 @@ defmodule Mise.RouterTest do
       assert action.intent == "shopping.add"
       assert action.payload.name == "milk"
       assert action.source == :rule
+      assert action.result == :committed
       assert_received {:handled, %Action{intent: "shopping.add"}}
 
       assert Repo.one(TurnLog.Entry).outcome == :commit

@@ -6,6 +6,11 @@ defmodule Mise.Router.Action do
   `source`, `trace_id`. It is built only after the payload passes the
   validator's changeset; a handler receiving an action can trust its shape but
   must still authorize the actor and re-check business state.
+
+  `:result` is the typed value a commit handler returned (`{:ok, result}`). It is
+  what the surface renders — a plan proposal preview, a checked item, a waste
+  resolution summary. It is `nil` for a handler that returned `{:ok, nil}` and
+  for a clarify/reject, which never produces an `Action`.
   """
 
   @type t :: %__MODULE__{
@@ -13,8 +18,9 @@ defmodule Mise.Router.Action do
           payload: map(),
           confidence: float(),
           source: :rule | :llm | :fallback,
-          trace_id: String.t()
+          trace_id: String.t(),
+          result: term()
         }
 
-  defstruct [:intent, :payload, :confidence, :source, :trace_id]
+  defstruct [:intent, :payload, :confidence, :source, :trace_id, :result]
 end

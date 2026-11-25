@@ -4,7 +4,8 @@ defmodule Mise.RateLimiter do
 
   Deliberately small: a single household does not need Redis, and refusing a
   request when the ETS table is unavailable would be worse than allowing it.
-  The public recipe surface and the authentication endpoints both use this.
+  The public recipe surface, the authentication endpoints and the chat turn
+  budget all use this.
   """
 
   use GenServer

@@ -810,7 +810,7 @@ defmodule MiseWeb.PlanLive do
   defp proposed_slots(%{selection: %{proposed_slots: slots}}) do
     slots
     |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
-    |> Enum.sort_by(&{&1.date, Week.meal_index(&1.slot_type), &1.user_id})
+    |> Enum.sort_by(&{Date.to_iso8601(&1.date), Week.meal_index(&1.slot_type), &1.user_id})
   end
 
   defp proposal_audit_summary(%{audit: audit}) do

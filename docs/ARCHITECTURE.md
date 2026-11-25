@@ -3,8 +3,9 @@
 **Status:** Auth, Ingredients, Recipes, planning profiles, week plans, the
 meal planner (pool, solver, waste audit, approval gate, narrative), the planner
 UI with persisted approval, the shopping list, the nutrition-safety filter, the
-LLM boundary and the router/action pipeline are implemented. The chat surface
-and PWA remain (see `mise-spec.md` §7).
+LLM boundary, the router/action pipeline, its production typed handlers and the
+chat surface are implemented. The PWA/offline outbox and deployment hardening
+remain (see `mise-spec.md` §7).
 
 Mise is a Phoenix 1.8 / LiveView / Ecto / SQLite application. Domain code is
 split into contexts that own their tables; cross-context writes go through
@@ -23,6 +24,7 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.ShoppingList` | `shopping_lists`, `shopping_items` | Plan-derived and manual items; reads slots/approval through `WeekPlans.InternalApi` |
 | `Mise.Llm` (+ `Mise.Llm.Cache`) | `llm_cache` | The only provider caller; returns proposals, never writes domain tables |
 | `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
+| `Mise.Router.Handlers` | — | Production commit handlers for `plan.*` and `shopping.*`; no tables, no SQL |
 | `Mise.Nutrition` | — | Cross-cutting nutrition filter; no tables |
 | `Mise` (web) | — | Controllers, LiveViews, plugs; no direct table writes |
 
@@ -193,16 +195,53 @@ text ──▶ Classifier (ordered rules + conversation state)
   rules.
 - **Validators are changesets, not writes.** They normalize and shape-check the
   payload; existence, ownership and authorization belong to the typed handler.
-- **No LLM write path.** The production handler map is empty until the
-  owning contexts add handlers, so a validated action clarifies with
-  `:handler_unavailable` rather than committing. Tests inject a handler to prove
-  the boundary.
+- **Production handlers are typed modules.** `Mise.Router.Handlers` maps the
+  eight `plan.*`/`shopping.*` intents to functions that re-authorize the actor,
+  re-read live state, call the owning context and return a typed result. There
+  is no `:default` handler: an unmapped intent still clarifies with
+  `:handler_unavailable`, so no unvalidated path can write. See
+  [`ADRs/0009-chat-surface.md`](ADRs/0009-chat-surface.md).
 - **Observability.** Every turn records intent, path (`rule|llm|fallback`),
   latency, integer token cost, cache flag and outcome; the log is pruned to a
   configured cap and stores no message text.
-- **No chat UI yet.** The pipeline ships before the chat surface, after the
-  nutrition gate. See
+- **The commit carries its result.** `%Action{}` has a `:result` field; the
+  pipeline returns `{:commit, action}` with the handler's typed value attached.
+  See
   [`ADRs/0005-router-actions.md`](ADRs/0005-router-actions.md).
+
+## Chat surface
+
+```
+/chat  (authenticated LiveView, ephemeral transcript)
+  │  text ── Router.handle(text, ctx)      every turn re-authorizes
+  ▼
+classify ─▶ validate ─▶ Handlers.commit/2 ─▶ context write ─▶ %Result{}
+  │                          │                                   │
+  ├─ qa.general ─────────────┼─ Llm.propose + Nutrition.filter ──▶ prose
+  ├─ miss/low confidence ────┴─ clarify ──────────────────────────▶ clarify text
+  └─ no handler ─────────────── handler_unavailable ─────────────▶ clarify text
+```
+
+- **Propose, apply, approve are three distinct steps.** `plan.propose` returns a
+  proposal value and assigns no slots (it may open the week, which creates the
+  plan row and generates slots). The proposal is held server-side; *Apply* (or a
+  rule-classified confirmation turn) calls `Handlers.apply_proposal/2` →
+  `Planner.apply/3`. Approval is a separate turn and always `Planner.approve/2`,
+  so the waste panel still gates it.
+- **One card per write.** Each commit renders a typed card (proposal preview,
+  applied plan, approval, waste resolution, shopping item). Cards never include
+  the candidate pool or a nutrition field.
+- **Ephemeral by design.** Messages live in socket assigns only, newest first,
+  capped at 40; there is no transcript table. `router_turns` keeps content-free
+  diagnostics.
+- **Bounded.** Turns are rate limited per user
+  (`config :mise, :router, chat_turns_per_minute`, default 30). One turn can make
+  at most two model calls, so the rate is also the flow's cost budget.
+- **Flag-aware.** The LiveView subscribes to `planning:user:<id>`; a
+  `show_nutrition` change clears model prose from the open conversation, and
+  composed card text is filtered for a hidden viewer.
+- **Planner rows and slot edits keep their rules.** Plan-generated shopping rows
+  are check-only in chat; a slot edit clears approval and reconciles the list.
 
 ## Planning inputs
 
@@ -369,10 +408,21 @@ shopping_items ── source: plan_generated | rolling | manual | chat
 - Recipe fetching is synchronous in the import LiveView. Move it to the
   `recipes` queue once imports or OCR become slow.
 - Camera barcode scanning and recipe photo import are deferred to the PWA wave.
-- The chat surface is not built, and the router's production handler map is
-  still empty. `plan.propose`, `plan.approve`, `plan.edit_slot`,
-  `plan.waste_resolve` and `shopping.*` handlers can now map to the existing
-  contexts, but each must authorize and validate live state first.
+- `plan.edit_slot` is implemented for a validated payload, but the deterministic
+  classifier cannot extract a changes map from free text, so a text turn asks
+  which slot to change and points at the planner page. Proposal slot overrides,
+  `add_recipe`/`drop_recipe` waste resolutions and an interactive waste form are
+  likewise planner-page work; chat lists the blockers and accepts a targeted row.
+- Chat cards are filtered at compose time with the viewer's flag. A later
+  `show_nutrition` change clears model prose but does not re-filter cards already
+  on screen; cards contain catalog dish names, portions, waste counts and
+  shopping rows, not macros.
+- Chat turns are synchronous. A classification miss can make two model calls
+  before the reply paints; there is no streaming or pending affordance yet. The
+  per-user turn budget bounds the rate and therefore the spend.
+- Chat transcripts are ephemeral (socket assigns). A reload starts a new
+  conversation, and the held proposal is lost — by design, so no stale preview
+  can be applied after a restart.
 - Multi-dish meals (entree + side) are not modelled as one cook event, and the
   soup-per-month cap is counted within the planned week until planner history is
   queryable.
@@ -400,9 +450,8 @@ a follow-up when imports become long-running. Queues (`default`, `recipes`,
 
 ## What is not built yet
 
-The chat LiveView and its production commit handlers, PWA offline outbox,
-deployment hardening, and the remaining §9 docs (DEPLOYMENT, CONTRIBUTING,
-SECURITY) plus ADRs for SQLite, the offline model and the public surface. The
-router and LLM pipeline exist but have no UI and no production commit handlers
-yet. The planner page and shopping list are implemented; their write paths are
-ready for the chat handlers to reuse.
+The PWA offline outbox, deployment hardening, and the remaining §9 docs
+(DEPLOYMENT, CONTRIBUTING, SECURITY) plus ADRs for SQLite, the offline model and
+the public surface. The chat surface and its production handlers are implemented
+for `plan.*` and `shopping.*`; other chat intents still clarify until their
+owning context adds a handler and tests.

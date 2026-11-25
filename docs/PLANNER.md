@@ -212,6 +212,16 @@ subscribes to the viewer's planning flag channel. A `show_nutrition` change
 clears a rendered summary, so nutrition text from an opted-in state cannot stay
 on screen.
 
+### The same gate from chat
+
+`/chat` reuses these functions rather than duplicating the rules. `plan.propose`
+returns a preview and assigns no slots (opening a new week creates the plan and
+its slots); applying it is an explicit card action (`Planner.apply/3`), and
+approval is a separate turn that calls `Planner.approve/2`. A blocked approval comes back as a clarification listing the
+readiness and waste rows; the chat accepts an individual blocking row with
+`plan.waste_resolve`, and re-planning still happens on this page. The chat never
+renders the candidate pool and never writes `approved_at` directly.
+
 ## Narrative (`Mise.Planner.Narrative`)
 
 ```elixir
@@ -246,6 +256,7 @@ nutrition language.
   readiness are.
 - A multi-dish meal (entree plus side) is not yet represented as one group; the
   solver chooses one recipe per meal group.
-- The chat UI and its `plan.*` handlers are deferred. When they arrive, they
-  must call `Planner.approve/2` and authorize their actor; they must not set the
-  approval columns directly.
+- The chat and its `plan.*` handlers are implemented. They call
+  `Planner.approve/2` and `Planner.apply/3`; they must never set the approval
+  columns directly. Chat cannot yet apply proposal slot overrides or resolve
+  waste by adding/dropping a recipe — those clarify and point at this page.

@@ -35,7 +35,7 @@ defmodule Mise.Router.Classifier do
     {"shopping.add", ~r/^(?:please\s+)?(?:add|we\s+need|i\s+need)\s+(?<item>.+)$/iu, :add_item},
     {"plan.approve",
      ~r/\b(?:approve|accept|finali[sz]e|lock\s+in)\b.*\bplan\b|\bapprove\s+(?:it|this)\b/iu,
-     :empty},
+     :approve},
     {"plan.waste_resolve",
      ~r/\b(?:accept|resolve)\b.*\b(?:waste|leftover)\b|\bwaste\b.*\b(?:accept|resolve|okay|fine)\b/iu,
      :waste},
@@ -115,44 +115,65 @@ defmodule Mise.Router.Classifier do
   end
 
   defp classify_without_url(text, state, trace_id) do
-    if confirm?(text, state) do
-      intent("plan.approve", %{}, @confidence, :rule, trace_id)
-    else
-      case rule(text) do
-        {kind, entities} -> intent(kind, entities, @confidence, :rule, trace_id)
-        nil -> pending_or_miss(text, state, trace_id)
+    case confirmation(text, state) do
+      {kind, entities} ->
+        intent(kind, entities, @confidence, :rule, trace_id)
+
+      nil ->
+        case rule(text, state) do
+          {kind, entities} -> intent(kind, entities, @confidence, :rule, trace_id)
+          nil -> pending_or_miss(text, state, trace_id)
+        end
+    end
+  end
+
+  # A confirmation means "apply the proposal I just saw" while one is pending,
+  # and "approve the plan" otherwise. Approving a proposal that was never
+  # applied would be a silent no-op, so the two are deliberately distinct.
+  defp confirmation(text, state) do
+    if state[:last_intent] == "plan.propose" and confirm_word?(text) do
+      if state[:proposal_pending] == true do
+        {"plan.propose", %{apply: true} |> maybe_put(:week_start, state[:week_start])}
+      else
+        {"plan.approve", %{} |> maybe_put(:week_plan_id, state[:week_plan_id])}
       end
     end
   end
 
-  defp rule(text) do
+  defp rule(text, state) do
     Enum.find_value(@rules, fn {kind, regex, entity_fun} ->
       case Regex.named_captures(regex, text) do
         nil -> nil
-        captures -> {kind, entities(entity_fun, captures, text)}
+        captures -> {kind, entities(entity_fun, captures, text, state)}
       end
     end)
   end
 
-  defp entities(:request, _captures, text), do: %{request: text}
-  defp entities(:empty, _captures, _text), do: %{}
-  defp entities(:item, captures, _text), do: %{name: clean_item(captures["item"])}
-  defp entities(:add_item, captures, _text), do: parse_item(captures["item"])
-  defp entities(:query, _captures, text), do: %{query: text}
+  defp entities(:request, _captures, text, _state), do: %{request: text}
+  defp entities(:empty, _captures, _text, _state), do: %{}
 
-  defp entities(:move_category, captures, _text) do
+  defp entities(:approve, _captures, _text, state) do
+    maybe_put(%{}, :week_plan_id, state[:week_plan_id])
+  end
+
+  defp entities(:item, captures, _text, _state), do: %{name: clean_item(captures["item"])}
+  defp entities(:add_item, captures, _text, _state), do: parse_item(captures["item"])
+  defp entities(:query, _captures, text, _state), do: %{query: text}
+
+  defp entities(:move_category, captures, _text, _state) do
     %{name: clean_item(captures["item"]), category: String.trim(captures["category"])}
   end
 
-  defp entities(:waste, _captures, text) do
+  defp entities(:waste, _captures, text, state) do
     %{resolutions: [%{"action" => "accept", "reason" => text}]}
+    |> maybe_put(:week_plan_id, state[:week_plan_id])
   end
 
-  defp entities(:plan, _captures, text) do
+  defp entities(:plan, _captures, text, _state) do
     maybe_put(%{}, :week_start, extract_week_start(text))
   end
 
-  defp entities(:override, _captures, text) do
+  defp entities(:override, _captures, text, _state) do
     %{
       week_start: extract_week_start(text),
       days: extract_days(text),
@@ -162,7 +183,7 @@ defmodule Mise.Router.Classifier do
     |> drop_nil_values()
   end
 
-  defp entities(:availability, _captures, text) do
+  defp entities(:availability, _captures, text, _state) do
     %{
       days: extract_days(text),
       slot_types: extract_meals(text),
@@ -170,8 +191,8 @@ defmodule Mise.Router.Classifier do
     }
   end
 
-  defp entities(:goals, _captures, text), do: maybe_put(%{}, :goal, extract_goal(text))
-  defp entities(:prefs, _captures, text), do: %{message: text}
+  defp entities(:goals, _captures, text, _state), do: maybe_put(%{}, :goal, extract_goal(text))
+  defp entities(:prefs, _captures, text, _state), do: %{message: text}
 
   defp pending_or_miss(text, state, trace_id) do
     case state[:pending] do
@@ -210,9 +231,7 @@ defmodule Mise.Router.Classifier do
      }}
   end
 
-  defp confirm?(text, state) do
-    state[:last_intent] == "plan.propose" and String.downcase(text) in @confirm_words
-  end
+  defp confirm_word?(text), do: String.downcase(text) in @confirm_words
 
   defp first_url(text) do
     case Regex.run(@url_regex, text) do

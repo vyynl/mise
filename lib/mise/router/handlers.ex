@@ -1,0 +1,742 @@
+defmodule Mise.Router.Handlers do
+  @moduledoc """
+  The production commit handlers for the chat router.
+
+  One module owns every typed handler the household chat may commit. Each one:
+
+    1. re-reads the actor (`Mise.Accounts.get_user/1`) — a socket that survives a
+       deleted user never writes;
+    2. re-reads the live row it is about (plan, slot, item) — a validated action
+       is "could be executed", not "is allowed";
+    3. calls the owning context's public function; no handler writes another
+       context's table;
+    4. returns a `%Mise.Router.Handlers.Result{}` the surface renders.
+
+  ## Plan propose is a value, approval is a gate
+
+  `plan.propose` never writes slots. It returns the proposal plus a preview, and
+  the surface holds the `%Mise.Planner.Proposal{}` server-side. A confirmation
+  turn (or the card's *Apply* button) calls `apply_proposal/2`, which re-reads the
+  plan and goes through `Mise.Planner.apply/3`. Approval is a separate action:
+  `plan.approve` calls `Mise.Planner.approve/2`, so the readiness and
+  perishable-waste gates still apply. A plan shown in chat is never approved by
+  being shown.
+
+  ## Shopping
+
+  Chat-added items use the manual path (`:manual`), so reconciliation never
+  touches them. `shopping.check` uses the compare-and-set toggle — it checks an
+  unchecked row and reports an already-bought row instead of unchecking it.
+  Plan-generated rows are check-only: removing or re-categorising one clarifies,
+  because the next `sync_for_plan/1` would re-create or revert it.
+
+  ## Unimplemented intents
+
+  `map/0` registers only the intents this module implements. Anything else
+  resolves to no handler and the pipeline clarifies with `:handler_unavailable`,
+  preserving the "no LLM writes" guarantee for intents without a validated
+  commit path.
+  """
+
+  alias Mise.Accounts
+  alias Mise.Accounts.User
+  alias Mise.Nutrition
+  alias Mise.Planner
+  alias Mise.Planner.Waste
+  alias Mise.Recipes.InternalApi, as: RecipesApi
+  alias Mise.Router.Action
+  alias Mise.Router.Handlers.Result
+  alias Mise.ShoppingList
+  alias Mise.ShoppingList.Item
+  alias Mise.Week
+  alias Mise.WeekPlans
+  alias Mise.WeekPlans.Slot
+
+  @handled ~w(
+    plan.propose plan.approve plan.edit_slot plan.waste_resolve
+    shopping.add shopping.check shopping.remove shopping.move_category
+  )
+
+  @doc """
+  The handler map for `Mise.Router.handle/2`'s `ctx[:handlers]`.
+
+  Only implemented intents appear. `:default` is deliberately absent so an
+  unimplemented intent clarifies instead of reaching an unowned write.
+  """
+  def map, do: Map.new(@handled, &{&1, __MODULE__})
+
+  @doc "Dispatches one validated action. Unknown intents clarify."
+  def commit(%Action{intent: "plan.propose"} = action, ctx), do: plan_propose(action, ctx)
+  def commit(%Action{intent: "plan.approve"} = action, ctx), do: plan_approve(action, ctx)
+  def commit(%Action{intent: "plan.edit_slot"} = action, ctx), do: plan_edit_slot(action, ctx)
+
+  def commit(%Action{intent: "plan.waste_resolve"} = action, ctx),
+    do: plan_waste_resolve(action, ctx)
+
+  def commit(%Action{intent: "shopping.add"} = action, ctx), do: shopping_add(action, ctx)
+  def commit(%Action{intent: "shopping.check"} = action, ctx), do: shopping_check(action, ctx)
+  def commit(%Action{intent: "shopping.remove"} = action, ctx), do: shopping_remove(action, ctx)
+
+  def commit(%Action{intent: "shopping.move_category"} = action, ctx),
+    do: shopping_move_category(action, ctx)
+
+  def commit(_action, _ctx), do: {:clarify, :handler_unavailable}
+
+  @doc """
+  Applies a server-held proposal after re-authorizing `actor`.
+
+  Used by the proposal card's *Apply* action and by the confirmation turn. The
+  proposal must be the one built for a live plan; `Planner.apply/3` then checks
+  the slot ids and writes atomically. The derived shopping list is reconciled
+  after a successful write, because slot writes revoke approval.
+  """
+  def apply_proposal(%Planner.Proposal{} = proposal, %User{} = actor) do
+    with {:ok, actor} <- reauthorize(actor),
+         {:ok, week_plan} <- live_plan(proposal.week_plan_id) do
+      case Planner.apply(week_plan, proposal, actor) do
+        {:ok, updated} ->
+          {:ok,
+           %Result{
+             kind: :plan_applied,
+             data: %{
+               week_plan_id: week_plan.id,
+               week_start: week_plan.week_start_date,
+               updated: updated,
+               shopping: sync_shopping(week_plan),
+               blockers: block_count(week_plan)
+             }
+           }}
+
+        {:error, :plan_mismatch} ->
+          {:clarify, :stale_proposal}
+
+        {:error, :foreign_slot} ->
+          {:clarify, :stale_proposal}
+
+        {:error, _reason} ->
+          {:clarify, :apply_failed}
+      end
+    end
+  end
+
+  def apply_proposal(_proposal, _actor), do: {:clarify, :stale_proposal}
+
+  # ---------------------------------------------------------------------------
+  # plan.propose
+  # ---------------------------------------------------------------------------
+
+  defp plan_propose(%Action{payload: payload, source: source}, ctx) do
+    with {:ok, actor} <- authorize(ctx) do
+      cond do
+        # Only a deterministic confirmation may apply a held proposal. A model
+        # classified turn can propose work but cannot trigger the apply write;
+        # the validator would allow the flag, so gate it here.
+        payload[:apply] == true and source != :rule ->
+          {:clarify, :apply_needs_confirmation}
+
+        payload[:apply] == true ->
+          apply_pending(ctx, actor)
+
+        payload[:slot_overrides] not in [nil, []] ->
+          # Slot overrides are a slot write with their own validation. This wave
+          # does not implement them; never pretend they were applied.
+          {:clarify, :slot_overrides_unsupported}
+
+        true ->
+          build_proposal(payload, actor)
+      end
+    end
+  end
+
+  defp build_proposal(%{week_start: %Date{} = week_start}, actor) do
+    with {:ok, week_plan} <- live_or_start_week(week_start) do
+      case Planner.propose(week_plan, show_nutrition: actor.show_nutrition) do
+        {:ok, proposal} ->
+          {:ok,
+           %Result{
+             kind: :plan_proposal,
+             data: proposal_preview(proposal, week_plan),
+             value: proposal
+           }}
+
+        {:error, :no_candidates} ->
+          {:clarify, :no_recipes_to_plan}
+
+        {:error, _reason} ->
+          {:clarify, :proposal_failed}
+      end
+    end
+  end
+
+  defp build_proposal(_payload, _actor), do: {:clarify, :week_start_required}
+
+  defp apply_pending(ctx, actor) do
+    case Map.get(ctx, :pending_proposal) do
+      %Planner.Proposal{} = proposal -> apply_proposal(proposal, actor)
+      _none -> {:clarify, :no_pending_proposal}
+    end
+  end
+
+  # Starting a week generates slots, which revokes any approval. The derived
+  # shopping list must be reconciled for the same reason the LiveView does it.
+  defp live_or_start_week(%Date{} = week_start) do
+    case WeekPlans.get_week_plan_by_week_start(week_start) do
+      %WeekPlans.WeekPlan{} = week_plan ->
+        {:ok, week_plan}
+
+      nil ->
+        case WeekPlans.ensure_week(week_start) do
+          {:ok, week_plan} ->
+            sync_shopping(week_plan)
+            {:ok, week_plan}
+
+          {:error, _reason} ->
+            {:clarify, :week_start_failed}
+        end
+    end
+  end
+
+  defp proposal_preview(%Planner.Proposal{} = proposal, week_plan) do
+    proposed = proposal.selection.proposed_slots
+    planned = Enum.filter(proposed, &(&1.source == :planned and not is_nil(&1.recipe_id)))
+    recipes = RecipesApi.get_recipes(Enum.map(planned, & &1.recipe_id))
+
+    leftovers =
+      proposed
+      |> Enum.filter(&(not is_nil(&1.leftover_of_slot_id)))
+      |> Enum.frequencies_by(& &1.leftover_of_slot_id)
+
+    meals =
+      planned
+      |> Enum.group_by(&{&1.date, &1.slot_type})
+      |> Enum.sort_by(fn {{date, slot_type}, _slots} ->
+        {Date.to_iso8601(date), Week.meal_index(slot_type)}
+      end)
+      |> Enum.map(fn {{date, slot_type}, slots} ->
+        slot = Enum.min_by(slots, & &1.id)
+
+        %{
+          date: date,
+          label: Week.slot_label(slot_type),
+          dish: recipe_title(recipes, slot.recipe_id),
+          eaters: length(slots) + Map.get(leftovers, slot.id, 0),
+          portions: length(slots) + Map.get(leftovers, slot.id, 0)
+        }
+      end)
+
+    %{
+      week_plan_id: week_plan.id,
+      week_start: week_plan.week_start_date,
+      meals: meals,
+      waste_g: proposal.audit.waste_g,
+      surplus_portions: proposal.audit.surplus_portions,
+      blocking: length(proposal.audit.blocking)
+    }
+  end
+
+  defp recipe_title(_recipes, nil), do: nil
+
+  defp recipe_title(recipes, recipe_id) do
+    case Map.get(recipes, recipe_id) do
+      nil -> nil
+      recipe -> recipe.title
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # plan.approve
+  # ---------------------------------------------------------------------------
+
+  defp plan_approve(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         {:ok, week_plan} <- live_plan(payload.week_plan_id) do
+      case Planner.approve(week_plan, actor) do
+        {:ok, approved} ->
+          {:ok,
+           %Result{
+             kind: :plan_approved,
+             data: %{
+               week_plan_id: approved.id,
+               week_start: approved.week_start_date,
+               approved_by: actor.display_name,
+               shopping: sync_shopping(approved)
+             }
+           }}
+
+        {:error, {:blocked, blockers}} ->
+          {:clarify, {:approval_blocked, blocker_rows(blockers)}}
+
+        {:error, :forbidden} ->
+          {:error, :forbidden}
+
+        {:error, _reason} ->
+          {:clarify, :approval_failed}
+      end
+    end
+  end
+
+  defp blocker_rows(blockers) when is_list(blockers) do
+    Enum.map(blockers, &blocker_row/1)
+  end
+
+  defp blocker_row({:slot, %Slot{} = slot, reason}) do
+    %{
+      kind: :readiness,
+      message:
+        "#{Calendar.strftime(slot.date, "%a %d %b")} · #{Week.slot_label(slot.slot_type)} — " <>
+          readiness_reason(reason)
+    }
+  end
+
+  defp blocker_row({:waste, %Waste.Entry{} = entry}) do
+    %{kind: :waste, fingerprint: entry.fingerprint, message: entry.message}
+  end
+
+  defp blocker_row({:week_plan, :no_slots}) do
+    %{kind: :week_plan, message: "No meal slots are planned for this week yet."}
+  end
+
+  defp blocker_row({:audit, _reason}) do
+    %{kind: :audit, message: "The waste audit could not be read. Open the planner page."}
+  end
+
+  defp blocker_row(_blocker) do
+    %{kind: :other, message: "The plan still has an unresolved approval blocker."}
+  end
+
+  defp readiness_reason(:no_cook), do: "no cook assigned"
+  defp readiness_reason(:no_recipe), do: "no recipe assigned"
+  defp readiness_reason(:no_leftover_source), do: "leftover source is missing"
+  defp readiness_reason(:leftover_source_without_recipe), do: "leftover source has no recipe"
+  defp readiness_reason(_reason), do: "needs attention"
+
+  # ---------------------------------------------------------------------------
+  # plan.edit_slot
+  # ---------------------------------------------------------------------------
+
+  defp plan_edit_slot(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         {:ok, slot} <- live_slot(payload.slot_id),
+         :ok <- WeekPlans.authorize_slot_edit(slot, actor) do
+      # Approval is a claim about a slot set; read it before the write so the
+      # card can say whether it was actually cleared.
+      cleared? =
+        slot.week_plan_id
+        |> WeekPlans.get_week_plan()
+        |> WeekPlans.approved?()
+
+      case WeekPlans.update_slot(slot, payload.changes) do
+        {:ok, updated} ->
+          {:ok,
+           %Result{
+             kind: :slot_updated,
+             data: %{
+               slot_id: updated.id,
+               week_plan_id: updated.week_plan_id,
+               week_start: Week.monday(updated.date),
+               date: updated.date,
+               label: Week.slot_label(updated.slot_type),
+               approval_cleared: cleared?,
+               shopping: sync_shopping(updated.week_plan_id)
+             }
+           }}
+
+        {:error, %Ecto.Changeset{} = changeset} ->
+          {:error, changeset}
+
+        {:error, :stale_reference} ->
+          {:clarify, :stale_slot_reference}
+      end
+    else
+      {:error, :forbidden} -> {:error, :forbidden}
+      {:error, :not_found} -> {:clarify, :slot_not_found}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # plan.waste_resolve
+  # ---------------------------------------------------------------------------
+
+  defp plan_waste_resolve(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         {:ok, week_plan} <- live_plan(payload.week_plan_id),
+         {:ok, blocking} <- live_blocking(week_plan),
+         {:ok, resolutions} <- resolve_accepts(payload.resolutions, blocking),
+         {:ok, accepted} <- acknowledge_all(week_plan, resolutions, actor) do
+      {:ok,
+       %Result{
+         kind: :waste_resolved,
+         data: %{
+           week_plan_id: week_plan.id,
+           accepted: accepted,
+           remaining: block_count(week_plan)
+         }
+       }}
+    end
+  end
+
+  defp live_blocking(week_plan) do
+    case Planner.audit(week_plan) do
+      {:ok, audit} -> {:ok, audit.blocking}
+      {:error, _reason} -> {:clarify, :audit_unavailable}
+    end
+  end
+
+  defp resolve_accepts(resolutions, blocking) when is_list(resolutions) do
+    Enum.reduce_while(resolutions, {:ok, []}, fn resolution, {:ok, acc} ->
+      case resolve_accept(resolution, blocking) do
+        {:ok, rows} -> {:cont, {:ok, acc ++ rows}}
+        {:clarify, reason} -> {:halt, {:clarify, reason}}
+      end
+    end)
+    |> case do
+      {:ok, rows} -> {:ok, Enum.uniq_by(rows, fn {entry, _reason} -> entry.fingerprint end)}
+      other -> other
+    end
+  end
+
+  defp resolve_accepts(_resolutions, _blocking), do: {:clarify, :no_waste_resolution}
+
+  # Only `accept` has an owning context function. `add_recipe` and `drop_recipe`
+  # would be plan edits; refusing is honest, silently ignoring would not be.
+  defp resolve_accept(resolution, blocking) do
+    case resolution_action(resolution) do
+      "accept" -> accept_rows(resolution, blocking)
+      other -> {:clarify, {:unsupported_waste_resolution, other}}
+    end
+  end
+
+  defp accept_rows(resolution, blocking) do
+    reason = field(resolution, :reason)
+    slot_id = field(resolution, :slot_id)
+    ingredient_id = field(resolution, :ingredient_id)
+    targets = Enum.filter(blocking, &target_matches?(&1, slot_id, ingredient_id))
+
+    with :ok <- require_reason(reason),
+         :ok <- require_targets(targets),
+         :ok <- require_specific_target(slot_id, ingredient_id, blocking) do
+      {:ok, Enum.map(targets, &{&1, reason})}
+    end
+  end
+
+  defp require_reason(reason) do
+    if blank?(reason), do: {:clarify, :waste_reason_required}, else: :ok
+  end
+
+  defp require_targets([]), do: {:clarify, :waste_row_not_blocking}
+  defp require_targets(_targets), do: :ok
+
+  # A blanket "accept the waste" is only safe when one row is left; with
+  # several, show the panel instead of accepting rows the user never saw.
+  defp require_specific_target(nil, nil, blocking) when length(blocking) > 1 do
+    {:clarify, {:ambiguous_waste, blocker_rows(Enum.map(blocking, &{:waste, &1}))}}
+  end
+
+  defp require_specific_target(_slot_id, _ingredient_id, _blocking), do: :ok
+
+  defp field(map, key) do
+    Map.get(map, to_string(key)) || Map.get(map, key)
+  end
+
+  defp target_matches?(_entry, nil, nil), do: true
+  defp target_matches?(entry, slot_id, nil), do: entry.producer_slot_id == slot_id
+
+  defp target_matches?(entry, nil, ingredient_id),
+    do: entry.ingredient_id == ingredient_id
+
+  defp target_matches?(entry, slot_id, ingredient_id) do
+    entry.producer_slot_id == slot_id and entry.ingredient_id == ingredient_id
+  end
+
+  defp acknowledge_all(week_plan, resolutions, actor) do
+    Enum.reduce_while(resolutions, {:ok, 0}, fn {entry, reason}, {:ok, count} ->
+      case Planner.acknowledge_waste(week_plan, entry.fingerprint, actor, reason) do
+        {:ok, _acknowledgement} ->
+          {:cont, {:ok, count + 1}}
+
+        # A concurrent acceptance already resolved the row. That is the desired
+        # outcome, not a failure; keep going so the rest of the batch lands.
+        {:error, :not_blocking} ->
+          {:cont, {:ok, count}}
+
+        {:error, :reason_required} ->
+          {:halt, {:clarify, :waste_reason_required}}
+
+        {:error, :forbidden} ->
+          {:halt, {:error, :forbidden}}
+
+        {:error, _reason} ->
+          # Earlier rows in this batch may already be inserted.
+          {:halt, {:clarify, :waste_resolution_partial}}
+      end
+    end)
+  end
+
+  # ---------------------------------------------------------------------------
+  # shopping.add
+  # ---------------------------------------------------------------------------
+
+  defp shopping_add(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         :ok <- validate_plan_ref(payload[:week_plan_id]) do
+      attrs = %{
+        name: payload.name,
+        category: payload[:category],
+        quantity: payload[:quantity],
+        unit: payload[:unit],
+        week_plan_id: payload[:week_plan_id]
+      }
+
+      case ShoppingList.add_item(attrs, actor) do
+        {:ok, item} ->
+          {:ok, %Result{kind: :shopping_added, data: item_data(item, actor.show_nutrition)}}
+
+        {:error, %Ecto.Changeset{} = changeset} ->
+          {:error, changeset}
+
+        {:error, :name_required} ->
+          {:clarify, :item_name_required}
+
+        {:error, :forbidden} ->
+          {:error, :forbidden}
+
+        {:error, _reason} ->
+          {:clarify, :item_not_added}
+      end
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # shopping.check
+  # ---------------------------------------------------------------------------
+
+  defp shopping_check(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         {:ok, item} <- resolve_item(payload) do
+      if item.checked do
+        # "Check off milk" on a bought row is already true. Never toggle it
+        # back: that would silently undo the purchase.
+        {:ok,
+         %Result{
+           kind: :shopping_checked,
+           data: item_data(item, actor.show_nutrition, :already_checked)
+         }}
+      else
+        check_item(item, actor)
+      end
+    end
+  end
+
+  defp check_item(item, actor) do
+    case ShoppingList.toggle_item(item.id, actor, false) do
+      {:ok, checked} ->
+        {:ok,
+         %Result{
+           kind: :shopping_checked,
+           data: item_data(checked, actor.show_nutrition, :checked)
+         }}
+
+      {:error, :stale} ->
+        {:clarify, :item_changed}
+
+      {:error, :forbidden} ->
+        {:error, :forbidden}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # shopping.remove
+  # ---------------------------------------------------------------------------
+
+  defp shopping_remove(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         {:ok, item} <- resolve_item(payload) do
+      if item.source == :plan_generated do
+        {:clarify, :plan_generated_item}
+      else
+        remove_item(item, actor)
+      end
+    end
+  end
+
+  defp remove_item(item, actor) do
+    case ShoppingList.delete_item(item, actor) do
+      {:ok, deleted} ->
+        {:ok,
+         %Result{
+           kind: :shopping_removed,
+           data: item_data(deleted, actor.show_nutrition)
+         }}
+
+      {:error, :forbidden} ->
+        {:error, :forbidden}
+
+      {:error, _reason} ->
+        {:clarify, :item_not_removed}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # shopping.move_category
+  # ---------------------------------------------------------------------------
+
+  defp shopping_move_category(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         {:ok, category} <- live_category(payload.category),
+         {:ok, item} <- resolve_item(payload) do
+      if item.source == :plan_generated do
+        {:clarify, :plan_generated_item}
+      else
+        move_item(item, category, actor)
+      end
+    end
+  end
+
+  defp move_item(item, category, actor) do
+    case ShoppingList.update_item(item, %{category: category}, actor) do
+      {:ok, updated} ->
+        {:ok,
+         %Result{
+           kind: :shopping_moved,
+           data: item_data(updated, actor.show_nutrition)
+         }}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:error, changeset}
+
+      {:error, :forbidden} ->
+        {:error, :forbidden}
+
+      {:error, _reason} ->
+        {:clarify, :item_not_moved}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Shared reads and helpers
+  # ---------------------------------------------------------------------------
+
+  defp authorize(ctx) do
+    case Map.get(ctx, :actor) do
+      %User{} = actor -> reauthorize(actor)
+      _other -> {:error, :forbidden}
+    end
+  end
+
+  defp reauthorize(%User{id: id}) do
+    case Accounts.get_user(id) do
+      %User{} = user -> {:ok, user}
+      nil -> {:error, :forbidden}
+    end
+  end
+
+  defp live_plan(id) when is_integer(id) do
+    case WeekPlans.get_week_plan(id) do
+      %WeekPlans.WeekPlan{} = week_plan -> {:ok, week_plan}
+      nil -> {:clarify, :week_plan_not_found}
+    end
+  end
+
+  defp live_plan(_id), do: {:clarify, :week_plan_not_found}
+
+  defp live_slot(id) when is_integer(id) do
+    case WeekPlans.get_slot(id) do
+      %Slot{} = slot -> {:ok, slot}
+      nil -> {:error, :not_found}
+    end
+  end
+
+  defp live_slot(_id), do: {:error, :not_found}
+
+  defp resolve_item(%{item_id: id}) when is_integer(id) do
+    case ShoppingList.get_item(id) do
+      %Item{} = item -> {:ok, item}
+      nil -> {:clarify, :item_not_found}
+    end
+  end
+
+  defp resolve_item(%{name: name}) when is_binary(name) do
+    key = name_key(name)
+
+    case Enum.filter(ShoppingList.list_items(), &(name_key(&1.name) == key)) do
+      [] -> {:clarify, :item_not_found}
+      [item] -> {:ok, item}
+      # Two rows with the same name are a real choice (different units or
+      # categories). Deleting or checking an arbitrary one would be wrong.
+      matches -> {:clarify, {:ambiguous_item, length(matches)}}
+    end
+  end
+
+  defp resolve_item(_payload), do: {:clarify, :item_not_found}
+
+  defp name_key(name) do
+    name
+    |> String.downcase()
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+  end
+
+  defp validate_plan_ref(nil), do: :ok
+
+  defp validate_plan_ref(id) when is_integer(id) do
+    case WeekPlans.get_week_plan(id) do
+      %WeekPlans.WeekPlan{} -> :ok
+      nil -> {:clarify, :week_plan_not_found}
+    end
+  end
+
+  defp validate_plan_ref(_id), do: {:clarify, :week_plan_not_found}
+
+  defp live_category(category) when is_binary(category) do
+    wanted = category |> String.trim() |> String.downcase()
+
+    Enum.find(Item.categories(), &(to_string(&1) == wanted))
+    |> case do
+      nil -> {:clarify, :unknown_category}
+      value -> {:ok, value}
+    end
+  end
+
+  defp live_category(_category), do: {:clarify, :unknown_category}
+
+  defp sync_shopping(week_plan) do
+    case ShoppingList.sync_for_plan(week_plan) do
+      {:ok, stats} -> Map.put(stats, :status, :ok)
+      {:error, _reason} -> %{status: :failed}
+    end
+  end
+
+  defp block_count(week_plan), do: length(Planner.approval_blockers(week_plan))
+
+  defp item_data(%Item{} = item, show_nutrition, status \\ nil) do
+    data = %{
+      id: item.id,
+      name: safe_name(item.name, show_nutrition),
+      quantity: item.quantity,
+      unit: safe_name(item.unit, show_nutrition),
+      category: item.category,
+      checked: item.checked
+    }
+
+    if status, do: Map.put(data, :status, status), else: data
+  end
+
+  # A confirmation card echoes a user- or proposal-supplied name. Neutralise
+  # nutrition language for a hidden viewer before it can leave the handler,
+  # exactly as Waste.safe_name does. Opted-in viewers see the name unchanged.
+  defp safe_name(name, show_nutrition) when is_binary(name) do
+    case Nutrition.filter(name, show_nutrition: show_nutrition == true) do
+      {:ok, filtered} -> filtered
+      {:blocked, _reason} -> "item"
+    end
+  end
+
+  defp safe_name(nil, _show_nutrition), do: nil
+  defp safe_name(_name, _show_nutrition), do: "item"
+
+  defp resolution_action(resolution), do: field(resolution, :action)
+
+  defp blank?(nil), do: true
+  defp blank?(value) when is_binary(value), do: String.trim(value) == ""
+  defp blank?(_value), do: false
+end

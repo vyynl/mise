@@ -77,6 +77,7 @@ defmodule MiseWeb.Router do
     live "/plans", PlansLive, :index
     live "/plans/:week_start", PlanLive, :show
     live "/shopping", ShoppingLive, :index
+    live "/chat", ChatLive, :index
     live "/settings/planning", PlanningLive, :edit
 
     delete "/logout", SessionController, :delete

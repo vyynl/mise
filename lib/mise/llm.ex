@@ -330,6 +330,7 @@ defmodule Mise.Llm do
       :trace_id,
       :req_options,
       :handlers,
+      :pending_proposal,
       :actor
     ])
     |> Enum.reduce(%{}, fn {key, value}, acc ->

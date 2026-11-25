@@ -9,8 +9,9 @@ It is also a portfolio artifact: typed action boundaries, deterministic optimiza
 **Status.** Authentication, ingredients, recipes, planning profiles, household
 week plans, the meal planner (pool, deterministic solver, waste audit, approval
 gate, narrative), the planner UI with persisted approval, the shopping list, the
-nutrition-safety filter, the LLM boundary, and the router/action pipeline are
-implemented. The chat surface and offline shell are next (see
+nutrition-safety filter, the LLM boundary, the router/action pipeline with its
+production typed handlers, and the chat surface are implemented. The PWA/offline
+outbox and deployment hardening are next (see
 [`mise-spec.md`](mise-spec.md) §7 for the phase plan and
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what exists today).
 
@@ -77,6 +78,11 @@ WebAuthn binds credentials to `WEBAUTHN_ORIGIN` (default
   `Mise.Llm.propose/2`; changeset validators and injected handlers commit. No
   model writes directly to the database, and no context builds its own provider
   call.
+- **Chat that confirms, not surprises.** One catch-all box routes to typed
+  handlers. A proposed plan is a preview held server-side; applying it is an
+  explicit action, and approval still passes the planner's waste gate. Every
+  turn re-authorizes, every commit returns a typed card, and intents without a
+  handler clarify instead of guessing.
 - **Waste is a bug.** The planner minimizes leftover perishable partials and blocks approval until a waste panel is resolved. Any plan edit revokes approval and refreshes the derived shopping list.
 - **No surprise nutrition.** Users who have not opted in never see calories, macros, targets, or nutrition commentary. Goals are opt-in and applied silently, so hiding nutrition never degrades a plan. Every model output and stored statement passes through `Nutrition.filter/2`; the partner-facing golden-path suite is the ship gate.
 - **A shopping list that follows the plan.** Approval generates the selected recipes' core ingredients in whole purchase units; unapproval removes the unchecked ones. Rolling and manual items are never touched.
@@ -104,4 +110,4 @@ docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, PLANNER, ADR
 - [`docs/PLANNER.md`](docs/PLANNER.md) — pool, solver, portion/batch math, waste gate, narrative.
 - [`docs/ADRs/`](docs/ADRs/) — design decisions: auth stack, planning profiles,
   LLM boundary, nutrition safety, router/actions, meal planner, planner
-  approval, shopping list.
+  approval, shopping list, chat surface.

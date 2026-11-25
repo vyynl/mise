@@ -53,6 +53,7 @@ defmodule MiseWeb.Layouts do
           <.link navigate={~p"/ingredients"} class="btn btn-ghost btn-sm">Ingredients</.link>
           <.link navigate={~p"/plans"} class="btn btn-ghost btn-sm">Plan</.link>
           <.link navigate={~p"/shopping"} class="btn btn-ghost btn-sm">Shopping</.link>
+          <.link navigate={~p"/chat"} class="btn btn-ghost btn-sm">Chat</.link>
           <.link navigate={~p"/settings/planning"} class="btn btn-ghost btn-sm">Planning</.link>
           <.link navigate={~p"/settings/security"} class="btn btn-ghost btn-sm">Security</.link>
           <.link

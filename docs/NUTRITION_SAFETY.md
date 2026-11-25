@@ -30,6 +30,9 @@ claim is enforced and how it is tested.
 | UI | Goal/metrics blocks are absent; goal fields are ignored server-side; values are not placed in assigns | `PlanningLive` and the planning templates |
 | Live updates | A flag change broadcasts on `planning:user:<id>` so idle sockets drop goal content | `Planning` + `PlanningLive` |
 | Planner page | The candidate pool is never rendered; the week summary is rendered on demand with the fresh flag, and a flag broadcast clears it | `PlanLive` + `Planner.Narrative` |
+| Chat prose | `qa.general` answers are prompt-constrained and output-filtered; card/clarify text is filtered again with the viewer's flag | `MiseWeb.ChatLive` + `Mise.Llm` |
+| Chat cards | Only typed results render — dish names, portions, waste counts, shopping rows. No planner pool, candidate tags or macro field | `Mise.Router.Handlers` + `ChatLive` |
+| Chat flag change | A `planning:user:<id>` broadcast clears model prose from the open conversation | `ChatLive` |
 | Cache | Nutrition mode is part of the LLM cache key | `Mise.Llm` |
 
 The prompt constraint is defense in depth. The output filter is the guarantee.
@@ -140,6 +143,15 @@ print “weight unknown”.
 viewer's summary never shows a calories sentence, an opted-in viewer sees it,
 and flipping the flag while the page is open clears the rendered summary.
 
+`test/mise_web/live/chat_live_test.exs` adds the chat surface: a hidden-nutrition
+partner's Q&A answer is rewritten to drop the nutrition sentence, an opted-in
+viewer sees the same answer unchanged, and a flag broadcast clears model prose
+from the open conversation while typed cards remain.
+
+`test/mise/router/handlers_test.exs` guards the handler boundary: a
+nutrition-shaped shopping item name is neutralised for a hidden viewer before a
+confirmation card can render it, and left unchanged for an opted-in viewer.
+
 ## Adding a new surface
 
 1. Build the prompt with `Mise.Llm.propose/2` so the constraint is injected.
@@ -162,6 +174,14 @@ and flipping the flag while the page is open clears the rendered summary.
   that narrow case.
 - No filter can validate images or external links; those surfaces must not be
   used to render nutrition content.
+- Chat cards are filtered when composed. A later flag flip clears model prose but
+  does not recompose cards already on screen; they hold catalog dish names,
+  portions, waste counts and shopping rows, not macros.
+- User-typed catalog and list text (a shopping item name, a waste reason) is
+  rendered as typed elsewhere in the app. Model-originated strings reach those
+  writes only after passing the render filter in `Mise.Llm` (the classifier
+  proposal is filtered as a whole), and the chat card neutralises a
+  nutrition-shaped name for a hidden viewer.
 - `Llm.propose/2` always applies the render filter. Planner pools are fetched
   through `Llm.propose_internal/2`, which marks the proposal `audience:
   :internal` and uses `Nutrition.filter_internal/1`: planning keys such as

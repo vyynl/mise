@@ -129,3 +129,21 @@ lands that safety layer first.
   each template must carry a nutrition test.
 - Turn-log pruning runs inline after inserts; if it becomes noticeable, move it
   to the `maintenance` queue without changing the contract.
+
+## Addendum (ADR 0009)
+
+The production handler map is no longer empty: `Mise.Router.Handlers`
+implements the planner and shopping intents (ADR 0009), and every other intent
+still clarifies with `:handler_unavailable`.
+
+Two small extensions accompanied that wave, neither changing the outcome
+vocabulary:
+
+- `%Mise.Router.Action{}` gained `:result`. A handler's `{:ok, result}` now
+  returns `{:commit, %{action | result: result}}` so a surface can render what
+  was committed. A commit is still `{:commit, action}`.
+- The classifier reads `week_plan_id`, `week_start` and `proposal_pending` from
+  conversation state to fill entities only the surface knows (which plan is
+  under discussion, whether a confirmation means *apply* or *approve*).
+  Validation still decides whether the resulting action is complete.
+

@@ -300,7 +300,9 @@ defmodule Mise.Planner.Solver do
         must_cook?: consumers != []
       }
     end)
-    |> Enum.sort_by(&{&1.date, Week.meal_index(&1.slot_type), &1.preference})
+    # `Date` structs compare by day-of-month under term ordering, which breaks
+    # across a month boundary. Sort on the ISO string (chronological).
+    |> Enum.sort_by(&{Date.to_iso8601(&1.date), Week.meal_index(&1.slot_type), &1.preference})
   end
 
   defp leftover_preference(profiles, user_id) do
@@ -964,7 +966,17 @@ defmodule Mise.Planner.Solver do
 
   defp sort_candidates(candidates), do: Enum.sort_by(candidates, & &1.recipe_id)
 
-  defp sort_slots(slots), do: Enum.sort_by(slots, &{&1.date, &1.slot_type, &1.user_id, &1.id})
+  defp sort_slots(slots),
+    do:
+      Enum.sort_by(
+        slots,
+        &{
+          Date.to_iso8601(&1.date),
+          Week.meal_index(&1.slot_type),
+          &1.user_id,
+          &1.id
+        }
+      )
 
   defp config(key, default) do
     :mise

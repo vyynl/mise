@@ -1,0 +1,451 @@
+defmodule Mise.Router.HandlersTest do
+  use Mise.DataCase, async: false
+
+  import Mise.AccountsFixtures
+  import Mise.PlannerFixtures
+  import Mise.PlanningFixtures
+
+  alias Mise.Llm.Fixture
+  alias Mise.Planner
+  alias Mise.Repo
+  alias Mise.Router
+  alias Mise.Router.{Action, Handlers, Validator}
+  alias Mise.Router.Handlers.Result
+  alias Mise.ShoppingList
+  alias Mise.ShoppingList.Item
+  alias Mise.WeekPlans
+
+  setup do
+    Fixture.reset()
+    previous = Application.get_env(:mise, :llm_fixture, %{})
+
+    on_exit(fn ->
+      Application.put_env(:mise, :llm_fixture, previous)
+      Fixture.reset()
+    end)
+
+    Application.put_env(:mise, :llm_fixture, %{})
+    :ok
+  end
+
+  describe "shopping" do
+    test "adds an item through the router and returns a typed result" do
+      user = user_fixture()
+
+      assert {:commit, %Action{intent: "shopping.add", result: %Result{} = result}} =
+               Router.handle("add 2 kg onions", context(user))
+
+      assert result.kind == :shopping_added
+      assert result.data.name == "onions"
+      assert result.data.unit == "kg"
+
+      item = Repo.get_by(Item, name: "onions")
+      assert item.source == :manual
+      assert Decimal.equal?(item.quantity, Decimal.new("2"))
+    end
+
+    test "checks an unchecked item and never unchecks a bought one" do
+      user = user_fixture()
+      {:ok, item} = ShoppingList.add_item(%{name: "milk"}, user)
+
+      assert {:commit, %Action{result: result}} = Router.handle("check off milk", context(user))
+      assert result.kind == :shopping_checked
+      assert result.data.status == :checked
+      assert ShoppingList.get_item(item.id).checked
+      assert ShoppingList.get_item(item.id).checked_by_id == user.id
+
+      assert {:commit, %Action{result: result}} = Router.handle("check off milk", context(user))
+      assert result.data.status == :already_checked
+      assert ShoppingList.get_item(item.id).checked
+    end
+
+    test "removes a manual item but refuses a plan-generated row" do
+      user = user_fixture()
+      {:ok, item} = ShoppingList.add_item(%{name: "milk"}, user)
+
+      assert {:commit, %Action{result: result}} = Router.handle("remove milk", context(user))
+      assert result.kind == :shopping_removed
+      assert ShoppingList.get_item(item.id) == nil
+
+      {user, plan} = approved_week("Onion")
+      plan_item = plan |> ShoppingList.plan_items() |> List.first()
+
+      assert {:clarify, :plan_generated_item} =
+               Router.handle("remove #{plan_item.name}", context(user))
+
+      assert ShoppingList.get_item(plan_item.id)
+      assert WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+
+    test "moves a manual item between catalog categories only" do
+      user = user_fixture()
+      {:ok, item} = ShoppingList.add_item(%{name: "milk"}, user)
+
+      assert {:commit, %Action{result: result}} =
+               Router.handle("move milk to cold", context(user))
+
+      assert result.kind == :shopping_moved
+      assert ShoppingList.get_item(item.id).category == :cold
+
+      assert {:clarify, :unknown_category} =
+               Router.handle("move milk to dairy", context(user))
+    end
+
+    test "a plan-generated row cannot be re-categorised" do
+      {user, _plan} = approved_week("Onion")
+      plan_item = ShoppingList.list_items() |> List.first()
+
+      assert {:clarify, :plan_generated_item} =
+               Router.handle("move #{plan_item.name} to spices", context(user))
+    end
+
+    test "an unknown item clarifies instead of guessing" do
+      user = user_fixture()
+      assert {:clarify, :item_not_found} = Router.handle("check off milk", context(user))
+    end
+
+    test "neutralises a nutrition-shaped item name for a hidden viewer" do
+      hidden = user_fixture(%{show_nutrition: false})
+
+      assert {:commit, %Action{result: %Result{data: data}}} =
+               Router.handle("add protein target bars", context(hidden))
+
+      assert data.name == "item"
+
+      visible = user_fixture(%{show_nutrition: true})
+
+      assert {:commit, %Action{result: %Result{data: data}}} =
+               Router.handle("add protein target bars", context(visible))
+
+      assert data.name == "protein target bars"
+    end
+
+    test "two items with the same name clarify instead of picking one" do
+      user = user_fixture()
+      {:ok, _first} = ShoppingList.add_item(%{name: "milk"}, user)
+      {:ok, second} = ShoppingList.add_item(%{name: "milk"}, user)
+
+      assert {:clarify, {:ambiguous_item, 2}} = Router.handle("check off milk", context(user))
+      refute ShoppingList.get_item(second.id).checked
+    end
+  end
+
+  describe "plan.propose" do
+    test "returns a proposal without writing slots or approving" do
+      {user, plan} = planned_week(%{servings: 1}, ["1 each onion"])
+
+      assert {:commit, %Action{intent: "plan.propose", result: %Result{} = result}} =
+               Router.handle("plan next week", context(user))
+
+      assert result.kind == :plan_proposal
+      assert %Planner.Proposal{} = result.value
+      assert result.data.week_plan_id == plan.id
+      assert result.data.meals != []
+
+      slot = plan |> WeekPlans.list_slots() |> List.first()
+      assert is_nil(slot.recipe_id)
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+
+    test "a confirmation applies the held proposal but still does not approve" do
+      {user, plan} = planned_week(%{servings: 1}, ["1 each onion"])
+
+      assert {:commit, %Action{result: %Result{value: proposal}}} =
+               Router.handle("plan next week", context(user))
+
+      ctx =
+        context(user, %{
+          state: %{
+            last_intent: "plan.propose",
+            proposal_pending: true,
+            week_start: plan.week_start_date,
+            week_plan_id: plan.id
+          },
+          pending_proposal: proposal
+        })
+
+      assert {:commit, %Action{intent: "plan.propose", result: %Result{} = applied}} =
+               Router.handle("yes", ctx)
+
+      assert applied.kind == :plan_applied
+      assert applied.data.week_plan_id == plan.id
+
+      slot = plan |> WeekPlans.list_slots() |> List.first()
+      assert slot.recipe_id
+
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+
+    test "a confirmation without a held proposal clarifies instead of applying" do
+      user = user_fixture()
+
+      ctx =
+        context(user, %{
+          state: %{last_intent: "plan.propose", proposal_pending: true, week_start: next_monday()}
+        })
+
+      assert {:clarify, :no_pending_proposal} = Router.handle("yes", ctx)
+    end
+
+    test "a model-classified apply flag clarifies instead of writing" do
+      {user, _plan} = planned_week(%{servings: 1}, ["1 each onion"])
+
+      action =
+        action("plan.propose", %{week_start: next_monday(), apply: true})
+        |> Map.put(:source, :llm)
+
+      assert {:clarify, :apply_needs_confirmation} = Handlers.commit(action, context(user))
+    end
+
+    test "applying a proposal whose plan disappeared clarifies" do
+      {user, plan} = planned_week(%{servings: 1}, ["1 each onion"])
+
+      assert {:commit, %Action{result: %Result{value: proposal}}} =
+               Router.handle("plan next week", context(user))
+
+      {:ok, _deleted} = WeekPlans.delete_week_plan(plan)
+
+      assert {:clarify, :week_plan_not_found} = Handlers.apply_proposal(proposal, user)
+    end
+  end
+
+  describe "plan.approve" do
+    test "is gated by the waste audit and unlocks only after an explicit accept" do
+      {user, plan} = planned_week(%{servings: 1}, ["75 g onion"])
+
+      assert {:commit, %Action{result: %Result{value: proposal}}} =
+               Router.handle("plan next week", context(user))
+
+      assert {:ok, %Result{kind: :plan_applied}} = Handlers.apply_proposal(proposal, user)
+
+      assert {:clarify, {:approval_blocked, rows}} =
+               Router.handle("approve the plan", context(user, %{state: state(plan)}))
+
+      assert Enum.any?(rows, &(&1.kind == :waste))
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+
+      assert {:commit, %Action{result: %Result{} = resolved}} =
+               Router.handle("accept the waste", context(user, %{state: state(plan)}))
+
+      assert resolved.kind == :waste_resolved
+      assert resolved.data.accepted == 1
+
+      assert {:commit, %Action{result: %Result{} = approved}} =
+               Router.handle("approve the plan", context(user, %{state: state(plan)}))
+
+      assert approved.kind == :plan_approved
+      assert approved.data.shopping.status == :ok
+      assert WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+      assert ShoppingList.plan_items(plan) != []
+    end
+
+    test "an ambiguous blanket accept shows the panel instead of accepting rows unseen" do
+      {user, plan} = planned_week(%{servings: 1}, ["75 g onion", "75 g cabbage"])
+
+      assert {:commit, %Action{result: %Result{value: proposal}}} =
+               Router.handle("plan next week", context(user))
+
+      assert {:ok, %Result{kind: :plan_applied}} = Handlers.apply_proposal(proposal, user)
+
+      assert {:clarify, {:ambiguous_waste, rows}} =
+               Router.handle("accept the waste", context(user, %{state: state(plan)}))
+
+      assert length(rows) > 1
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+
+    test "a missing plan clarifies" do
+      user = user_fixture()
+
+      assert {:clarify, :week_plan_not_found} =
+               Router.handle(
+                 "approve the plan",
+                 context(user, %{state: %{week_plan_id: 999_999}})
+               )
+    end
+
+    test "readiness-only blockers surface as rows" do
+      seed_ingredients()
+      user = user_fixture()
+      profile_fixture(user)
+      plan = week_plan_fixture()
+      recipe = recipe_fixture(user, %{servings: 1, title: "Plain rice"}, [])
+
+      # A recipe but no cook: the waste audit is clean, readiness is not.
+      slot_fixture(plan, user, %{
+        date: plan.week_start_date,
+        slot_type: :dinner,
+        source: :planned,
+        batch_size: 1,
+        recipe_id: recipe.id
+      })
+
+      assert {:clarify, {:approval_blocked, rows}} =
+               Router.handle("approve the plan", context(user, %{state: state(plan)}))
+
+      assert Enum.any?(rows, &(&1.kind == :readiness))
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+    end
+  end
+
+  describe "plan.edit_slot" do
+    test "an unrelated member is refused" do
+      {_owner, slot, _plan} = slot_week()
+      other = user_fixture()
+
+      assert {:error, :forbidden} = edit_slot(slot, %{"batch_size" => 2}, other)
+    end
+
+    test "an admin edit clears approval and reconciles the shopping list" do
+      {owner, slot, plan} = slot_week()
+      admin = admin_fixture()
+
+      assert {:ok, _approved} = Planner.approve(plan, owner)
+      assert WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+
+      assert {:ok, %Result{} = result} = edit_slot(slot, %{"batch_size" => 2}, admin)
+      assert result.kind == :slot_updated
+      assert result.data.approval_cleared
+      assert result.data.shopping.status == :ok
+
+      refute WeekPlans.approved?(WeekPlans.get_week_plan(plan.id))
+      assert WeekPlans.get_slot(slot.id).batch_size == 2
+    end
+
+    test "an unknown slot clarifies" do
+      user = user_fixture()
+
+      assert {:clarify, :slot_not_found} =
+               Handlers.commit(
+                 action("plan.edit_slot", %{slot_id: 999_999, changes: %{}}),
+                 context(user)
+               )
+    end
+
+    test "reports that no approval was cleared when the plan was a draft" do
+      {_owner, slot, _plan} = slot_week()
+      admin = admin_fixture()
+
+      assert {:ok, %Result{data: data}} = edit_slot(slot, %{"batch_size" => 2}, admin)
+      refute data.approval_cleared
+    end
+  end
+
+  describe "authorization and the empty-handler guarantee" do
+    test "a deleted actor never writes" do
+      user = user_fixture()
+      Repo.delete!(user)
+
+      assert {:reject, :forbidden} = Router.handle("add milk", context(user))
+      assert Repo.all(Item) == []
+    end
+
+    test "an intent without a handler still clarifies" do
+      user = user_fixture()
+
+      assert {:clarify, :handler_unavailable} =
+               Router.handle("import https://example.com/curry", context(user))
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Helpers
+  # ---------------------------------------------------------------------------
+
+  defp context(user, extra \\ %{}) do
+    Map.merge(
+      %{actor: user, show_nutrition: user.show_nutrition, handlers: Handlers.map()},
+      extra
+    )
+  end
+
+  defp state(plan) do
+    %{last_intent: "plan.approve", week_plan_id: plan.id, week_start: plan.week_start_date}
+  end
+
+  defp next_monday, do: week_start_fixture(1)
+
+  defp planned_week(recipe_attrs, lines) do
+    {user, plan, _recipe} = week_with_recipe(recipe_attrs, lines)
+
+    slot_fixture(plan, user, %{
+      date: plan.week_start_date,
+      slot_type: :dinner,
+      source: :planned,
+      batch_size: 1
+    })
+
+    {user, plan}
+  end
+
+  defp week_with_recipe(recipe_attrs, lines) do
+    seed_ingredients()
+    user = user_fixture()
+    profile_fixture(user)
+    plan = week_plan_fixture()
+    recipe = recipe_fixture(user, Map.merge(%{title: "Onion"}, Map.new(recipe_attrs)), lines)
+
+    {user, plan, recipe}
+  end
+
+  # A cooked, complete week with no perishable lines: approvable without waste.
+  defp slot_week do
+    seed_ingredients()
+    user = user_fixture()
+    profile_fixture(user)
+    plan = week_plan_fixture()
+    recipe = recipe_fixture(user, %{servings: 1, title: "Plain rice"}, [])
+
+    slot =
+      slot_fixture(plan, user, %{
+        date: plan.week_start_date,
+        slot_type: :dinner,
+        source: :planned,
+        batch_size: 1,
+        recipe_id: recipe.id,
+        cook_user_id: user.id
+      })
+
+    {user, slot, plan}
+  end
+
+  # An approved week whose shopping list carries one plan-generated row.
+  defp approved_week(name) do
+    seed_ingredients()
+    user = user_fixture()
+    profile_fixture(user)
+    plan = week_plan_fixture()
+    recipe = recipe_fixture(user, %{servings: 1, title: "Plain #{name}"}, ["1 each #{name}"])
+
+    slot_fixture(plan, user, %{
+      date: plan.week_start_date,
+      slot_type: :dinner,
+      source: :planned,
+      batch_size: 1,
+      recipe_id: recipe.id,
+      cook_user_id: user.id
+    })
+
+    {:ok, approved} = Planner.approve(plan, user)
+    {:ok, _stats} = ShoppingList.sync_for_plan(approved)
+
+    {user, approved}
+  end
+
+  defp edit_slot(slot, changes, actor) do
+    {:ok, payload} =
+      Validator.validate("plan.edit_slot", %{slot_id: slot.id, changes: changes})
+
+    Handlers.commit(action("plan.edit_slot", payload), context(actor))
+  end
+
+  defp action(intent, payload) do
+    %Action{
+      intent: intent,
+      payload: payload,
+      confidence: 0.95,
+      source: :rule,
+      trace_id: "test-trace"
+    }
+  end
+end

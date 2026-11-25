@@ -40,6 +40,30 @@ defmodule Mise.Planner.NarrativeTest do
     %{user: user, plan: plan, slot: slot, recipe: recipe}
   end
 
+  describe "facts/2" do
+    test "orders same-day meals breakfast, lunch, dinner", %{
+      user: user,
+      plan: plan,
+      recipe: recipe
+    } do
+      breakfast =
+        slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :breakfast})
+
+      lunch = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :lunch})
+
+      for slot <- [breakfast, lunch] do
+        {:ok, _slot} =
+          WeekPlans.update_slot(slot, %{recipe_id: recipe.id, cook_user_id: user.id})
+      end
+
+      facts = Narrative.facts(WeekPlans.list_slots(plan))
+      assert Enum.map(facts, & &1["meal"]) == ["Breakfast", "Lunch", "Dinner"]
+
+      assert [day] = Narrative.deterministic_days(facts)
+      assert day["text"] =~ ~r/Breakfast:.*Lunch:.*Dinner:/s
+    end
+  end
+
   describe "render/2" do
     test "filters nutrition language for a hidden viewer", %{plan: plan} do
       configure(%{

@@ -1,0 +1,854 @@
+defmodule MiseWeb.ChatLive do
+  @moduledoc """
+  The household chat surface (`mise-spec.md` §4, §6).
+
+  One text box, one catch-all router. Every turn is classified, validated and
+  either committed through `Mise.Router.Handlers`, answered as filtered prose,
+  clarified, or rejected. Nothing commits silently: a commit appends a typed
+  card describing what changed.
+
+  ## Safety
+
+    * Every turn re-authorizes the actor against the database
+      (`MiseWeb.LiveAuth`); a socket that outlives the account writes nothing.
+    * `qa.general` prose is filtered inside `Mise.Llm` (prompt constraint plus
+      `Mise.Nutrition.filter/2`). Card text is composed here and filtered again
+      with the viewer's `show_nutrition`, falling back to a neutral label.
+    * The page subscribes to `planning:user:<id>`; a display-flag change clears
+      model prose from the open conversation. Cards already on screen are not
+      recomposed — they are filtered at compose time, and contain catalog dish
+      names, portions, waste counts and shopping rows only.
+    * A plan preview is typed card data, never the candidate pool. Showing a
+      plan does not approve it: `plan.approve` still goes through
+      `Mise.Planner.approve/2` and its waste gate.
+    * Turns are rate limited per user (`:chat_turns_per_minute`, default 30). One
+      turn can make at most two model calls, so this is the flow's rate/cost
+      budget; the turn log records the observed cost.
+
+  ## State
+
+  The conversation lives in socket assigns only — no table, no transcript on
+  disk. Messages are capped at 40 and rendered newest first. The held
+  `%Mise.Planner.Proposal{}` is server-side; the client can only press *Apply*,
+  which re-reads the live plan. `router_turns` keeps its content-free
+  diagnostics.
+
+  The disconnected mount performs no query and no model call.
+  """
+
+  use MiseWeb, :live_view
+
+  alias Mise.Nutrition
+  alias Mise.Planning
+  alias Mise.Router
+  alias Mise.Router.Action
+  alias Mise.Router.Handlers
+  alias Mise.Router.Handlers.Result
+
+  on_mount {MiseWeb.Auth, :require_authenticated}
+
+  @max_message 2_000
+  @message_cap 40
+  @default_turns_per_minute 30
+  @cleared_note "Nutrition display changed, so model answers were cleared."
+
+  @impl true
+  def mount(_params, _session, socket) do
+    socket =
+      socket
+      |> assign(:page_title, "Ask Mise")
+      |> assign(:messages, [])
+      |> assign(:state, %{})
+      |> assign(:pending_proposal, nil)
+      |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
+
+    if connected?(socket) do
+      Planning.subscribe(socket.assigns.current_user.id)
+    end
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_info(:nutrition_changed, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} ->
+        # Model prose may have been produced for the old flag. Drop it rather
+        # than leave possible nutrition text on screen.
+        {:noreply,
+         socket
+         |> assign(:current_user, user)
+         |> assign(:show_nutrition, user.show_nutrition)
+         |> clear_model_prose()}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  def handle_info(_message, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_event("send", %{"message" => %{"text" => text}}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> handle_turn(socket, user, text)
+      {:error, _reason} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("apply_proposal", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> apply_pending(socket, user)
+      {:error, _reason} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("discard_proposal", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} -> discard_pending(socket)
+      {:error, _reason} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <Layouts.app flash={@flash} current_user={@current_user}>
+      <header class="space-y-1">
+        <h1 class="text-2xl font-semibold">Ask Mise</h1>
+        <p class="text-sm opacity-70">
+          Add to the shopping list, plan a week, or ask a cooking question. Every
+          change comes back as a typed card; a plan shown here is still a draft.
+        </p>
+      </header>
+
+      <section class="card border border-base-300 bg-base-100 p-4">
+        <p :if={@messages == []} class="text-sm opacity-70">
+          Try “add milk”, “plan next week”, “check off onions”, or “how do I crisp
+          roast potatoes?”. Prose answers and classification misses may call the
+          model; typed actions never write without a handler.
+        </p>
+
+        <ol id="chat-log" class="space-y-3">
+          <li :for={message <- @messages} id={"message-#{message.id}"} class="space-y-2">
+            <p :if={message.role == :user} class="text-right">
+              <span class="inline-block rounded-box bg-primary px-3 py-2 text-sm text-primary-content">
+                {message.text}
+              </span>
+            </p>
+
+            <div
+              :if={message.role == :assistant}
+              class="rounded-box bg-base-200 px-3 py-2 text-sm whitespace-pre-line"
+            >
+              {message.text}
+            </div>
+
+            <div :if={message.role == :system} class="px-3 text-xs italic opacity-70">
+              {message.text}
+            </div>
+
+            <div
+              :if={message.card_kind == :plan_proposal and message.proposal_live}
+              class="flex flex-wrap gap-2"
+            >
+              <button type="button" phx-click="apply_proposal" class="btn btn-primary btn-sm">
+                Apply proposal
+              </button>
+              <button type="button" phx-click="discard_proposal" class="btn btn-ghost btn-sm">
+                Discard
+              </button>
+            </div>
+
+            <p :if={message.week_start} class="text-xs">
+              <.link navigate={~p"/plans/#{Date.to_iso8601(message.week_start)}"} class="link">
+                Open the planner page
+              </.link>
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <form id="chat-form" phx-submit="send" class="flex flex-wrap gap-2">
+        <input
+          type="text"
+          name="message[text]"
+          maxlength="2000"
+          required
+          autocomplete="off"
+          placeholder="e.g. add 2 kg onions"
+          class="input input-bordered flex-1"
+        />
+        <button type="submit" class="btn btn-primary">Send</button>
+      </form>
+    </Layouts.app>
+    """
+  end
+
+  # ---------------------------------------------------------------------------
+  # Turns
+  # ---------------------------------------------------------------------------
+
+  defp handle_turn(socket, user, text) do
+    text = normalize(text)
+
+    cond do
+      text == "" ->
+        {:noreply, socket}
+
+      not turn_allowed?(user) ->
+        {:noreply,
+         append(socket, %{
+           role: :system,
+           text: "Too many messages in a short window. Wait a minute and try again."
+         })}
+
+      true ->
+        socket = append(socket, %{role: :user, text: text})
+
+        case Router.handle(text, context(socket, user)) do
+          {:commit, %Action{} = action} -> committed(socket, user, action)
+          {:reply, reply} -> answered(socket, reply)
+          {:clarify, reason} -> clarified(socket, reason, user.show_nutrition)
+          {:reject, reason} -> rejected(socket, reason, user.show_nutrition)
+        end
+    end
+  end
+
+  # The chat flow's rate/cost budget (mise-spec.md §4). One turn can make at most
+  # two model calls, so bounding turns bounds spend; the turn log keeps the
+  # observed cost for the ceiling dashboard. A fixed window, so a boundary can
+  # admit up to one extra window's worth in quick succession.
+  defp turn_allowed?(user) do
+    limit = turns_per_minute()
+
+    cond do
+      not Application.get_env(:mise, :rate_limit_enabled, true) -> true
+      limit <= 0 -> true
+      true -> Mise.RateLimiter.hit({"chat", user.id}, limit, turn_window_ms()) == :ok
+    end
+  end
+
+  defp turns_per_minute do
+    case router_config(:chat_turns_per_minute, @default_turns_per_minute) do
+      limit when is_integer(limit) -> limit
+      _other -> @default_turns_per_minute
+    end
+  end
+
+  defp turn_window_ms do
+    case router_config(:chat_turn_window_ms, 60_000) do
+      window when is_integer(window) and window > 0 -> window
+      _other -> 60_000
+    end
+  end
+
+  defp router_config(key, default) do
+    :mise
+    |> Application.get_env(:router, [])
+    |> Keyword.get(key, default)
+  end
+
+  defp context(socket, user) do
+    ctx = %{
+      actor: user,
+      show_nutrition: user.show_nutrition,
+      state: socket.assigns.state,
+      handlers: Handlers.map(),
+      profile: Planning.get_profile_by_user(user)
+    }
+
+    case socket.assigns.pending_proposal do
+      %Mise.Planner.Proposal{} = proposal -> Map.put(ctx, :pending_proposal, proposal)
+      nil -> ctx
+    end
+  end
+
+  defp committed(socket, user, %Action{intent: intent, result: %Result{} = result}) do
+    socket =
+      socket
+      |> assign(:state, next_state(socket.assigns.state, intent, result))
+      |> append(card_message(result, user.show_nutrition))
+      |> hold_proposal(intent, result)
+
+    {:noreply, socket}
+  end
+
+  defp committed(socket, user, %Action{intent: intent, result: nil}) do
+    message = %{role: :assistant, text: safe("Done.", user.show_nutrition)}
+
+    {:noreply,
+     socket |> assign(:state, next_state(socket.assigns.state, intent, nil)) |> append(message)}
+  end
+
+  defp hold_proposal(socket, "plan.propose", %Result{kind: :plan_proposal, value: proposal}) do
+    messages =
+      Enum.map(socket.assigns.messages, fn message ->
+        Map.put(message, :proposal_live, false)
+      end)
+
+    socket
+    |> assign(:messages, messages)
+    |> assign(:pending_proposal, proposal)
+    |> mark_live_proposal()
+  end
+
+  defp hold_proposal(socket, "plan.propose", %Result{kind: :plan_applied}) do
+    socket
+    |> assign(:pending_proposal, nil)
+    |> mark_stale_proposals()
+  end
+
+  defp hold_proposal(socket, _intent, _result), do: socket
+
+  defp mark_live_proposal(socket) do
+    case socket.assigns.messages do
+      [message | rest] ->
+        assign(socket, :messages, [Map.put(message, :proposal_live, true) | rest])
+
+      [] ->
+        socket
+    end
+  end
+
+  defp mark_stale_proposals(socket) do
+    assign(
+      socket,
+      :messages,
+      Enum.map(socket.assigns.messages, &Map.put(&1, :proposal_live, false))
+    )
+  end
+
+  defp answered(socket, reply) do
+    # `reply` already passed through Nutrition.filter/2 inside Mise.Llm.
+    {:noreply,
+     socket
+     |> assign(:state, Map.put(socket.assigns.state, :last_intent, "qa.general"))
+     |> append(%{role: :assistant, text: reply})}
+  end
+
+  defp clarified(socket, reason, show_nutrition) do
+    socket = drop_dead_proposal(socket, reason)
+    text = clarify_text(reason, show_nutrition)
+    {:noreply, append(socket, %{role: :assistant, text: text})}
+  end
+
+  # A proposal that can no longer be applied must not stay clickable: every
+  # further press would repeat the same clarify.
+  defp drop_dead_proposal(socket, reason)
+       when reason in [:stale_proposal, :week_plan_not_found, :apply_failed] do
+    state = Map.put(socket.assigns.state, :proposal_pending, false)
+
+    socket
+    |> assign(:state, state)
+    |> assign(:pending_proposal, nil)
+    |> mark_stale_proposals()
+  end
+
+  defp drop_dead_proposal(socket, _reason), do: socket
+
+  defp rejected(socket, reason, show_nutrition) do
+    text = reject_text(reason, show_nutrition)
+    {:noreply, append(socket, %{role: :assistant, text: text})}
+  end
+
+  defp apply_pending(socket, user) do
+    case socket.assigns.pending_proposal do
+      %Mise.Planner.Proposal{} = proposal ->
+        case Handlers.apply_proposal(proposal, user) do
+          {:ok, %Result{} = result} ->
+            socket =
+              socket
+              |> assign(:state, next_state(socket.assigns.state, "plan.propose", result))
+              |> assign(:pending_proposal, nil)
+              |> mark_stale_proposals()
+              |> append(card_message(result, user.show_nutrition))
+
+            {:noreply, socket}
+
+          {:clarify, reason} ->
+            clarified(socket, reason, user.show_nutrition)
+
+          {:error, :forbidden} ->
+            unauthenticated(socket)
+        end
+
+      nil ->
+        {:noreply, put_flash(socket, :error, "There is no proposal waiting.")}
+    end
+  end
+
+  defp discard_pending(socket) do
+    socket =
+      socket
+      |> assign(:pending_proposal, nil)
+      |> assign(
+        :state,
+        Map.merge(socket.assigns.state, %{proposal_pending: false, last_intent: nil})
+      )
+      |> mark_stale_proposals()
+      |> append(%{role: :system, text: "Proposal discarded. Nothing was written."})
+
+    {:noreply, socket}
+  end
+
+  defp unauthenticated(socket) do
+    {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+  end
+
+  # ---------------------------------------------------------------------------
+  # Conversation state
+  # ---------------------------------------------------------------------------
+
+  defp next_state(state, "plan.propose", %Result{kind: :plan_proposal, data: data}) do
+    Map.merge(state, %{
+      last_intent: "plan.propose",
+      proposal_pending: true,
+      week_plan_id: data.week_plan_id,
+      week_start: data.week_start
+    })
+  end
+
+  defp next_state(state, "plan.propose", %Result{kind: :plan_applied, data: data}) do
+    Map.merge(state, %{
+      last_intent: "plan.propose",
+      proposal_pending: false,
+      week_plan_id: data.week_plan_id,
+      week_start: data.week_start
+    })
+  end
+
+  defp next_state(state, "plan.approve", %Result{kind: :plan_approved, data: data}) do
+    Map.merge(state, %{
+      last_intent: "plan.approve",
+      week_plan_id: data.week_plan_id,
+      week_start: data.week_start
+    })
+  end
+
+  defp next_state(state, "plan.edit_slot", %Result{kind: :slot_updated, data: data}) do
+    Map.merge(state, %{
+      last_intent: "plan.edit_slot",
+      week_plan_id: data.week_plan_id,
+      week_start: data.week_start
+    })
+  end
+
+  defp next_state(state, intent, _result), do: Map.put(state, :last_intent, intent)
+
+  # ---------------------------------------------------------------------------
+  # Card text
+  # ---------------------------------------------------------------------------
+
+  defp card_message(%Result{kind: :plan_proposal, data: data} = result, show_nutrition) do
+    lines =
+      Enum.map(data.meals, fn meal ->
+        "#{Calendar.strftime(meal.date, "%a %d %b")} · #{meal.label} — " <>
+          "#{meal.dish || "recipe unavailable"} (#{portion_label(meal.portions)})"
+      end)
+
+    text =
+      [
+        "Proposed plan for the week of #{Calendar.strftime(data.week_start, "%d %b")} — " <>
+          "nothing applied yet.",
+        Enum.join(lines, "\n"),
+        waste_line(data),
+        approval_line(data.blocking)
+      ]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join("\n")
+
+    message(result, text, show_nutrition, data.week_start)
+  end
+
+  defp card_message(%Result{kind: :plan_applied, data: data} = result, show_nutrition) do
+    text =
+      "Applied the proposal to the week of #{Calendar.strftime(data.week_start, "%d %b")} " <>
+        "(#{data.updated} slot(s) updated).\n" <>
+        "The plan is a draft: approval still checks slot readiness and the waste panel, " <>
+        "so say “approve the plan” when it looks right." <>
+        shopping_note(data.shopping)
+
+    message(result, text, show_nutrition, data.week_start)
+  end
+
+  defp card_message(%Result{kind: :plan_approved, data: data} = result, show_nutrition) do
+    text =
+      "Plan approved for the week of #{Calendar.strftime(data.week_start, "%d %b")} " <>
+        "by #{data.approved_by}." <>
+        shopping_note(data.shopping)
+
+    message(result, text, show_nutrition, data.week_start)
+  end
+
+  defp card_message(%Result{kind: :slot_updated, data: data} = result, show_nutrition) do
+    text =
+      "Slot updated: #{Calendar.strftime(data.date, "%a %d %b")} · #{data.label}. " <>
+        "Any approval was cleared and the shopping list was reconciled."
+
+    message(result, text, show_nutrition, data.week_start)
+  end
+
+  defp card_message(%Result{kind: :waste_resolved, data: data} = result, show_nutrition) do
+    text =
+      "Accepted #{data.accepted} waste row(s). " <>
+        if(data.remaining == 0,
+          do: "The waste panel is clear.",
+          else: "#{data.remaining} blocking item(s) remain before approval."
+        )
+
+    message(result, text, show_nutrition, nil)
+  end
+
+  defp card_message(%Result{kind: :shopping_added, data: data} = result, show_nutrition) do
+    message(result, "Added #{item_label(data)} to the shopping list.", show_nutrition, nil)
+  end
+
+  defp card_message(%Result{kind: :shopping_checked, data: data} = result, show_nutrition) do
+    text =
+      case data.status do
+        :already_checked -> "#{data.name} was already marked as bought. Nothing changed."
+        _other -> "Marked #{data.name} as bought."
+      end
+
+    message(result, text, show_nutrition, nil)
+  end
+
+  defp card_message(%Result{kind: :shopping_removed, data: data} = result, show_nutrition) do
+    message(result, "Removed #{data.name} from the shopping list.", show_nutrition, nil)
+  end
+
+  defp card_message(%Result{kind: :shopping_moved, data: data} = result, show_nutrition) do
+    message(result, "Moved #{data.name} to #{data.category}.", show_nutrition, nil)
+  end
+
+  defp card_message(%Result{} = result, show_nutrition) do
+    message(result, "Done.", show_nutrition, nil)
+  end
+
+  defp message(%Result{kind: kind}, text, show_nutrition, week_start) do
+    %{
+      role: :assistant,
+      kind: :card,
+      card_kind: kind,
+      text: safe(text, show_nutrition),
+      week_start: week_start,
+      proposal_live: false
+    }
+  end
+
+  defp item_label(data) do
+    [format_quantity(data.quantity), data.unit, data.name]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join(" ")
+  end
+
+  defp portion_label(1), do: "1 portion"
+  defp portion_label(count), do: "#{count} portions"
+
+  defp waste_line(%{waste_g: waste_g, surplus_portions: surplus}) do
+    "#{waste_g} g perishable waste · #{surplus} unclaimed extra portion(s)."
+  end
+
+  defp approval_line(0), do: "The waste panel is clear, so approval can be requested."
+  defp approval_line(count), do: "#{count} blocking waste row(s) to resolve before approval."
+
+  defp shopping_note(%{status: :ok, stats: stats}) do
+    "\nShopping list: #{stats.added} added, #{stats.updated} updated, " <>
+      "#{stats.removed} removed, #{stats.kept} bought item(s) kept."
+  end
+
+  defp shopping_note(%{status: :failed}) do
+    "\nThe change was saved, but the shopping list could not be refreshed."
+  end
+
+  defp shopping_note(_other), do: ""
+
+  # ---------------------------------------------------------------------------
+  # Clarify / reject text
+  # ---------------------------------------------------------------------------
+
+  defp clarify_text({:approval_blocked, rows}, show_nutrition) do
+    lines = Enum.map(rows, &"• #{&1.message}")
+
+    safe("The plan can't be approved yet:\n" <> Enum.join(lines, "\n"), show_nutrition)
+  end
+
+  defp clarify_text({:ambiguous_waste, rows}, show_nutrition) do
+    lines = Enum.map(rows, &"• #{&1.message}")
+
+    safe(
+      "There are several open waste rows, so nothing was accepted blindly. " <>
+        "Say which row to accept, or open the planner page:\n" <> Enum.join(lines, "\n"),
+      show_nutrition
+    )
+  end
+
+  # A changeset field is internal vocabulary. Ask the question the user can
+  # actually answer instead of echoing "week_plan_id can't be blank". Each answer
+  # is itself a complete command, because the surface does not keep a pending
+  # clarification to fill from a bare "next week".
+  defp clarify_text({:invalid_action, errors}, show_nutrition) do
+    safe(invalid_action_text(errors), show_nutrition)
+  end
+
+  defp clarify_text({:nutrition_blocked, _reason}, _show_nutrition) do
+    "I can't help with nutrition details. Ask me about technique, timing, or substitutions."
+  end
+
+  defp clarify_text({:unsupported_waste_resolution, _action}, show_nutrition) do
+    safe(
+      "Only accepting a waste row is supported from chat. " <>
+        "Edit the plan on the planner page instead.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:handler_unavailable, show_nutrition) do
+    safe(
+      "I can't do that from chat yet. Use the matching page in the header; nothing was changed.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:low_confidence, show_nutrition) do
+    safe("I'm not sure what you mean yet. Could you say it a different way?", show_nutrition)
+  end
+
+  defp clarify_text(:no_recipes_to_plan, show_nutrition) do
+    safe(
+      "There are no recipes available to plan with yet. Add or review recipes first.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:week_plan_not_found, show_nutrition) do
+    safe("I couldn't find that week's plan. Start it from the planner page.", show_nutrition)
+  end
+
+  defp clarify_text(:week_start_required, show_nutrition) do
+    safe("Which week should I plan? Say “plan this week” or “plan next week”.", show_nutrition)
+  end
+
+  defp clarify_text(:week_start_failed, show_nutrition) do
+    safe("I couldn't open that week. Nothing was changed.", show_nutrition)
+  end
+
+  defp clarify_text(:no_pending_proposal, show_nutrition) do
+    safe("There is no proposal waiting. Ask me to plan a week first.", show_nutrition)
+  end
+
+  defp clarify_text(:apply_needs_confirmation, show_nutrition) do
+    safe(
+      "Applying a proposal needs your explicit confirmation. " <>
+        "Press Apply on the proposal card, or answer “yes” to it.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:proposal_failed, show_nutrition) do
+    safe(
+      "I couldn't build a proposal for that week. Try again from the planner page.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:slot_overrides_unsupported, show_nutrition) do
+    safe(
+      "Changing individual slots during a proposal isn't supported from chat yet. " <>
+        "Nothing was written; edit the slot on the planner page.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:stale_proposal, show_nutrition) do
+    safe("That proposal is out of date. Ask me to plan the week again.", show_nutrition)
+  end
+
+  defp clarify_text(:apply_failed, show_nutrition) do
+    safe("I couldn't apply that proposal. Nothing was written.", show_nutrition)
+  end
+
+  defp clarify_text(:approval_failed, show_nutrition) do
+    safe("I couldn't approve that plan. Nothing was changed.", show_nutrition)
+  end
+
+  defp clarify_text(:slot_not_found, show_nutrition) do
+    safe("I couldn't find that slot.", show_nutrition)
+  end
+
+  defp clarify_text(:stale_slot_reference, show_nutrition) do
+    safe("A member or recipe was removed. Reload the planner and retry.", show_nutrition)
+  end
+
+  defp clarify_text(:audit_unavailable, show_nutrition) do
+    safe("The waste audit could not be read. Open the planner page.", show_nutrition)
+  end
+
+  defp clarify_text(:no_waste_resolution, show_nutrition) do
+    safe("Tell me which waste row to accept.", show_nutrition)
+  end
+
+  defp clarify_text(:waste_reason_required, show_nutrition) do
+    safe("Tell me why you're accepting the waste so the reason can be recorded.", show_nutrition)
+  end
+
+  defp clarify_text(:waste_row_not_blocking, show_nutrition) do
+    safe("That waste row is no longer blocking. Nothing changed.", show_nutrition)
+  end
+
+  defp clarify_text(:waste_resolution_partial, show_nutrition) do
+    safe(
+      "The waste panel changed while I was recording that. Some rows may already " <>
+        "be accepted; reload the planner page to see the current panel.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:item_name_required, show_nutrition) do
+    safe("What should I add to the list?", show_nutrition)
+  end
+
+  defp clarify_text(:item_not_added, show_nutrition) do
+    safe("I couldn't add that item. Nothing was changed.", show_nutrition)
+  end
+
+  defp clarify_text(:item_not_found, show_nutrition) do
+    safe("I couldn't find that item on the shopping list.", show_nutrition)
+  end
+
+  defp clarify_text(:item_changed, show_nutrition) do
+    safe(
+      "Someone else changed that item. Reload the shopping list and try again.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text({:ambiguous_item, count}, show_nutrition) do
+    safe(
+      "There are #{count} items with that name, so nothing was changed. " <>
+        "Pick one on the shopping list.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:item_not_removed, show_nutrition) do
+    safe("I couldn't remove that item. Nothing was changed.", show_nutrition)
+  end
+
+  defp clarify_text(:item_not_moved, show_nutrition) do
+    safe("I couldn't move that item. Nothing was changed.", show_nutrition)
+  end
+
+  defp clarify_text(:unknown_category, show_nutrition) do
+    safe("I don't know that category. Use one of the shopping list categories.", show_nutrition)
+  end
+
+  defp clarify_text(:plan_generated_item, show_nutrition) do
+    safe(
+      "That item comes from the approved plan, so I can't change it directly. " <>
+        "Unapprove or edit the plan instead.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:nutrition_hidden, _show_nutrition) do
+    "Goals need nutrition display turned on. You can change that in Settings."
+  end
+
+  defp clarify_text(_reason, show_nutrition) do
+    safe("I couldn't complete that. Nothing was changed.", show_nutrition)
+  end
+
+  defp invalid_action_text(errors) do
+    cond do
+      Map.has_key?(errors, :week_start) ->
+        "Which week should I plan? Say “plan this week” or “plan next week”."
+
+      Map.has_key?(errors, :week_plan_id) ->
+        "Which plan? Say “plan next week” first, then “approve the plan”."
+
+      Map.has_key?(errors, :slot_id) ->
+        "Which slot should I change? Open the planner page to edit it."
+
+      Map.has_key?(errors, :item_id) or Map.has_key?(errors, :name) ->
+        "Which item? Say the action and the item, for example “check off milk”."
+
+      true ->
+        "I need a bit more detail to do that. Try a full phrase, for example “add milk”."
+    end
+  end
+
+  defp reject_text(:forbidden, show_nutrition) do
+    safe("That action isn't allowed for your account. Nothing was changed.", show_nutrition)
+  end
+
+  defp reject_text(:handler_failed, show_nutrition) do
+    safe("Something went wrong and nothing was changed. Try again.", show_nutrition)
+  end
+
+  defp reject_text(_reason, show_nutrition) do
+    safe("I can't do that from chat. Nothing was changed.", show_nutrition)
+  end
+
+  # ---------------------------------------------------------------------------
+  # Helpers
+  # ---------------------------------------------------------------------------
+
+  defp append(socket, message) do
+    message =
+      message
+      |> Map.put_new(:id, System.unique_integer([:positive]))
+      |> Map.put_new(:kind, :text)
+      |> Map.put_new(:card_kind, nil)
+      |> Map.put_new(:week_start, nil)
+      |> Map.put_new(:proposal_live, false)
+
+    assign(socket, :messages, Enum.take([message | socket.assigns.messages], @message_cap))
+  end
+
+  defp clear_model_prose(socket) do
+    messages = Enum.reject(socket.assigns.messages, &(&1.kind != :card and &1.role == :assistant))
+
+    # One note, not one per broadcast; and the cap holds here too.
+    messages =
+      case messages do
+        [%{role: :system, text: @cleared_note} | _rest] -> messages
+        _other -> [system_note(@cleared_note) | messages]
+      end
+
+    assign(socket, :messages, Enum.take(messages, @message_cap))
+  end
+
+  defp system_note(text) do
+    %{role: :system, kind: :text, text: text}
+    |> Map.put_new(:id, System.unique_integer([:positive]))
+    |> Map.put_new(:card_kind, nil)
+    |> Map.put_new(:week_start, nil)
+    |> Map.put_new(:proposal_live, false)
+  end
+
+  # Card and clarify text is deterministic or user-supplied, but a user or a
+  # model-proposed entity can still carry nutrition language. Filtering the
+  # composed string keeps the boundary single-entry, as with Waste.safe_name.
+  defp safe(text, true), do: text
+
+  defp safe(text, _show_nutrition) do
+    case Nutrition.filter(text, show_nutrition: false) do
+      {:ok, filtered} -> filtered
+      {:blocked, _reason} -> "Done. Nothing nutrition-related can be shown here."
+    end
+  end
+
+  defp normalize(text) when is_binary(text) do
+    text |> String.trim() |> String.slice(0, @max_message)
+  end
+
+  defp normalize(_text), do: ""
+
+  defp format_quantity(nil), do: nil
+  defp format_quantity(%Decimal{} = quantity), do: Decimal.to_string(quantity, :normal)
+  defp format_quantity(quantity), do: to_string(quantity)
+end

@@ -369,6 +369,30 @@ defmodule Mise.Planner.SolverTest do
     assert Map.fetch!(selection.slot_updates, lunch_two.id).source == :leftover
   end
 
+  test "orders meals chronologically across a month boundary", %{user: user} do
+    # 2027-08-30 is a Monday; the planned week crosses into September, where
+    # day-of-month ordering disagrees with chronology.
+    plan = week_plan_fixture(%{week_start_date: ~D[2027-08-30]})
+    recipe = recipe_fixture(user, %{servings: 3}, ["100 g rice"])
+
+    dinner = slot_fixture(plan, user, %{date: ~D[2027-08-30], slot_type: :dinner})
+
+    lunch_one =
+      slot_fixture(plan, user, %{date: ~D[2027-08-31], slot_type: :lunch})
+
+    lunch_two =
+      slot_fixture(plan, user, %{date: ~D[2027-09-01], slot_type: :lunch})
+
+    selection =
+      Solver.solve([dinner, lunch_one, lunch_two], [candidate_fixture(recipe)],
+        preferred_limit: 1
+      )
+
+    assert selection.audit.surplus_portions == 0
+    assert Map.fetch!(selection.slot_updates, lunch_one.id).source == :leftover
+    assert Map.fetch!(selection.slot_updates, lunch_two.id).source == :leftover
+  end
+
   test "a leftover never points at a later meal on the same day", %{user: user, plan: plan} do
     recipe = recipe_fixture(user, %{servings: 2}, ["100 g rice"])
 

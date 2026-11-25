@@ -96,12 +96,12 @@ defmodule Mise.Router.Validator do
       extras: [:validate_id_bounds, :validate_target_type, :validate_link_type]
     },
     "plan.propose" => %{
-      types: %{week_start: :date, slot_overrides: {:array, :map}},
+      types: %{week_start: :date, slot_overrides: {:array, :map}, apply: :boolean},
       required: [:week_start],
       extras: [:validate_monday, :validate_slot_overrides]
     },
     "plan.approve" => %{
-      types: %{week_plan_id: :integer, waste_acknowledged: :boolean},
+      types: %{week_plan_id: :integer},
       required: [:week_plan_id],
       extras: [:validate_id_bounds]
     },

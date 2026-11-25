@@ -11,15 +11,19 @@ defmodule Mise.Router do
 
   Classification is rules first. The model is consulted only when no rule
   matches. A low-confidence action never commits; it clarifies. No LLM path
-  writes: commits go through a handler injected in `ctx[:handlers]`, and the
-  production handler map is intentionally empty until the owning contexts add
-  handlers.
+  writes: commits go through a typed handler injected in `ctx[:handlers]`.
+  `Mise.Router.Handlers` supplies the production handlers for the planner and
+  shopping intents; every other intent resolves to no handler and clarifies
+  with `:handler_unavailable`.
 
   `ctx` keys:
 
     * `:show_nutrition` — the acting user's display flag (defaults to `false`).
     * `:profile` — a `%Mise.Planning.Profile{}` for prompt context.
-    * `:state` — conversation state (`:last_intent`, `:pending`).
+    * `:state` — conversation state (`:last_intent`, `:pending`,
+      `:week_plan_id`, `:week_start`, `:proposal_pending`).
+    * `:pending_proposal` — the server-held `%Mise.Planner.Proposal{}` a
+      confirmation turn may apply. Never client- or model-supplied.
     * `:handlers` — a map of intent ID to `fun(action, ctx)` or a module with
       `commit/2`. Absent handlers clarify with `:handler_unavailable`.
     * `:actor` — the signed-in user or actor passed through to handlers. The
