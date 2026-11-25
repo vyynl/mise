@@ -54,18 +54,18 @@ defmodule Mise.Llm do
 
   `ctx` is a map. Recognized keys:
 
-    * `:show_nutrition` — required for a safe prompt; defaults to `false` when
+    * `:show_nutrition`: required for a safe prompt; defaults to `false` when
       absent (fail closed).
-    * `:input` — the user text or structured input to render into the prompt.
-    * `:profile` — a `%Mise.Planning.Profile{}`; only its
+    * `:input`: the user text or structured input to render into the prompt.
+    * `:profile`: a `%Mise.Planning.Profile{}`; only its
       `current_statement_text/1` is used.
-    * `:audience` — `:render` (default) or `:internal`. Internal payloads are
+    * `:audience`: `:render` (default) or `:internal`. Internal payloads are
       never rendered and use `Nutrition.filter_internal/1`, which allows
       planning field names such as `core_proteins`; the render filter is
       unchanged. Use `propose_internal/2` rather than passing this directly.
-    * `:trace_id` — a correlation id; generated when absent.
-    * `:model` — overrides the configured model for this call.
-    * conversation keys (`:last_intent`, `:pending`, …) — passed to the prompt
+    * `:trace_id`: a correlation id; generated when absent.
+    * `:model`: overrides the configured model for this call.
+    * conversation keys (`:last_intent`, `:pending`, …): passed to the prompt
       as JSON context after dropping profile and transport settings.
 
   Returns `{:ok, proposal}`, `{:clarify, reason}` for unusable model output,

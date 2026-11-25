@@ -1225,7 +1225,7 @@ defmodule MiseWeb.PlanLive do
         <div>
           <h2 id="waste-heading" class="font-display text-lg font-semibold">Waste panel</h2>
           <p :if={@audit.entries == []} class="text-sm muted">
-            Nothing to review — perishables are used fully and every portion has an eater.
+            Nothing to review, perishables are used fully and every portion has an eater.
           </p>
           <p :if={@audit.entries != []} class="text-sm muted">
             {@audit.waste_g} g perishable waste{count_waste_text(@audit)} · {@audit.surplus_portions} unclaimed portion(s).

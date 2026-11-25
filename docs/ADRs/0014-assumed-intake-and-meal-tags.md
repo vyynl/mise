@@ -1,4 +1,4 @@
-# ADR 0014 — Meal tags, snack slots, and assumed intake
+# ADR 0014: Meal tags, snack slots, and assumed intake
 
 **Status:** Accepted (2026-11-25)
 **Context:** Two planning gaps surfaced in the UI audit. First, slot eligibility

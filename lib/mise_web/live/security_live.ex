@@ -265,7 +265,7 @@ defmodule MiseWeb.SecurityLive do
             name="user[show_nutrition]"
             label="Show nutrition to me (calories, macros, targets)"
             checked={@current_user.show_nutrition}
-            hint="Off by default. When off, no Mise surface — including chat — shows numbers or judgmental food language."
+            hint="Off by default. When off, no Mise surface, including chat, shows numbers or judgmental food language."
           />
           <button type="submit" class="btn btn-primary">Save profile</button>
         </form>

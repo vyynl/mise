@@ -23,6 +23,8 @@ import "phoenix_html"
 import "./webauthn"
 // Offline shopping outbox (IndexedDB queue) and connection indicator.
 import {ShoppingOutbox, ConnectionStatus} from "./offline"
+// Drag-to-reorder rows on the recipe import review.
+import IngredientReorder from "./ingredient_reorder"
 // Service worker registration and sign-out cleanup of device-scoped state.
 import {registerServiceWorker, installLogoutCleanup} from "./pwa"
 // Establish Phoenix Socket and LiveView configuration.
@@ -35,7 +37,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus},
+  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder},
 })
 
 // Show progress bar on live navigation and form submits

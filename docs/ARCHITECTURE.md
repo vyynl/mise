@@ -118,7 +118,7 @@ barcode ──▶ Barcode.lookup ──▶ Open Food Facts ──▶ USDA FDC �
 Nothing is written before confirmation. Edits to an OFF match are marked
 `:manual_over_off`; USDA edits become `:manual`. Recipe imports create
 `:generic_pending_review` stubs through `Ingredients.InternalApi`, so planning
-is never blocked on an unknown ingredient — and the stub is visibly flagged for
+is never blocked on an unknown ingredient, and the stub is visibly flagged for
 review.
 
 **Spice invariant.** `Ingredient.planner_macros/1` returns zeros for
@@ -163,7 +163,7 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   `HowToSection` owns ingredient data or an adapter explicitly says so. Generic
   phase headings (`Cooking:`, `Serving:`, `Notes:`) stay inline in the parent.
 - **Weight model.** `cooked_weight_per_serving_g` wins; otherwise
-  `raw_weight_per_serving_g * yield_multiplier_cooked`; otherwise `:unknown` —
+  `raw_weight_per_serving_g * yield_multiplier_cooked`; otherwise `:unknown`,
   never guessed.
 
 ## Public surface
@@ -448,7 +448,7 @@ with `JS.show`; confirmations use `data-confirm`.
 ```
 
 - **One route.** The planner surface shares `/plans/:week_start` with the slot
-  grid; it does not add a second page. The preview renders recipe titles only —
+  grid; it does not add a second page. The preview renders recipe titles only,
   candidate tags and pool payloads are internal.
 - **The gate is visible.** The approve button is disabled while readiness or the
   waste panel is unresolved, and the handler re-checks both before writing.
@@ -570,7 +570,7 @@ service worker ── static shell + /assets/* (stale-while-revalidate)
   before the reply paints; there is no streaming or pending affordance yet. The
   per-user turn budget bounds the rate and therefore the spend.
 - Chat transcripts are ephemeral (socket assigns). A reload starts a new
-  conversation, and the held proposal is lost — by design, so no stale preview
+  conversation, and the held proposal is lost, by design, so no stale preview
   can be applied after a restart.
 - Multi-dish meals (entree + side) are not modelled as one cook event, and the
   soup-per-month cap is counted within the planned week until planner history is

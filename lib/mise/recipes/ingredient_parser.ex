@@ -8,10 +8,10 @@ defmodule Mise.Recipes.IngredientParser do
 
   and keeps the raw line verbatim. Amounts carry a dimension:
 
-    * `:mass` — grams when the source is grams, kg, lb, oz, or an explicit
+    * `:mass`: grams when the source is grams, kg, lb, oz, or an explicit
       `(225g)` equivalent;
-    * `:count` — the ingredient's count unit (`clove`, `breast`, `each`, …);
-    * `:volume` — cups/tbsp/tsp/ml, converted to grams only later through an
+    * `:count`: the ingredient's count unit (`clove`, `breast`, `each`, …);
+    * `:volume`: cups/tbsp/tsp/ml, converted to grams only later through an
       ingredient density or a per-ingredient conversion row.
 
   Parentheticals, comma qualifiers, size words and prep descriptors go to

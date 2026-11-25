@@ -1,4 +1,4 @@
-# ADR 0009 — Chat surface and production typed handlers
+# ADR 0009: Chat surface and production typed handlers
 
 **Status:** Accepted (2026-11-18)
 **Context:** `mise-spec.md` §4 makes chat the catch-all entry point and §6 fixes
@@ -22,10 +22,10 @@ for `recipe.*`, `availability.*`, and `profile.*`.
 
 Each handler does the same four things in order:
 
-1. re-reads the actor with `Accounts.get_user/1` — a deleted account writes
+1. re-reads the actor with `Accounts.get_user/1`: a deleted account writes
    nothing even if its socket is open;
 2. re-reads the live row (plan, slot, item) and re-checks slot/edit permissions;
-3. calls the owning context (`Planner`, `WeekPlans`, `ShoppingList`) — no
+3. calls the owning context (`Planner`, `WeekPlans`, `ShoppingList`): no
    cross-context table writes and no SQL in the router;
 4. returns a typed `%Mise.Router.Handlers.Result{}` for the surface.
 
@@ -46,16 +46,16 @@ produced.
 - `kind` selects a card (`:plan_proposal`, `:plan_applied`, `:plan_approved`,
   `:slot_updated`, `:waste_resolved`, `:shopping_added`, `:shopping_checked`,
   `:shopping_removed`, `:shopping_moved`);
-- `data` is plain display data — never the planner pool, candidate tags or a
+- `data` is plain display data: never the planner pool, candidate tags or a
   nutrition field;
 - `value` is an internal carry that must never be rendered. Today it holds the
   `%Planner.Proposal{}` a confirmation turn applies.
 
 ### 3. Propose is a value; apply is a separate, explicit action
 
-`plan.propose` never assigns slots. It loads the week — creating it and
+`plan.propose` never assigns slots. It loads the week, creating it and
 generating its slots when it does not exist yet (`WeekPlans.ensure_week/1`, then
-`ShoppingList.sync_for_plan/1`, because slot generation revokes approval) — asks
+`ShoppingList.sync_for_plan/1`, because slot generation revokes approval), asks
 `Planner.propose/2`, and returns the proposal plus a preview of dishes, waste
 grams, unclaimed portions and the blocking count.
 
@@ -128,7 +128,7 @@ apply is a write-path lie.
   picking one; the shopping page is the place to choose.
 - **Check** is idempotent: an already-bought row returns `:already_checked`
   rather than toggling back. An unchecked row is checked with
-  `ShoppingList.toggle_item/3` — the compare-and-set — so a concurrent co-editor
+  `ShoppingList.toggle_item/3`, the compare-and-set, so a concurrent co-editor
   produces `:stale`, which clarifies. A blind `Repo.update` would silently
   overwrite the other person.
 - **Remove** and **move category** refuse plan-generated rows with a
@@ -142,7 +142,7 @@ apply is a write-path lie.
 performs no query and no model call while disconnected; on connect it subscribes
 to `planning:user:<id>`.
 
-- Conversation messages live in socket assigns only — no transcript table,
+- Conversation messages live in socket assigns only: no transcript table,
   newest first. The list is capped at 40 messages so a long session cannot grow
   unbounded assigns.
 - `qa.general` prose is filtered inside `Mise.Llm` (prompt constraint plus

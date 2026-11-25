@@ -6,7 +6,7 @@ defmodule Mise.Planner.Macros do
   ingredient line's per-100g macros scaled by grams, then divide by servings.
   Lines with an unknown quantity or unknown ingredient macros contribute
   nothing; a recipe is never guessed at. Values are floats **inside the
-  computation only** — stored nutrition fields remain `Decimal`.
+  computation only**, stored nutrition fields remain `Decimal`.
   """
 
   alias Mise.Ingredients.Ingredient

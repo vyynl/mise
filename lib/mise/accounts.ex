@@ -8,11 +8,11 @@ defmodule Mise.Accounts do
 
   ## Authentication model
 
-    * **Passkey (WebAuthn, discoverable)** — primary factor. The authenticator
+    * **Passkey (WebAuthn, discoverable)**: primary factor. The authenticator
       returns a `userHandle`, resolved back to a user without an email prompt.
-    * **TOTP** — alternate second factor for OAuth logins and recovery-grade
+    * **TOTP**: alternate second factor for OAuth logins and recovery-grade
       login (`email + code`). Replay is blocked by storing the last used step.
-    * **OAuth (GitHub/Google)** — linked identities only. An unknown identity is
+    * **OAuth (GitHub/Google)**: linked identities only. An unknown identity is
       rejected: there is no self-registration.
 
   TOTP secrets are stored as raw bytes in the database. They are never rendered

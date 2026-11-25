@@ -1,4 +1,4 @@
-# ADR 0001 — Authentication stack
+# ADR 0001: Authentication stack
 
 **Status:** Accepted (2026-11-18)
 **Context:** `mise-spec.md` §2 lists `ash_authentication` *or* Pow + `wax` as
@@ -25,7 +25,7 @@ Use a small, explicit **Ecto-native auth stack**:
 | TOTP | `nimble_totp` |
 | OAuth | `assent` (GitHub + Google strategies) |
 | Sessions | Phoenix signed cookie + hashed opaque tokens (`user_tokens`) |
-| Password hashing | none — there are no passwords |
+| Password hashing | none: there are no passwords |
 
 `Mise.Accounts` owns all auth tables and exposes session, passkey, TOTP and
 identity operations. A passkey is the primary factor; TOTP is the second factor
@@ -41,14 +41,14 @@ for OAuth logins and the recovery sign-in path (`email + code`).
 - Latest line is 5.0.0-rc (Nov 2026); adopting a release candidate for the only
   door into the app is a poor risk trade.
 - It still does not ship WebAuthn or TOTP strategies, so the two hard
-  requirements would be hand-written regardless — while the framework cost
+  requirements would be hand-written regardless; while the framework cost
   applies to the whole codebase.
 
 ### Pow + `wax`
 
 - Pow 1.0.39 (and `main` as of this writing) declares
   `{:phoenix, ">= 1.3.0 and < 1.8.0"}`. The baseline is Phoenix 1.8.17, so Pow
-  cannot be installed without downgrading Phoenix — a worse trade than writing
+  cannot be installed without downgrading Phoenix, a worse trade than writing
   the small session layer.
 - Pow's value is its password/registration controllers, which the spec
   explicitly forbids (admin-only creation, no self-registration). Its session

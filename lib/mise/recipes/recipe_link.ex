@@ -2,9 +2,9 @@ defmodule Mise.Recipes.RecipeLink do
   @moduledoc """
   The composition graph between recipes and ingredients.
 
-  * `component_of` — `from_recipe_id` is a genuine part of `to_id`. The parent's
+  * `component_of`: `from_recipe_id` is a genuine part of `to_id`. The parent's
     public JSON-LD lists the component by name, not its raw ingredients.
-  * `pairing` / `served_with` / `substitute` — recommendations. They render as
+  * `pairing` / `served_with` / `substitute`: recommendations. They render as
     links but are **excluded** from the parent's `recipeIngredient`, so a
     Built With Science import picks up only the core dish.
   """

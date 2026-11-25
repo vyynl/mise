@@ -1,4 +1,4 @@
-# ADR 0008 — Shopping list: a derived projection with live co-edit
+# ADR 0008: Shopping list: a derived projection with live co-edit
 
 **Status:** Accepted (2026-11-18)
 **Context:** `mise-spec.md` §3 specifies one rolling household shopping list that

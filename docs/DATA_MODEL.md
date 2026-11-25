@@ -22,7 +22,7 @@ text). See `priv/repo/migrations/` for the authoritative definitions.
 | `category` | `produce`, `meat`, `cold`, `freezer`, `dry_goods`, `health_beauty`, `drinks`, `snacks`, `spices`, `baking`, `misc`. |
 | `is_perishable` | Physical perishability; inferred for imported stubs. |
 | `waste_tracked` | Household planning policy. Defaults true; when false, leftover purchase units of this ingredient are ignored by the waste audit (pantry staples such as garlic). |
-| `kcal`, `protein_g`, `carbs_g`, `fat_g` | Per 100g. Nullable — `nil` means unknown, not zero. |
+| `kcal`, `protein_g`, `carbs_g`, `fat_g` | Per 100g. Nullable: `nil` means unknown, not zero. |
 | `density_g_per_ml` | Optional, for ml → grams conversion. |
 | `source` | `off`, `usda`, `manual`, `generic_pending_review`, `manual_over_off`. |
 | `default_unit`, `default_grams_per_unit` | **Purchase** unit for waste math (`each`/`head`/`bunch`/…). |
@@ -109,7 +109,7 @@ then never auto-planned.
 ## Nutrition visibility
 
 `users.show_nutrition` defaults to `false`. Every implemented surface hides
-macro fields and macro summaries when the signed-in user has not opted in —
+macro fields and macro summaries when the signed-in user has not opted in,
 including the ingredient catalog and barcode confirmation screen. Provider
 macros are still persisted (so an opted-in household member and the planner can
 use them), but they are never rendered to a non-opted-in user.
@@ -139,7 +139,7 @@ planning is opt-in per weekday.
 **Invariants**
 
 1. One profile per user. Profiles are optional and never created by reading a
-   page — only by saving the profile form.
+   page, only by saving the profile form.
 2. `goals_opt_in` requires a goal **and** either complete body metrics
    (`sex, age, height_cm, weight_kg`) or all four explicit targets.
 3. `planning_fallback_meals` has at most one row per `(profile, meal_type)`.

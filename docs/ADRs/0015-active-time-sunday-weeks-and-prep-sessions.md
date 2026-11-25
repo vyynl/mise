@@ -1,4 +1,4 @@
-# ADR 0015 — Active cooking time, Sunday weeks, and prep sessions
+# ADR 0015: Active cooking time, Sunday weeks, and prep sessions
 
 **Status:** Accepted (2026-11-25)
 **Supersedes:** the ISO-Monday boundary in

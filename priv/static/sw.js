@@ -1,5 +1,5 @@
 /**
- * Mise service worker — static shell only.
+ * Mise service worker: static shell only.
  *
  * The rule that matters: signed-in HTML is never cached. A cached shopping
  * list, plan, or chat page would outlive logout and could show one partner's

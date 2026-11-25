@@ -1,14 +1,14 @@
 # Mise
 
-> *mise en place* — "everything in its place."
+> *mise en place*: "everything in its place."
 
-A kitchen runs on preparation. The chef who stages ingredients, sharpens tools, and plans the service before the first ticket arrives doesn't work harder than the one who improvises — they work *quieter*. The same principle governs a household: the week goes smoother when the pantry is known, the meals are chosen, and the list is ready before anyone walks into a store.
+A kitchen runs on preparation. The chef who stages ingredients, sharpens tools, and plans the service before the first ticket arrives doesn't work harder than the one who improvises. They work *quieter*. The same principle governs a household: the week goes smoother when the pantry is known, the meals are chosen, and the list is ready before anyone walks into a store.
 
-**Mise** is the software embodiment of that principle for a small household. It is a self-hosted recipe, pantry, and shopping-list manager that treats planning as a craft — minimizing waste, honoring the cook's time and skill, and letting the shopping list emerge from the plan rather than from memory. It is a tool for people who cook, not a tracker for people who count.
+**Mise** is the software embodiment of that principle for a small household. It is a self-hosted recipe, pantry, and shopping-list manager that treats planning as a craft: minimizing waste, honoring the cook's time and skill, and letting the shopping list emerge from the plan rather than from memory. It is a tool for people who cook, not a tracker for people who count.
 
-It is also, deliberately, a **portfolio artifact**: a demonstration of macro-level system design — typed action boundaries, deterministic optimization under real constraints, a probabilistic front-end with guarded writes, and an offline-first mobile experience — presented as cleanly as the kitchen it serves.
+It is also, deliberately, a **portfolio artifact**: a demonstration of macro-level system design. It covers typed action boundaries, deterministic optimization under real constraints, a probabilistic front-end with guarded writes, and an offline-first mobile experience, presented as cleanly as the kitchen it serves.
 
-**Family resemblance.** Mise joins [Cadence](https://github.com/vyynl/cadence) and [Bookstroke](https://github.com/vyynl/bookstroke) — projects named not for what they store, but for the quality of the experience they cultivate.
+**Family resemblance.** Mise joins [Cadence](https://github.com/vyynl/cadence) and [Bookstroke](https://github.com/vyynl/bookstroke), projects named not for what they store, but for the quality of the experience they cultivate.
 
 ---
 
@@ -23,7 +23,7 @@ It is also, deliberately, a **portfolio artifact**: a demonstration of macro-lev
 **Success criteria (one sentence).** A week of meals can be planned, approved, and rolled into a co-edited shopping list in under 5 minutes with minimal food waste, on mobile via PWA, and any recipe can be imported into Built With Science by pasting its public URL.
 
 **Guiding principles.**
-1. **No shame, no surprise nutrition.** Users without `show_nutrition: true` never see calories, macros, or nutrition commentary — in UI or in chat. This is a hard safety constraint enforced at multiple layers (§6).
+1. **No shame, no surprise nutrition.** Users without `show_nutrition: true` never see calories, macros, or nutrition commentary in the UI or in chat. This is a hard safety constraint enforced at multiple layers (§6).
 2. **Optimistic UI at 60fps.** Any user input produces an immediate local response (<16.7ms), with server reconciliation async.
 3. **Waste is a bug.** Meal plans that leave perishable partials (half an onion, quarter head of cabbage) are treated as failures, not acceptable tradeoffs (§5).
 4. **Typed writes, probabilistic reads.** LLMs propose; deterministic validators commit. No LLM writes directly to the database.
@@ -58,7 +58,7 @@ logical backup to a mounted volume.
 
 **Offline + live co-edit.**
 - **Online:** LiveView handles real-time shopping-list co-edit via PubSub. All user interactions use optimistic client-side updates; server reconciliation is async.
-- **Offline:** Service-worker cache of the **static app shell only** — signed-in
+- **Offline:** Service-worker cache of the **static app shell only**: signed-in
   lists, recipes, plans and chat are never cached, so a shared device cannot
   show one user's data (or a nutrition-rendered summary) after logout. Writes go
   to an **IndexedDB outbox** with client-generated UUIDs (idempotent replay). On
@@ -81,7 +81,7 @@ logical backup to a mounted volume.
 ### Users & planning profiles
 `User`: `id, email, display_name, role (admin|member), show_nutrition (default false), auth_methods[], created_at`.
 
-`PlanningProfile` (1:1 with User, optional — a user without one simply has no planning participation):
+`PlanningProfile` (1:1 with User, optional, a user without one simply has no planning participation):
 - `skill_level` (1–5)
 - `default_availability`: per weekday, which slots (breakfast/lunch/dinner) they'll eat
 - `time_budget_minutes` per weekday
@@ -98,7 +98,7 @@ logical backup to a mounted volume.
 - `cook_user_id` determines which user's `skill_level` and `time_budget_minutes` filter candidate recipes for that slot.
 
 ### Recipes
-`Recipe`: `id, slug, title, role (entree|side|snack|breakfast|dessert|sauce|bread|drink|component), source_url, cuisine, chef_or_origin, servings, prep_minutes, cook_minutes, instructions (markdown), image, notes, parent_recipe_id (nullable — for sub-recipes split from a composite), raw_ingredients[], yield_multiplier_cooked (nullable), cooked_weight_per_serving_g (nullable), raw_weight_per_serving_g (nullable), public (bool), created_by, created_at`.
+`Recipe`: `id, slug, title, role (entree|side|snack|breakfast|dessert|sauce|bread|drink|component), source_url, cuisine, chef_or_origin, servings, prep_minutes, cook_minutes, instructions (markdown), image, notes, parent_recipe_id (nullable, for sub-recipes split from a composite), raw_ingredients[], yield_multiplier_cooked (nullable), cooked_weight_per_serving_g (nullable), raw_weight_per_serving_g (nullable), public (bool), created_by, created_at`.
 
 - **Weight model (base: raw + yield; manual override: cooked weight).** `raw_weight_per_serving_g` + `yield_multiplier_cooked` is the primary path (semi-automatic from ingredient weights). `cooked_weight_per_serving_g` is a manual override the user can set the first time they cook it. If both present, override wins. If both absent, planner skips the weight output for that recipe and flags "weight unknown" in the meal-plan detail view. Portion-weight outputs are for the external tracking app to consume; true portion weights are logged there.
 - **Composition / pairings graph.** `RecipeLink {from_recipe_id, to_type (recipe|ingredient), to_id, link_type (component_of | pairing | served_with | substitute), display_order}`.
@@ -111,7 +111,7 @@ logical backup to a mounted volume.
 
 ### Ingredients
 `Ingredient`: `id, canonical_name, aliases[], category (produce|meat|cold|freezer|dry_goods|health_beauty|drinks|snacks|spices|baking|misc), is_perishable (bool), per_100g {kcal, protein_g, carbs_g, fat_g}, density_g_per_ml (nullable), source (off|usda|manual), default_unit, default_grams_per_unit (nullable), barcode (nullable), created_at`.
-- **Spices** are Ingredients with `category: spices` and **zero macro contribution** — excluded from planner math.
+- **Spices** are Ingredients with `category: spices` and **zero macro contribution**: excluded from planner math.
 - **Generic seeding:** for ingredients referenced in recipes with no barcode/record yet, the app seeds a generic per-100g record from Open Food Facts / USDA best-match, marked `source: generic_pending_review`. User can confirm/edit later; the planner uses the generic record in the meantime. This is what makes planning possible before every ingredient is scanned.
 
 ### Barcode ingestion
@@ -130,9 +130,9 @@ Flow: scan (PWA `@zxing/browser` or `html5-qrcode`, no native deps) → OFF look
 `PantryItem`: `{ingredient_id, status (has_it|need_it|staple), updated_by, updated_at}`. No counts, no expiry. "Adaptive" = auto-flips `need_it` when a plan-generated ingredient isn't `has_it`, and `has_it`/`staple` are user-toggled while scrolling the list. Friction-free by design.
 
 ### LLM cache & prompt registry
-`LlmCache {cache_key, model, prompt_hash, response_json, created_at, ttl}` — keyed by intent + input fingerprint.
+`LlmCache {cache_key, model, prompt_hash, response_json, created_at, ttl}`, keyed by intent + input fingerprint.
 
-`PromptTemplate {name, version, template, schema}` — versioned so spec changes are traceable. All DeepSeek calls route through this.
+`PromptTemplate {name, version, template, schema}`, versioned so spec changes are traceable. All DeepSeek calls route through this.
 
 ---
 
@@ -159,10 +159,10 @@ The chat is a **catch-all router**; the user never picks a flow. Every flow has 
 
 The planner is the highest-value subsystem. It runs in three stages.
 
-### Stage 1 — Candidate pool (LLM arm, cached)
+### Stage 1: Candidate pool (LLM arm, cached)
 Inputs: `PlanningProfile` (per user), `preference_statement`, the week's `Slot` set with cooks and time budgets, available tools, local catalog. Output: a candidate pool of recipes (local + newly discovered) partitioned by role and slot compatibility, tagged with `est_skill_required`, `est_time_minutes`, `cuisines`, `core_proteins`, `perishable_ingredients` (with expected unit + quantity). LLM is used here because fine preference control is required; caching per (profile hash, week shape hash) keeps cost down.
 
-### Stage 2 — Selection (deterministic constraint solver)
+### Stage 2: Selection (deterministic constraint solver)
 Variables: `x[slot, recipe] ∈ {0,1}` for each eligible slot/recipe pair (plus `skip` and `leftover_of` for partner lunches).
 
 Hard constraints:
@@ -180,9 +180,9 @@ Objective (this is where **waste minimization** lives):
 - **Tertiary:** maximize variety (rotate proteins, cuisines, textures).
 - **Quaternary:** minimize total cook time.
 
-Solver implementation: custom greedy + local search (simulated annealing or hill-climb with a seed) is adequate at this scale (≤ ~30 slot-recipe pairs). A small MIP is a phase-2 optimization if needed. **Do not use an LLM for selection** — the waste constraint must be enforceable and testable.
+Solver implementation: custom greedy + local search (simulated annealing or hill-climb with a seed) is adequate at this scale (≤ ~30 slot-recipe pairs). A small MIP is a phase-2 optimization if needed. **Do not use an LLM for selection**: the waste constraint must be enforceable and testable.
 
-### Stage 3 — Narrative (LLM arm)
+### Stage 3: Narrative (LLM arm)
 Input: selected plan + per-slot context. Output: a friendly, per-day summary. For users with `show_nutrition: false`, narrative omits all nutrition. For users with `show_nutrition: true`, includes macro bars and portion estimates:
 - **Portion output:** each meal yields per-component **cooked weights** (e.g., "220g cooked basmati, 85g naan (1 piece), 340g curry"). Computed from `cooked_weight_per_serving_g` if set, else `raw_weight_per_serving_g * yield_multiplier_cooked`. If neither, weight is flagged `unknown` rather than guessed.
 
@@ -235,7 +235,7 @@ Exposed in UI as sliders/toggles, and to the LLM as structured fields: `non_repe
 
 ---
 
-## 8. Handoff Packet — Supervisor Agent Brief
+## 8. Handoff Packet: Supervisor Agent Brief
 
 ### Bootstrap sequence
 1. `@phx-init` creates the baseline Phoenix app, SQLite, Oban, LiveView, asset pipeline, Dockerfile, `.env.example`, `.gitignore` (§10), and a minimal supervision tree.
@@ -279,15 +279,15 @@ Exposed in UI as sliders/toggles, and to the LLM as structured fields: `non_repe
 - **Secrets leakage.** §10 is enforced at CI; any committed secret is a blocker, not a follow-up.
 
 ### Open items (low priority, deferrable)
-- Which OAuth providers beyond GitHub/Google, if any — default to those two.
-- DeepSeek fallback provider when rate-limited — default to a cheaper same-family model, configurable.
-- Exact purchase-unit defaults per ingredient category (onion → 1 each, cabbage → 1 head, etc.) — ship with a sensible seed and let user tune.
+- Which OAuth providers beyond GitHub/Google, if any: default to those two.
+- DeepSeek fallback provider when rate-limited: default to a cheaper same-family model, configurable.
+- Exact purchase-unit defaults per ingredient category (onion → 1 each, cabbage → 1 head, etc.): ship with a sensible seed and let user tune.
 
 ---
 
 ## 9. Documentation Standards
 
-This project is a **public portfolio artifact**. Every doc is written for a human reader — hiring managers, engineers skimming, and future contributors — not for the agents that build it. Agent-focused process docs, prompt logs, and internal scaffolding stay out of the repo (§10).
+This project is a **public portfolio artifact**. Every doc is written for a human reader: hiring managers, engineers skimming, and future contributors. It is not written for the agents that build it. Agent-focused process docs, prompt logs, and internal scaffolding stay out of the repo (§10).
 
 **Voice & format principles.**
 - **Understandable-first.** Lead with *what it is* and *why it exists*, then *how*. A reader who stops after the first paragraph should still know what the thing does.
@@ -314,7 +314,7 @@ This project is a **public portfolio artifact**. Every doc is written for a huma
 - Docs ship in the same PR as the code they describe.
 - CI checks: no broken internal links, no committed `TODO`/`FIXME` in user-facing docs, Markdown lint clean.
 - The Supervisor includes a "readability pass" as a merge gate for any doc-touching PR.
-- Screenshots in README are stable, current, and representative — stale screenshots are a defect.
+- Screenshots in README are stable, current, and representative: stale screenshots are a defect.
 
 ---
 
@@ -354,7 +354,7 @@ Generated & heavy assets
 - Large media >5MB unless explicitly a curated README asset
 
 **Explicitly allowed exceptions.**
-- `.env.example` — the only committed env template, with documented keys and no real values.
+- `.env.example`: the only committed env template, with documented keys and no real values.
 - Small, curated image assets used by README/screenshots, committed deliberately.
 - ADRs and design docs (they *are* the portfolio).
 

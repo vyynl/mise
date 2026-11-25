@@ -16,7 +16,7 @@ available. Please allow time for a release before public disclosure.
 ## Supported versions
 
 Security fixes land on `main`; there are no maintained release branches yet.
-Run a current image and keep dependencies patched — Hex prints known advisories
+Run a current image and keep dependencies patched. Hex prints known advisories
 during `mix deps.get`, and the project takes those seriously (for example, the
 Phoenix/LiveView/db_connection advisories current at the time of writing are
 resolved in the pinned versions).

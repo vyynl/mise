@@ -14,7 +14,7 @@ defmodule Mise.Planning.Targets do
 
   Fat is 25% of energy, carbohydrate fills the remainder. Explicit user targets
   always win over a derived value; when neither an explicit complete target set
-  nor complete metrics are available the result is `:incomplete` — targets are
+  nor complete metrics are available the result is `:incomplete`, targets are
   never guessed.
 
   Output is for the planner only. Targets are applied silently for opted-in

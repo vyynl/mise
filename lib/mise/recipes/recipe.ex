@@ -19,7 +19,7 @@ defmodule Mise.Recipes.Recipe do
 
   `cooked_weight_per_serving_g` is a manual override. Otherwise a cooked weight
   is derived from `raw_weight_per_serving_g * yield_multiplier_cooked`. When
-  neither is available the weight is `:unknown` — never guessed.
+  neither is available the weight is `:unknown`, never guessed.
   """
 
   use Ecto.Schema

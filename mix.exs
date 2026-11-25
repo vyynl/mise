@@ -72,7 +72,7 @@ defmodule Mise.MixProject do
       {:jason, "~> 1.2"},
       {:dns_cluster, "~> 0.2.0"},
       {:bandit, "~> 1.5"},
-      # Auth stack — see docs/ADRs/0001-auth-stack.md
+      # Auth stack: see docs/ADRs/0001-auth-stack.md
       # (Pow is intentionally absent: its releases cap phoenix < 1.8.0.)
       {:wax_, "~> 0.7"},
       {:nimble_totp, "~> 1.0"},

@@ -26,7 +26,7 @@ defmodule Mise.WeekPlans do
   `approved_at`/`approved_by_id` record that the household asserted the plan is
   complete. `mark_approved/2` checks slot readiness; the planner adds the
   perishable-waste gate in `Mise.Planner.approve/2`, which is the surface the UI
-  uses. Any slot write — an edit, a planner apply, or newly generated slots —
+  uses. Any slot write, an edit, a planner apply, or newly generated slots,
   clears the approval in the same transaction, because the waste audit may no
   longer hold. The shopping list is reconciled by its own context after an
   approval change.

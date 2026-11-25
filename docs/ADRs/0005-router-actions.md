@@ -1,4 +1,4 @@
-# ADR 0005 — Router and typed action validation
+# ADR 0005: Router and typed action validation
 
 **Status:** Accepted (2026-11-18)
 **Context:** `mise-spec.md` §2 chooses a hybrid decision model: a deterministic
@@ -40,7 +40,7 @@ classifier does not guess missing entities.
 `%Intent{kind, entities, confidence, source, trace_id}` is what classification
 produces. `%Action{intent, payload, confidence, source, trace_id}` is built only
 after the validator accepts the payload. A handler receives an `Action` and can
-trust its shape — but must still authorize and re-check live state.
+trust its shape, but must still authorize and re-check live state.
 
 **Why:** keeping the two structs separate makes it impossible to hand an
 unvalidated model proposal to a handler by accident.

@@ -514,7 +514,7 @@ export const ShoppingOutbox = {
 
     const item = document.createElement("li");
     item.dataset.seq = String(seq);
-    item.textContent = `${name} — queued`;
+    item.textContent = `${name}: queued`;
     list.appendChild(item);
     setOutboxBanner();
   },
@@ -609,7 +609,7 @@ export const ConnectionStatus = {
     this.el.classList.toggle("hidden", !offline && pending === 0);
 
     if (offline) {
-      this.el.textContent = pending > 0 ? `Offline — ${pending} queued` : "Offline";
+      this.el.textContent = pending > 0 ? `Offline: ${pending} queued` : "Offline";
     } else {
       this.el.textContent = `${pending} queued`;
     }

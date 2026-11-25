@@ -1,4 +1,4 @@
-# ADR 0006 — Meal planner: pool, deterministic solver, waste gate
+# ADR 0006: Meal planner: pool, deterministic solver, waste gate
 
 **Status:** Accepted (2026-11-18)
 **Context:** `mise-spec.md` §5 specifies a three-stage planner: an LLM-tagged
@@ -132,8 +132,8 @@ The flag is a required option.
 - Every new candidate field that could reach a user must be rendered through the
   narrative path, not copied from the internal pool.
 - Macro targets guide selection (protein shortfall first, then calorie
-  deviation) but do not block approval; they are derived estimates, and waste —
-  the spec's primary objective — is the approval gate.
+  deviation) but do not block approval; they are derived estimates, and waste,
+  the spec's primary objective, is the approval gate.
 - Soup-per-month is counted within the planned week until the shopping/planner
   history surface exists; the tunable is documented as a soft current-week
   proxy.

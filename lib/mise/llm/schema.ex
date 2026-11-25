@@ -3,7 +3,7 @@ defmodule Mise.Llm.Schema do
   Allowlisted schema validation for model output.
 
   Model JSON is untrusted input. Field names are mapped to atoms through the
-  schema's own allowlist — never `String.to_atom/1` — then validated with
+  schema's own allowlist, never `String.to_atom/1`, then validated with
   `NimbleOptions`. Unknown fields are rejected rather than dropped, so a model
   cannot smuggle extra data past the boundary.
 

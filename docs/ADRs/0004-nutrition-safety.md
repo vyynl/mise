@@ -1,4 +1,4 @@
-# ADR 0004 — Nutrition safety as a shared filter
+# ADR 0004: Nutrition safety as a shared filter
 
 **Status:** Accepted (2026-11-18)
 **Context:** `mise-spec.md` §1 makes "no shame, no surprise nutrition" a guiding

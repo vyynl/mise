@@ -125,10 +125,10 @@ defmodule Mise.Planner.Waste do
 
   Options:
 
-    * `:recipes` — `%{recipe_id => %Mise.Recipes.Recipe{}}`
-    * `:ingredients` — `%{recipe_id => [%Mise.Recipes.RecipeIngredient{}]}` with
+    * `:recipes`: `%{recipe_id => %Mise.Recipes.Recipe{}}`
+    * `:ingredients`: `%{recipe_id => [%Mise.Recipes.RecipeIngredient{}]}` with
       the catalog `:ingredient` preloaded.
-    * `:prep_sessions` — batch-prep producers. Consumers are slots whose
+    * `:prep_sessions`: batch-prep producers. Consumers are slots whose
       `prep_session_id`/`prep_session_ref` matches the producer.
   """
   @spec audit([struct() | map()], Keyword.t()) :: audit()

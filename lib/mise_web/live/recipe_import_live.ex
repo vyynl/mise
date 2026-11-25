@@ -56,23 +56,21 @@ defmodule MiseWeb.RecipeImportLive do
     end
   end
 
-  def handle_event("move_ingredient_up", %{"index" => index}, socket) do
-    ingredient_order_event(socket, :up, index)
-  end
-
-  def handle_event("move_ingredient_down", %{"index" => index}, socket) do
-    ingredient_order_event(socket, :down, index)
-  end
-
   def handle_event("remove_ingredient", %{"index" => index}, socket) do
-    ingredient_order_event(socket, :remove, index)
+    index = parse_index(index)
+    update_ingredient_rows(socket, fn rows -> remove_row(rows, index) end)
   end
 
-  defp ingredient_order_event(socket, action, index) do
+  def handle_event("reorder_ingredient", %{"from" => from, "to" => to}, socket) do
+    from = parse_index(from)
+    to = parse_index(to)
+    update_ingredient_rows(socket, fn rows -> move_row(rows, from, to) end)
+  end
+
+  defp update_ingredient_rows(socket, update) do
     case {MiseWeb.LiveAuth.authorize(socket), socket.assigns.proposal} do
       {{:ok, _user}, %{ingredients: rows} = proposal} ->
-        rows = reorder_rows(rows, action, parse_index(index))
-        {:noreply, assign(socket, :proposal, %{proposal | ingredients: rows})}
+        {:noreply, assign(socket, :proposal, %{proposal | ingredients: update.(rows)})}
 
       {{:ok, _user}, _proposal} ->
         {:noreply, socket}
@@ -82,24 +80,18 @@ defmodule MiseWeb.RecipeImportLive do
     end
   end
 
-  defp reorder_rows(rows, _action, nil), do: rows
-  defp reorder_rows(rows, _action, index) when index < 0 or index >= length(rows), do: rows
+  defp remove_row(rows, nil), do: rows
+  defp remove_row(rows, index) when index < 0 or index >= length(rows), do: rows
+  defp remove_row(rows, index), do: List.delete_at(rows, index)
 
-  defp reorder_rows(rows, :remove, index), do: List.delete_at(rows, index)
-
-  defp reorder_rows(rows, :up, 0), do: rows
-
-  defp reorder_rows(rows, :up, index) do
-    {row, rest} = List.pop_at(rows, index)
-    List.insert_at(rest, index - 1, row)
+  defp move_row(rows, from, to)
+       when is_integer(from) and is_integer(to) and from != to and
+              from >= 0 and from < length(rows) and to >= 0 and to < length(rows) do
+    {row, rest} = List.pop_at(rows, from)
+    List.insert_at(rest, to, row)
   end
 
-  defp reorder_rows(rows, :down, index) when index == length(rows) - 1, do: rows
-
-  defp reorder_rows(rows, :down, index) do
-    {row, rest} = List.pop_at(rows, index)
-    List.insert_at(rest, index + 1, row)
-  end
+  defp move_row(rows, _from, _to), do: rows
 
   defp parse_index(index) when is_integer(index), do: index
 
@@ -341,11 +333,11 @@ defmodule MiseWeb.RecipeImportLive do
                   Raw lines stay visible. Edit quantity, measure, name, or notes
                   without re-importing; the match column learns an alias on save.
                 </p>
-                <div class="overflow-x-auto">
+                <div id="ingredient-rows" class="overflow-x-auto" phx-hook="IngredientReorder">
                   <table class="table table-sm">
                     <thead>
                       <tr>
-                        <th scope="col">Order</th>
+                        <th scope="col">Reorder</th>
                         <th scope="col">Group</th>
                         <th scope="col">Quantity</th>
                         <th scope="col">Measure</th>
@@ -355,34 +347,26 @@ defmodule MiseWeb.RecipeImportLive do
                       </tr>
                     </thead>
                     <tbody>
-                      <tr :for={{row, index} <- Enum.with_index(@proposal.ingredients)}>
-                        <td class="w-24">
-                          <div class="join">
+                      <tr
+                        :for={{row, index} <- Enum.with_index(@proposal.ingredients)}
+                        data-ingredient-row
+                        data-ingredient-index={index}
+                      >
+                        <td class="w-20">
+                          <div class="flex items-center gap-0.5">
                             <button
                               type="button"
-                              class="btn btn-ghost btn-xs join-item"
-                              phx-click="move_ingredient_up"
-                              phx-value-index={index}
-                              disabled={index == 0}
-                              aria-label={"Move ingredient #{index + 1} up"}
-                              title="Move up"
+                              class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
+                              draggable="true"
+                              data-drag-handle
+                              aria-label={"Drag ingredient #{index + 1} to reorder"}
+                              title="Drag to reorder"
                             >
-                              <.icon name="hero-arrow-up" class="size-3.5" />
+                              <.icon name="hero-bars-3" class="size-4" />
                             </button>
                             <button
                               type="button"
-                              class="btn btn-ghost btn-xs join-item"
-                              phx-click="move_ingredient_down"
-                              phx-value-index={index}
-                              disabled={index == length(@proposal.ingredients) - 1}
-                              aria-label={"Move ingredient #{index + 1} down"}
-                              title="Move down"
-                            >
-                              <.icon name="hero-arrow-down" class="size-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              class="btn btn-ghost btn-xs join-item text-error"
+                              class="btn btn-ghost btn-xs text-error"
                               phx-click="remove_ingredient"
                               phx-value-index={index}
                               aria-label={"Remove ingredient #{index + 1}"}
@@ -455,7 +439,7 @@ defmodule MiseWeb.RecipeImportLive do
                               value={candidate.ingredient_id}
                               selected={match_id(row) == candidate.ingredient_id}
                             >
-                              {candidate.name} — {percent(candidate.score)}
+                              {candidate.name} · {percent(candidate.score)}
                             </option>
                           </select>
                           <p class="mt-1 text-xs muted">{match_hint(row)}</p>

@@ -1,8 +1,8 @@
 # Mise
 
-> *mise en place* — "everything in its place."
+> *mise en place*: "everything in its place."
 
-Mise is a self-hosted recipe, pantry, and shopping-list manager for a small household. It treats meal planning as a craft: the week's plan is selected by a deterministic solver that minimizes perishable waste, then rolled into a shopping list that two people can edit live — online or offline.
+Mise is a self-hosted recipe, pantry, and shopping-list manager for a small household. It treats meal planning as a craft: the week's plan is selected by a deterministic solver that minimizes perishable waste, then rolled into a shopping list that two people can edit live, online or offline.
 
 It is also a portfolio artifact: typed action boundaries, deterministic optimization under real constraints, a probabilistic front end with guarded writes, and an offline-first mobile experience.
 
@@ -11,9 +11,9 @@ week plans, the meal planner (pool, deterministic solver, waste audit, approval
 gate, narrative), the planner UI with persisted approval, the shopping list, the
 nutrition-safety filter, the LLM boundary, the router/action pipeline with its
 production typed handlers, the chat surface, and the installable PWA with an
-offline shopping outbox are implemented. The deployment set — single container,
-`PUBLIC_URL`, health probe, nightly backups, Portainer stack, and security/user
-docs — is included. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for running
+offline shopping outbox are implemented. The deployment set is included: single
+container, `PUBLIC_URL`, health probe, nightly backups, Portainer stack, and
+security/user docs. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for running
 it and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it fits together.
 
 ## Stack
@@ -104,7 +104,7 @@ a LAN can use TOTP.
 - **Optimistic UI.** Online, checkbox state changes in the socket before the write, is a compare-and-set on the stored state, and restores the previous view when a co-editor won the race. Offline, a hook paints the checkbox immediately and queues an explicit operation.
 - **Offline-first shopping.** The PWA installs from a manifest and service worker that cache only the static shell. Offline adds, checks, category moves and deletes queue in IndexedDB with client UUIDs, replay in order through one re-authorized context boundary on reconnect, and converge without duplicates. Signed-in HTML is never cached, and sign-out clears the cache and the queue.
 
-The full specification — domain model, planner pipeline, router contracts, subsystem ownership, documentation standards, and repository hygiene policy — lives in [`mise-spec.md`](mise-spec.md).
+The full specification lives in [`mise-spec.md`](mise-spec.md): domain model, planner pipeline, router contracts, subsystem ownership, documentation standards, and repository hygiene policy.
 
 ## Repository layout
 
@@ -119,15 +119,15 @@ config/            compile-time and runtime configuration
 docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, PLANNER, DEPLOYMENT, ADRs
 ```
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — context map and data flow.
-- [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md) — tables and invariants.
-- [`docs/API.md`](docs/API.md) — public JSON-LD contract and auth boundaries.
-- [`docs/NUTRITION_SAFETY.md`](docs/NUTRITION_SAFETY.md) — enforcement layers and the golden-path suite.
-- [`docs/PLANNER.md`](docs/PLANNER.md) — pool, solver, portion/batch math, waste gate, narrative.
-- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — one container, `PUBLIC_URL`, backups, restore, upgrades.
-- [`SECURITY.md`](SECURITY.md) — threat model, secret handling and disclosure.
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — setup, gate, and documentation expectations.
-- [`docs/ADRs/`](docs/ADRs/) — design decisions: auth stack, planning profiles,
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): context map and data flow.
+- [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md): tables and invariants.
+- [`docs/API.md`](docs/API.md): public JSON-LD contract and auth boundaries.
+- [`docs/NUTRITION_SAFETY.md`](docs/NUTRITION_SAFETY.md): enforcement layers and the golden-path suite.
+- [`docs/PLANNER.md`](docs/PLANNER.md): pool, solver, portion/batch math, waste gate, narrative.
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): one container, `PUBLIC_URL`, backups, restore, upgrades.
+- [`SECURITY.md`](SECURITY.md): threat model, secret handling and disclosure.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): setup, gate, and documentation expectations.
+- [`docs/ADRs/`](docs/ADRs/): design decisions covering auth stack, planning profiles,
   LLM boundary, nutrition safety, router/actions, meal planner, planner
   approval, shopping list, chat surface, offline replay, SQLite, the public
   surface, deployment, and active time/Sunday weeks/prep sessions.

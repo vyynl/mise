@@ -498,7 +498,7 @@ defmodule MiseWeb.RecipeLive do
           role="status"
         >
           <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0" />
-          No meal tags selected — this recipe will not be eligible for planning.
+          No meal tags selected. This recipe will not be eligible for planning.
         </p>
       </fieldset>
 

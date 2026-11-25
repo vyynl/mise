@@ -29,4 +29,10 @@ defmodule Mise.Recipes.InternalApi do
   @doc "Component recipes (genuine parts) and recommendation links."
   def components(recipe), do: Recipes.components(recipe)
   def recommendations(recipe), do: Recipes.recommendations(recipe)
+
+  @doc "Reassigns recipe lines and ingredient links during a catalog merge."
+  def reassign_ingredient(from_id, to_id), do: Recipes.reassign_ingredient(from_id, to_id)
+
+  @doc "Removes recommendation links that point at a deleted ingredient."
+  def forget_ingredient(ingredient_id), do: Recipes.forget_ingredient(ingredient_id)
 end

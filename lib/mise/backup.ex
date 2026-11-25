@@ -35,10 +35,10 @@ defmodule Mise.Backup do
 
   Options (mainly for tests):
 
-    * `:database` — source SQLite file; defaults to the configured repo path;
-    * `:directory` — output directory; defaults to `BACKUP_PATH` or
+    * `:database`: source SQLite file; defaults to the configured repo path;
+    * `:directory`: output directory; defaults to `BACKUP_PATH` or
       `dirname(database)/backups`;
-    * `:retention_days` — delete snapshots older than this after a successful
+    * `:retention_days`: delete snapshots older than this after a successful
       write; defaults to `BACKUP_RETENTION_DAYS` or 14.
   """
   @spec run(keyword()) :: {:ok, result()} | {:error, term()}

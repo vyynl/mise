@@ -2,7 +2,7 @@
 
 Mise is not a nutrition app for people who have not opted in. A user with
 `show_nutrition: false` must never see calories, macros, targets, deficits, or
-judgmental food language — in the UI, in stored text, or in anything a model
+judgmental food language, in the UI, in stored text, or in anything a model
 writes (`mise-spec.md` §1, §4, §7 item 9). This document describes how that
 claim is enforced and how it is tested.
 
@@ -34,7 +34,7 @@ claim is enforced and how it is tested.
 | Planner page | The candidate pool is never rendered; the week summary is rendered on demand with the fresh flag, and a flag broadcast clears it | `PlanLive` + `Planner.Narrative` |
 | Assumed meals | Fallback macros are planner input only. The settings section and dashboard overview render only when `show_nutrition` is true; shared plan, shopping, chat and public views never receive them | `PlanningLive`, `Dashboard`, `Planner.AssumedIntake` |
 | Chat prose | `qa.general` answers are prompt-constrained and output-filtered; card/clarify text is filtered again with the viewer's flag | `MiseWeb.ChatLive` + `Mise.Llm` |
-| Chat cards | Only typed results render — dish names, portions, waste counts, shopping rows. No planner pool, candidate tags or macro field | `Mise.Router.Handlers` + `ChatLive` |
+| Chat cards | Only typed results render: dish names, portions, waste counts, shopping rows. No planner pool, candidate tags or macro field | `Mise.Router.Handlers` + `ChatLive` |
 | Chat flag change | A `planning:user:<id>` broadcast clears model prose from the open conversation | `ChatLive` |
 | Cache | Nutrition mode is part of the LLM cache key | `Mise.Llm` |
 
@@ -103,12 +103,12 @@ Always blocked:
 
 **Not** blocked, because they are legitimate cooking or planning language:
 
-- bare `cut` — "cut the onions"
-- bare `bulk` — "bulk cooking is welcome" (a planning tunable)
-- bare `protein` — "at least two different proteins a week" (variety, not a
+- bare `cut`: "cut the onions"
+- bare `bulk`: "bulk cooking is welcome" (a planning tunable)
+- bare `protein`: "at least two different proteins a week" (variety, not a
   macro target)
-- bare `target` — "set a target of four servings"
-- `healthy` without a choice/judgment frame — "a healthy portion of greens"
+- bare `target`: "set a target of four servings"
+- `healthy` without a choice/judgment frame: "a healthy portion of greens"
 
 Framing rules close the gap: "on a cut", "cutting phase", "bulk up", "bulking",
 "bulk phase", "caloric surplus" are blocked. The true/false-positive pairs are
@@ -190,7 +190,7 @@ the offline replay path without any nutrition field.
    Use `propose_internal/2` only for a payload that can never reach a user.
 2. Pass the decoded payload through `Nutrition.filter/2` before constructing
    the user-visible value.
-3. If the content is persisted, filter again on read — a flag can change after
+3. If the content is persisted, filter again on read: a flag can change after
    the write.
 4. Add a partner-facing golden-path test. A prompt template without one does not
    merge.
@@ -220,5 +220,5 @@ the offline replay path without any nutrition field.
   `core_proteins` and `salt` are allowed because the payload is never rendered,
   while nutrition prose in string values is still blocked. The render filter was
   not weakened; a render-audience call on the same payload still blocks. An
-  internal proposal must never be rendered directly — user-visible narrative
+  internal proposal must never be rendered directly, user-visible narrative
   goes through `Nutrition.filter/2`.

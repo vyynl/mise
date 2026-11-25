@@ -4,9 +4,9 @@ defmodule Mise.Router.Handlers do
 
   One module owns every typed handler the household chat may commit. Each one:
 
-    1. re-reads the actor (`Mise.Accounts.get_user/1`) — a socket that survives a
+    1. re-reads the actor (`Mise.Accounts.get_user/1`): a socket that survives a
        deleted user never writes;
-    2. re-reads the live row it is about (plan, slot, item) — a validated action
+    2. re-reads the live row it is about (plan, slot, item): a validated action
        is "could be executed", not "is allowed";
     3. calls the owning context's public function; no handler writes another
        context's table;
@@ -25,7 +25,7 @@ defmodule Mise.Router.Handlers do
   ## Shopping
 
   Chat-added items use the manual path (`:manual`), so reconciliation never
-  touches them. `shopping.check` uses the compare-and-set toggle — it checks an
+  touches them. `shopping.check` uses the compare-and-set toggle, it checks an
   unchecked row and reports an already-bought row instead of unchecking it.
   Plan-generated rows are check-only: removing or re-categorising one clarifies,
   because the next `sync_for_plan/1` would re-create or revert it.
@@ -283,7 +283,7 @@ defmodule Mise.Router.Handlers do
     %{
       kind: :readiness,
       message:
-        "#{Calendar.strftime(slot.date, "%a %d %b")} · #{Week.slot_label(slot.slot_type)} — " <>
+        "#{Calendar.strftime(slot.date, "%a %d %b")} · #{Week.slot_label(slot.slot_type)}: " <>
           readiness_reason(reason)
     }
   end

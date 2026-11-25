@@ -1,8 +1,8 @@
-# ADR 0003 — LLM boundary, caching, provider swap
+# ADR 0003: LLM boundary, caching, provider swap
 
 **Status:** Accepted (2026-11-18)
 **Context:** `mise-spec.md` §2 defines a hybrid decision model: LLMs propose,
-deterministic validators commit. §8 makes the boundary explicit — only the
+deterministic validators commit. §8 makes the boundary explicit: only the
 Router & LLM arm may call DeepSeek, and every other context asks through
 `Llm.propose(action, ctx)`. §3 requires a versioned prompt registry and an
 `LlmCache` keyed by intent + input fingerprint. §4 requires a nutrition

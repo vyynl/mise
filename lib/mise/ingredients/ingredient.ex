@@ -3,7 +3,7 @@ defmodule Mise.Ingredients.Ingredient do
   A canonical pantry ingredient.
 
   Per-100g values are the single source of nutrition math. Spices are real
-  ingredients with real rows, but they are **zeroed for planner math** — see
+  ingredients with real rows, but they are **zeroed for planner math**, see
   `planner_macros/1`. Ingredients created on demand by the recipe importer are
   marked `:generic_pending_review` until a human confirms them.
 

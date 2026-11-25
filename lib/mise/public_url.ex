@@ -3,7 +3,7 @@ defmodule Mise.PublicUrl do
   The canonical public origin (`mise-spec.md` §2, "Deployment").
 
   Mise does not manage TLS, DNS, tunnels or reverse proxies. `PUBLIC_URL` is the
-  one address the operator declares — the URL a browser types:
+  one address the operator declares, the URL a browser types:
 
       PUBLIC_URL=https://mise.example.com
       PUBLIC_URL=http://192.168.1.20:4000
@@ -17,7 +17,7 @@ defmodule Mise.PublicUrl do
     * OAuth redirect URIs for linked providers;
     * the session cookie's `Secure` flag (`https` → true).
 
-  The value must be a bare origin — scheme, host and optional port. A path,
+  The value must be a bare origin, scheme, host and optional port. A path,
   query, fragment or userinfo is rejected at boot rather than producing subtly
   wrong links. `http` is supported for local/LAN deployments; note that WebAuthn
   requires a secure context (`https` or `http://localhost`), so a LAN IP over

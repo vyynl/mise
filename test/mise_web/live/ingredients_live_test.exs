@@ -4,6 +4,7 @@ defmodule MiseWeb.IngredientsLiveTest do
   import Phoenix.LiveViewTest
 
   alias Mise.Ingredients
+  alias Mise.Recipes
 
   test "requires authentication", %{conn: conn} do
     assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/ingredients")
@@ -151,6 +152,51 @@ defmodule MiseWeb.IngredientsLiveTest do
     assert html =~ "nutrition hidden"
     refute html =~ "130 kcal"
     refute html =~ "kcal / 100g"
+  end
+
+  test "merges an ingredient from the actions menu", %{conn: conn} do
+    user = user_fixture()
+    conn = log_in(conn, user)
+
+    {:ok, source} =
+      Ingredients.create_ingredient(%{canonical_name: "Merge Source", category: :produce})
+
+    {:ok, target} =
+      Ingredients.create_ingredient(%{canonical_name: "Merge Target", category: :produce})
+
+    {:ok, recipe} =
+      Recipes.create_recipe(%{title: "Merge Soup", raw_ingredients: "1 Merge Source"}, user)
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+    view |> render_click("open_merge", %{"id" => source.id})
+
+    html =
+      view
+      |> form("form[phx-submit=merge]", %{
+        "merge[source_id]" => source.id,
+        "merge[target_id]" => target.id
+      })
+      |> render_submit()
+
+    assert html =~ "Merged into Merge Target"
+    assert Ingredients.get_ingredient(source.id) == nil
+    assert "Merge Source" in Ingredients.get_ingredient!(target.id).aliases
+    assert [line] = Recipes.core_ingredients(recipe)
+    assert line.ingredient_id == target.id
+  end
+
+  test "deletes an ingredient from the actions menu", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, ingredient} =
+      Ingredients.create_ingredient(%{canonical_name: "Delete Me", category: :misc})
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    html = view |> render_click("delete", %{"id" => ingredient.id})
+
+    assert html =~ "Deleted Delete Me"
+    assert Ingredients.get_ingredient(ingredient.id) == nil
   end
 
   test "barcode fallback leads to manual entry and saves the confirmed record", %{conn: conn} do

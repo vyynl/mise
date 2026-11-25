@@ -5,9 +5,9 @@ defmodule Mise.Llm.Fixture do
   Responses are configured under `config :mise, :llm_fixture` as a map from
   intent to one of:
 
-    * a map — returned as JSON with fixed token counts;
-    * `{:raw, string}` — returned verbatim (for malformed-JSON tests);
-    * `{:error, reason}` — returned as an adapter error.
+    * a map: returned as JSON with fixed token counts;
+    * `{:raw, string}`: returned verbatim (for malformed-JSON tests);
+    * `{:error, reason}`: returned as an adapter error.
 
   Calls are counted in the caller's process dictionary so a test can assert that
   a cache hit did not reach the adapter. Nothing here touches the network.

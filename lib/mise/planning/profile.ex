@@ -3,8 +3,8 @@ defmodule Mise.Planning.Profile do
   A household member's optional planning profile (1:1 with a user).
 
   A user without a profile simply takes no part in plan generation. The profile
-  holds what the planner filters on — skill, when the user eats, how long they
-  can cook, variety tunables — plus an optional macro-goal block.
+  holds what the planner filters on, skill, when the user eats, how long they
+  can cook, variety tunables, plus an optional macro-goal block.
 
   ## Goals are opt-in and applied silently
 

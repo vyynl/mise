@@ -28,7 +28,7 @@ defmodule Mise.Planner.Solver do
   Both passes compare the same lexicographic score: waste, surplus, macro
   penalty, ingredient overlap, variety, cook time. If the preferred pool still
   wastes, `solve/3` re-runs with the full eligible pool and keeps the better
-  result — the spec's "soft fail triggers a wider pool" rule.
+  result, the spec's "soft fail triggers a wider pool" rule.
   """
 
   alias Mise.Ingredients.Ingredient

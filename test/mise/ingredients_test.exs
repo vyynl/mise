@@ -1,8 +1,14 @@
 defmodule Mise.IngredientsTest do
   use Mise.DataCase, async: false
 
+  import Mise.AccountsFixtures
+
   alias Mise.Ingredients
   alias Mise.Ingredients.Ingredient
+  alias Mise.Recipes
+  alias Mise.Recipes.RecipeIngredient
+  alias Mise.Repo
+  alias Mise.ShoppingList
 
   describe "conversion" do
     test "converts a volume unit through a per-ingredient table" do
@@ -46,6 +52,100 @@ defmodule Mise.IngredientsTest do
         })
 
       assert {nil, :none} = Ingredients.grams_for(chicken, Decimal.new(1), "breast", :count)
+    end
+  end
+
+  describe "catalog maintenance" do
+    test "merges a duplicate into the target and moves every reference" do
+      user = user_fixture()
+
+      {:ok, source} =
+        Ingredients.create_ingredient(%{
+          canonical_name: "Merge Source",
+          category: :produce,
+          default_unit: "each",
+          default_grams_per_unit: Decimal.new(100)
+        })
+
+      {:ok, target} =
+        Ingredients.create_ingredient(%{
+          canonical_name: "Merge Target",
+          category: :produce,
+          aliases: ["target alias"]
+        })
+
+      {:ok, recipe} =
+        Recipes.create_recipe(
+          %{title: "Merge Soup", raw_ingredients: "1 Merge Source"},
+          user
+        )
+
+      [line] = Recipes.core_ingredients(recipe)
+
+      assert {:ok, _link} =
+               Recipes.add_link(recipe, %{
+                 to_type: :ingredient,
+                 to_id: source.id,
+                 link_type: :served_with
+               })
+
+      assert {:ok, item} =
+               ShoppingList.add_item(
+                 %{name: source.canonical_name, ingredient_id: source.id},
+                 user
+               )
+
+      assert {:ok, _conversion} =
+               Ingredients.put_unit_conversion(source, "cup", Decimal.new(100))
+
+      assert {:ok, merged} = Ingredients.merge_ingredients(source, target)
+      assert merged.id == target.id
+      assert Ingredients.get_ingredient(source.id) == nil
+
+      merged = Ingredients.get_ingredient!(target.id)
+      assert source.canonical_name in merged.aliases
+      assert "target alias" in merged.aliases
+
+      assert Repo.get!(RecipeIngredient, line.id).ingredient_id == target.id
+      assert [%{target: %Ingredient{id: target_id}}] = Recipes.recommendations(recipe)
+      assert target_id == target.id
+      assert ShoppingList.get_item(item.id).ingredient_id == target.id
+      assert Enum.any?(Ingredients.unit_conversions(merged), &(&1.unit == "cup"))
+    end
+
+    test "deletes an ingredient and removes links without losing raw text" do
+      user = user_fixture()
+
+      {:ok, ingredient} =
+        Ingredients.create_ingredient(%{canonical_name: "Delete Me", category: :produce})
+
+      {:ok, recipe} =
+        Recipes.create_recipe(%{title: "Delete Soup", raw_ingredients: "1 Delete Me"}, user)
+
+      [line] = Recipes.core_ingredients(recipe)
+      assert line.ingredient_id == ingredient.id
+
+      assert {:ok, _link} =
+               Recipes.add_link(recipe, %{
+                 to_type: :ingredient,
+                 to_id: ingredient.id,
+                 link_type: :served_with
+               })
+
+      assert {:ok, item} =
+               ShoppingList.add_item(
+                 %{name: ingredient.canonical_name, ingredient_id: ingredient.id},
+                 user
+               )
+
+      assert {:ok, _deleted} = Ingredients.delete_ingredient(ingredient)
+      assert Ingredients.get_ingredient(ingredient.id) == nil
+
+      kept = Repo.get!(RecipeIngredient, line.id)
+      assert kept.ingredient_id == nil
+      assert kept.raw_text == "1 Delete Me"
+      assert Recipes.recommendations(recipe) == []
+      assert ShoppingList.get_item(item.id).ingredient_id == nil
     end
   end
 

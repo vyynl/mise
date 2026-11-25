@@ -1,4 +1,4 @@
-# ADR 0011 — SQLite as the only datastore
+# ADR 0011: SQLite as the only datastore
 
 **Status:** Accepted (2026-11-25)
 **Context:** `mise-spec.md` §2 and §7 specify SQLite (WAL) for a single-household
@@ -33,13 +33,13 @@ Phoenix / LiveView ── Ecto ── SQLite (WAL, one file)
 
 ## Alternatives considered
 
-- **PostgreSQL** — better concurrency and operational tooling, but another
+- **PostgreSQL**: better concurrency and operational tooling, but another
   service, credential set and backup procedure for a workload that does not need
   it. Revisit only if the household grows or multi-node deployment becomes real.
-- **MySQL/MariaDB** — same trade-off without a compelling advantage here.
-- **DuckDB / embedded analytical store** — wrong write/concurrency model for the
+- **MySQL/MariaDB**: same trade-off without a compelling advantage here.
+- **DuckDB / embedded analytical store**: wrong write/concurrency model for the
   planner's transactional writes.
-- **No database (JSON files)** — loses transactions, constraints, migrations and
+- **No database (JSON files)**: loses transactions, constraints, migrations and
   Oban durability.
 
 ## Consequences

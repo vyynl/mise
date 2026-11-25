@@ -5,7 +5,7 @@ else requires a session. There is no token API and no write endpoint for
 unauthenticated clients. See [`DEPLOYMENT.md`](DEPLOYMENT.md) for how the
 container is exposed.
 
-## Health — `GET /health`
+## Health: `GET /health`
 
 Unauthenticated probe for the container and orchestrator. It runs SQLite's
 `PRAGMA quick_check` and returns no household data:
@@ -18,7 +18,7 @@ Unauthenticated probe for the container and orchestrator. It runs SQLite's
 otherwise. Responses are `Cache-Control: no-store`. The Docker image and the
 Portainer stack use this endpoint.
 
-## Public recipe page — `GET /r/:slug`
+## Public recipe page: `GET /r/:slug`
 
 Returns HTML containing schema.org `Recipe` JSON-LD plus a human-readable page.
 Every recipe has a URL, whether or not it is listed in `/browse`.
@@ -77,7 +77,7 @@ core ingredient list and instructions should populate; paired sides should not
 appear. This is a manual acceptance check (schema.org has no offline linter
 that BWS trusts), documented in the spec as a release gate.
 
-## Public browse — `GET /browse`
+## Public browse: `GET /browse`
 
 Unauthenticated, GET only, rate limited like `/r/:slug`.
 
@@ -102,7 +102,7 @@ There is no planner HTTP endpoint. The in-app boundary is `Mise.Planner`:
 - `Planner.approve/2` refuses unless `WeekPlans.readiness_blockers/1` and
   `Planner.approval_blockers/1` are both empty, then persists
   `week_plans.approved_at`/`approved_by_id`. `Planner.unapprove/2` clears it.
-  Any slot write — an edit, a planner apply, or newly generated slots — revokes
+  Any slot write, an edit, a planner apply, or newly generated slots, revokes
   approval automatically.
 - `Planner.Narrative.render/2` is the only rendered model output; it requires
   `show_nutrition:` and passes through `Mise.Nutrition.filter/2`.
@@ -157,7 +157,7 @@ LiveView writes around it.
 
 - `source`, `week_plan_id`, `key`, `checked_by_id` and the integer id are never
   accepted from the client.
-- A missing UUID returns `superseded` for `check`/`update`/`delete` — a row
+- A missing UUID returns `superseded` for `check`/`update`/`delete`: a row
   removed by reconciliation is settled, not an error.
 - Plan-generated rows accept `check` only; `delete` and `update` are rejected.
 - A batch applies up to 100 operations in order and broadcasts once. The reply
@@ -179,7 +179,7 @@ list. Navigations are network-only and fall back to `offline.html`. Sign-out
 clears Cache Storage and the user's IndexedDB outbox. No new write endpoint is
 introduced by the PWA.
 
-## Chat surface — `GET /chat`
+## Chat surface: `GET /chat`
 
 Authenticated LiveView. There is no chat HTTP/JSON endpoint and no public chat
 route; `/r/:slug` and `/browse` remain read-only and carry no action endpoint.

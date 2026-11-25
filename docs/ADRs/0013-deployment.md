@@ -1,4 +1,4 @@
-# ADR 0013 — One container, one public URL, no networking in the app
+# ADR 0013: One container, one public URL, no networking in the app
 
 **Status:** Accepted (2026-11-25)
 **Context:** Mise runs on a private host. The operator may expose it through a
@@ -76,15 +76,15 @@ proxy/tunnel sidecar, labels, DNS or certificate settings.
 
 ## Alternatives considered
 
-- **Bundle a tunnel/proxy** — couples the app to a vendor, expands the security
+- **Bundle a tunnel/proxy**: couples the app to a vendor, expands the security
   surface and prevents local-only use.
-- **Keep compile-time `force_ssl`/`PHX_HOST`** — breaks HTTP/local deployments
+- **Keep compile-time `force_ssl`/`PHX_HOST`**: breaks HTTP/local deployments
   and makes the public origin a build-time decision.
-- **Derive the origin from the request `Host`/`X-Forwarded-*`** — spoofable and
+- **Derive the origin from the request `Host`/`X-Forwarded-*`**: spoofable and
   produces inconsistent links/WebAuthn origins behind a proxy.
-- **Compile the Secure flag from `MIX_ENV`** — a production release cannot then
+- **Compile the Secure flag from `MIX_ENV`**: a production release cannot then
   run over plain HTTP, which is a supported local mode.
-- **External database/queue** — unnecessary at household scale (ADR 0011).
+- **External database/queue**: unnecessary at household scale (ADR 0011).
 
 ## Consequences
 

@@ -25,6 +25,10 @@ defmodule MiseWeb.IngredientsLive do
       |> assign(:editing, nil)
       |> assign(:editor_open, false)
       |> assign(:editor_nonce, 0)
+      |> assign(:merge_source, nil)
+      |> assign(:merge_targets, [])
+      |> assign(:merge_open, false)
+      |> assign(:merge_nonce, 0)
       |> assign(:form_errors, [])
       |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
       |> assign(:ingredients, [])
@@ -96,6 +100,51 @@ defmodule MiseWeb.IngredientsLive do
     end
   end
 
+  def handle_event("open_merge", %{"id" => id}, socket) do
+    case {MiseWeb.LiveAuth.authorize(socket), Ingredients.get_ingredient(parse_id(id))} do
+      {{:ok, _user}, %Ingredient{} = ingredient} ->
+        targets =
+          Ingredients.list_ingredients()
+          |> Enum.reject(&(&1.id == ingredient.id))
+
+        {:noreply,
+         socket
+         |> assign(:merge_source, ingredient)
+         |> assign(:merge_targets, targets)
+         |> assign(:merge_open, true)
+         |> assign(:merge_nonce, socket.assigns.merge_nonce + 1)
+         |> assign(:form_errors, [])}
+
+      {{:ok, _user}, nil} ->
+        {:noreply, put_flash(socket, :error, "Ingredient not found.")}
+
+      {{:error, _reason}, _ingredient} ->
+        unauthenticated(socket)
+    end
+  end
+
+  def handle_event("cancel_merge", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:merge_source, nil)
+     |> assign(:merge_targets, [])
+     |> assign(:merge_open, false)}
+  end
+
+  def handle_event("merge", %{"merge" => params}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} -> merge_ingredient(socket, params)
+      _ -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("delete", %{"id" => id}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} -> delete_ingredient(socket, id)
+      _ -> unauthenticated(socket)
+    end
+  end
+
   def handle_event("cancel_edit", _params, socket) do
     {:noreply,
      socket
@@ -154,6 +203,57 @@ defmodule MiseWeb.IngredientsLive do
          socket
          |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
          |> assign(:form_errors, error_messages(changeset))}
+    end
+  end
+
+  defp merge_ingredient(socket, params) do
+    source = Ingredients.get_ingredient(parse_id(params["source_id"]))
+    target = Ingredients.get_ingredient(parse_id(params["target_id"]))
+
+    case Ingredients.merge_ingredients(source, target) do
+      {:ok, merged} ->
+        {:noreply,
+         socket
+         |> assign(:merge_source, nil)
+         |> assign(:merge_targets, [])
+         |> assign(:merge_open, false)
+         |> assign(:form_errors, [])
+         |> load()
+         |> put_flash(:info, "Merged into #{merged.canonical_name}.")}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply,
+         socket
+         |> assign(:merge_nonce, socket.assigns.merge_nonce + 1)
+         |> assign(:form_errors, error_messages(changeset))}
+
+      {:error, :same_ingredient} ->
+        {:noreply, put_flash(socket, :error, "Choose a different ingredient to merge into.")}
+
+      {:error, :not_found} ->
+        {:noreply, put_flash(socket, :error, "That ingredient no longer exists.")}
+    end
+  end
+
+  defp delete_ingredient(socket, id) do
+    case Ingredients.get_ingredient(parse_id(id)) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "That ingredient no longer exists.")}
+
+      ingredient ->
+        case Ingredients.delete_ingredient(ingredient) do
+          {:ok, deleted} ->
+            {:noreply,
+             socket
+             |> load()
+             |> put_flash(:info, "Deleted #{deleted.canonical_name}.")}
+
+          {:error, %Ecto.Changeset{} = changeset} ->
+            {:noreply,
+             socket
+             |> assign(:form_errors, error_messages(changeset))
+             |> put_flash(:error, "Could not delete that ingredient.")}
+        end
     end
   end
 
@@ -262,17 +362,88 @@ defmodule MiseWeb.IngredientsLive do
                 </td>
                 <td class="max-w-48 text-xs">{macros_summary(ingredient, @show_nutrition)}</td>
                 <td class="text-right">
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    phx-click={
-                      JS.push("edit", value: %{"id" => ingredient.id})
-                      |> open_drawer("ingredient-editor")
-                    }
-                    aria-label={"Edit #{ingredient.canonical_name}"}
-                  >
-                    Edit
-                  </button>
+                  <div class="hidden items-center justify-end gap-1 sm:flex">
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      phx-click={
+                        JS.push("edit", value: %{"id" => ingredient.id})
+                        |> open_drawer("ingredient-editor")
+                      }
+                      aria-label={"Edit #{ingredient.canonical_name}"}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      phx-click={
+                        JS.push("open_merge", value: %{"id" => ingredient.id})
+                        |> open_drawer("ingredient-merge")
+                      }
+                      aria-label={"Merge #{ingredient.canonical_name} into another ingredient"}
+                    >
+                      Merge
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm text-error"
+                      phx-click="delete"
+                      phx-value-id={ingredient.id}
+                      data-confirm={
+                        "Delete #{ingredient.canonical_name}? Recipe lines keep their raw text but lose the catalog link."
+                      }
+                      aria-label={"Delete #{ingredient.canonical_name}"}
+                    >
+                      Delete
+                    </button>
+                  </div>
+
+                  <details class="dropdown dropdown-end sm:hidden">
+                    <summary
+                      class="btn btn-ghost btn-sm btn-circle"
+                      aria-label={"Actions for #{ingredient.canonical_name}"}
+                    >
+                      <.icon name="hero-ellipsis-horizontal" class="size-5" />
+                    </summary>
+                    <ul class="dropdown-content menu z-50 w-52 rounded-box bg-base-100 p-2 shadow">
+                      <li>
+                        <button
+                          type="button"
+                          phx-click={
+                            JS.push("edit", value: %{"id" => ingredient.id})
+                            |> open_drawer("ingredient-editor")
+                          }
+                        >
+                          Edit
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          type="button"
+                          phx-click={
+                            JS.push("open_merge", value: %{"id" => ingredient.id})
+                            |> open_drawer("ingredient-merge")
+                          }
+                        >
+                          Merge
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          type="button"
+                          class="text-error"
+                          phx-click="delete"
+                          phx-value-id={ingredient.id}
+                          data-confirm={
+                            "Delete #{ingredient.canonical_name}? Recipe lines keep their raw text but lose the catalog link."
+                          }
+                        >
+                          Delete
+                        </button>
+                      </li>
+                    </ul>
+                  </details>
                 </td>
               </tr>
             </tbody>
@@ -334,6 +505,72 @@ defmodule MiseWeb.IngredientsLive do
             </button>
             <button type="submit" form="ingredient-form" class="btn btn-primary btn-sm">
               {if @editing, do: "Save changes", else: "Add ingredient"}
+            </button>
+          </div>
+        </:footer>
+      </.drawer>
+
+      <.drawer
+        id="ingredient-merge"
+        title={
+          if @merge_source, do: "Merge #{@merge_source.canonical_name}", else: "Merge ingredient"
+        }
+      >
+        <div
+          :if={@merge_open}
+          id={"ingredient-merge-open-#{@merge_nonce}"}
+          phx-mounted={open_drawer("ingredient-merge")}
+        >
+        </div>
+
+        <p
+          :for={message <- @form_errors}
+          class="mb-3 rounded-field bg-error/10 p-2 text-sm text-error"
+        >
+          {message}
+        </p>
+
+        <p class="mb-4 text-sm muted">
+          Recipe lines, shopping rows and recommendation links move to the target.
+          The source record is deleted, and its name becomes an alias on the target.
+        </p>
+
+        <form id="ingredient-merge-form" phx-submit="merge" class="space-y-3">
+          <input
+            type="hidden"
+            name="merge[source_id]"
+            value={@merge_source && @merge_source.id}
+          />
+          <.field for="merge-target" label="Merge into">
+            <select
+              id="merge-target"
+              name="merge[target_id]"
+              required
+              class="select select-bordered w-full"
+            >
+              <option value="">Choose an ingredient…</option>
+              <option :for={target <- @merge_targets} value={target.id}>
+                {target.canonical_name} · {category_label(target.category)}
+              </option>
+            </select>
+          </.field>
+        </form>
+        <:footer>
+          <div class="flex justify-end gap-2">
+            <button
+              type="button"
+              phx-click="cancel_merge"
+              class="btn btn-ghost btn-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="ingredient-merge-form"
+              class="btn btn-primary btn-sm"
+              data-confirm="Merge this ingredient into the selected target? This cannot be undone."
+            >
+              Merge and delete source
             </button>
           </div>
         </:footer>

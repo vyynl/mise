@@ -5,11 +5,11 @@ defmodule Mise.Planner do
 
   ## The three stages
 
-  1. **Pool** — `Mise.Planner.Pool` asks the model to tag local recipes for the
+  1. **Pool**: `Mise.Planner.Pool` asks the model to tag local recipes for the
      week. Output is an internal payload; it is never rendered.
-  2. **Selection** — `Mise.Planner.Solver` fills meal groups with a deterministic
+  2. **Selection**: `Mise.Planner.Solver` fills meal groups with a deterministic
      greedy pass and local search. The model is never consulted for selection.
-  3. **Narrative** — `Mise.Planner.Narrative` builds the friendly per-day text
+  3. **Narrative**: `Mise.Planner.Narrative` builds the friendly per-day text
      and passes it through `Mise.Nutrition.filter/2`.
 
   ## Waste is a gate, not a warning
@@ -39,10 +39,10 @@ defmodule Mise.Planner do
 
   Options:
 
-    * `:pool` — a `%Mise.Planner.Pool{}` or a candidate list (test seam).
-    * `:recipes`, `:profiles`, `:slots` — preloaded data (test seam).
-    * `:preferred_limit`, `:max_passes` — solver bounds.
-    * `:show_nutrition` — used only to filter the safe preference statement in
+    * `:pool`: a `%Mise.Planner.Pool{}` or a candidate list (test seam).
+    * `:recipes`, `:profiles`, `:slots`: preloaded data (test seam).
+    * `:preferred_limit`, `:max_passes`: solver bounds.
+    * `:show_nutrition`: used only to filter the safe preference statement in
       the pool prompt; selection never reads it.
   """
   def propose(week_plan_or_id, opts \\ []) do
@@ -168,8 +168,8 @@ defmodule Mise.Planner do
   Persists approval for a fully ready, waste-clean plan.
 
   This is the only surface that may write an approval. It re-reads the live
-  plan, checks **both** gates explicitly — `WeekPlans.readiness_blockers/1` and
-  the combined `approval_blockers/1` — and only then writes
+  plan, checks **both** gates explicitly, `WeekPlans.readiness_blockers/1` and
+  the combined `approval_blockers/1`, and only then writes
   `week_plans.approved_at`/`approved_by_id`. A blocked gate returns
   `{:error, {:blocked, blockers}}` and writes nothing.
 

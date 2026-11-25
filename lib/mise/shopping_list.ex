@@ -38,7 +38,7 @@ defmodule Mise.ShoppingList do
 
   Quantities are whole purchase units when the ingredient has one
   (`ceil(required_g / grams_per_unit)`), matching the planner's waste math;
-  otherwise grams or the line's own quantity/unit. A missing amount stays nil —
+  otherwise grams or the line's own quantity/unit. A missing amount stays nil,
   never a guessed weight.
 
   ## Live co-edit and optimistic updates
@@ -56,7 +56,7 @@ defmodule Mise.ShoppingList do
   the PWA outbox. Each call re-authorizes the actor and applies a validated
   `Mise.ShoppingList.Replay` operation by client UUID:
 
-    * `add` is idempotent — an existing UUID returns `:unchanged`;
+    * `add` is idempotent: an existing UUID returns `:unchanged`;
     * `check` sets the explicit desired state (last-write-wins per field), it is
       **not** the live compare-and-set toggle;
     * `update` is per-field last-write-wins;
@@ -95,7 +95,7 @@ defmodule Mise.ShoppingList do
   @doc """
   Items in the active list, grouped-ready order.
 
-  Options: `:checked` — `true`/`false` to filter; omit for every item.
+  Options: `:checked`, `true`/`false` to filter; omit for every item.
   """
   def list_items(opts \\ []) do
     case default_list() do
@@ -310,13 +310,13 @@ defmodule Mise.ShoppingList do
   Accepts a validated `Mise.ShoppingList.Replay` value or the raw operation map
   the outbox posts. Returns:
 
-    * `{:ok, :applied, item}` — a row changed;
-    * `{:ok, :unchanged, item}` — an idempotent replay, nothing changed;
-    * `{:ok, :superseded, nil}` — the row is gone (for example reconciliation
+    * `{:ok, :applied, item}`: a row changed;
+    * `{:ok, :unchanged, item}`: an idempotent replay, nothing changed;
+    * `{:ok, :superseded, nil}`: the row is gone (for example reconciliation
       removed a plan row); treat the operation as settled, not failed;
-    * `{:error, :plan_generated_item}` — plan rows are check-only;
-    * `{:error, %Ecto.Changeset{}}` — the payload was valid but the row was not;
-    * `{:error, :forbidden}` — the actor no longer exists.
+    * `{:error, :plan_generated_item}`: plan rows are check-only;
+    * `{:error, %Ecto.Changeset{}}`: the payload was valid but the row was not;
+    * `{:error, :forbidden}`: the actor no longer exists.
   """
   def replay_operation(operation, %User{} = user) do
     with {:ok, op} <- Replay.new(operation) do

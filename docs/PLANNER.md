@@ -70,9 +70,9 @@ Open `planned` slots are grouped by `(date, slot_type, leftover_preference)` so
 a `cook_own` eater gets their own cook event and is never converted into a
 partner's leftover. For each group the solver either:
 
-- **cooks** — one member is the producer (recipe, cook, batch); the other members
+- **cooks**: one member is the producer (recipe, cook, batch); the other members
   become `leftover` slots pointing at it; or
-- **eats leftovers** — every member points at an earlier producer, if all
+- **eats leftovers**: every member points at an earlier producer, if all
   members accept leftovers (`leftover_preference: :eat_leftovers`) and capacity
   allows.
 
@@ -233,9 +233,9 @@ Planner.approve(plan, user)
 `Planner.approve/2` is the only surface that writes an approval. It re-reads the
 live plan and checks **both** gates explicitly:
 
-1. `WeekPlans.readiness_blockers/1` — every planned slot has a cook and a recipe,
+1. `WeekPlans.readiness_blockers/1`: every planned slot has a cook and a recipe,
    every leftover slot has a producer with a recipe, and the plan has slots;
-2. `Planner.approval_blockers/1` — the same readiness list plus every
+2. `Planner.approval_blockers/1`: the same readiness list plus every
    unacknowledged blocking waste row.
 
 On success it persists `week_plans.approved_at` and `approved_by_id` through
@@ -327,4 +327,4 @@ nutrition language.
 - The chat and its `plan.*` handlers are implemented. They call
   `Planner.approve/2` and `Planner.apply/3`; they must never set the approval
   columns directly. Chat cannot yet apply proposal slot overrides or resolve
-  waste by adding/dropping a recipe — those clarify and point at this page.
+  waste by adding/dropping a recipe, those clarify and point at this page.

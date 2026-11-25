@@ -187,7 +187,7 @@ defmodule MiseWeb.ShoppingLive do
           role="status"
           aria-live="polite"
         >
-          <span class="font-medium">Offline — changes are queued.</span>
+          <span class="font-medium">Offline. Changes are queued.</span>
           <p id="outbox-status" class="text-xs"></p>
           <ul id="outbox-pending" class="mt-1 space-y-0.5 text-xs"></ul>
         </div>

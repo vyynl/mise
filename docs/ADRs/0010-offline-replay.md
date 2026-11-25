@@ -1,7 +1,7 @@
-# ADR 0010 — Offline shopping writes: outbox replay through a typed boundary
+# ADR 0010: Offline shopping writes: outbox replay through a typed boundary
 
 **Status:** Accepted (2026-11-25)
-**Amends:** `mise-spec.md` §2 — the service-worker cache is the static shell only,
+**Amends:** `mise-spec.md` §2; the service-worker cache is the static shell only,
 not "app shell + last-known lists/recipes". Caching signed-in HTML would outlive
 logout and could show one partner's list or a nutrition-rendered summary to the
 next user of the device.

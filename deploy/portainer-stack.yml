@@ -1,4 +1,4 @@
-# Mise — single-container stack.
+# Mise: single-container stack.
 #
 # Mise does not manage TLS, DNS, tunnels or reverse proxies. Set PUBLIC_URL to
 # the origin users actually type and route traffic however you prefer. See

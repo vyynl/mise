@@ -262,8 +262,7 @@ defmodule MiseWeb.RecipesLiveTest do
     assert has_element?(view, ~s(input[name="import[ingredients][1][name]"][value="garlic"]))
 
     view
-    |> element(~s(button[phx-click="move_ingredient_down"][phx-value-index="0"]))
-    |> render_click()
+    |> render_hook("reorder_ingredient", %{"from" => 0, "to" => 1})
 
     assert has_element?(view, ~s(input[name="import[ingredients][0][name]"][value="garlic"]))
     assert has_element?(view, ~s(input[name="import[ingredients][1][name]"][value="onion"]))

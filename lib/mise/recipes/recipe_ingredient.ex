@@ -4,7 +4,7 @@ defmodule Mise.Recipes.RecipeIngredient do
 
   `raw_text` is always preserved. `ingredient_id` is the resolved catalog entry
   (a generic stub when the importer created it). Pairings are not represented
-  here — they live in `RecipeLink`, which keeps them out of core ingredients.
+  here, they live in `RecipeLink`, which keeps them out of core ingredients.
 
   ## Amount model
 

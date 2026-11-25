@@ -8,7 +8,7 @@ defmodule Mise.Router.Action do
   must still authorize the actor and re-check business state.
 
   `:result` is the typed value a commit handler returned (`{:ok, result}`). It is
-  what the surface renders — a plan proposal preview, a checked item, a waste
+  what the surface renders, a plan proposal preview, a checked item, a waste
   resolution summary. It is `nil` for a handler that returned `{:ok, nil}` and
   for a clarify/reject, which never produces an `Action`.
   """

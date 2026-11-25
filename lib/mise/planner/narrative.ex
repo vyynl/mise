@@ -2,8 +2,8 @@ defmodule Mise.Planner.Narrative do
   @moduledoc """
   Friendly per-day plan text (spec §5 stage 3).
 
-  The renderer builds deterministic facts first — whole portion counts, cooked
-  weight in grams or `"weight unknown"` — then asks the model for prose. The
+  The renderer builds deterministic facts first, whole portion counts, cooked
+  weight in grams or `"weight unknown"`, then asks the model for prose. The
   final content passes through `Mise.Nutrition.filter/2` with the viewer's flag.
   If the model fails or the filtered content is blocked, the deterministic facts
   are rendered instead. Raw model text is never returned unfiltered.

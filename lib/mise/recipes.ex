@@ -4,7 +4,7 @@ defmodule Mise.Recipes do
 
   This context is the only writer of `recipes`, `recipe_ingredients` and
   `recipe_links`. Ingredient rows are created through
-  `Mise.Ingredients.InternalApi` — never written here.
+  `Mise.Ingredients.InternalApi`, never written here.
 
   Imports are proposals until `commit_import/3` is called after user
   confirmation. Decomposition creates child recipes linked `component_of`;
@@ -163,6 +163,60 @@ defmodule Mise.Recipes do
     Repo.delete_all(
       from l in RecipeLink,
         where: l.id == ^link_id and l.from_recipe_id == ^recipe_id
+    )
+  end
+
+  @doc """
+  Reassigns a merged ingredient's recipe lines and ingredient links to the
+  target. Called by `Mise.Ingredients.Merge` inside its catalog transaction.
+  """
+  def reassign_ingredient(from_id, to_id) do
+    Repo.update_all(
+      from(ri in RecipeIngredient, where: ri.ingredient_id == ^from_id),
+      set: [ingredient_id: to_id]
+    )
+
+    reassign_ingredient_links(from_id, to_id)
+    :ok
+  end
+
+  @doc "Deletes recommendation links that point at a removed ingredient."
+  def forget_ingredient(ingredient_id) do
+    Repo.delete_all(
+      from l in RecipeLink,
+        where: l.to_type == :ingredient and l.to_id == ^ingredient_id
+    )
+
+    :ok
+  end
+
+  defp reassign_ingredient_links(from_id, to_id) do
+    from_id
+    |> ingredient_links()
+    |> Enum.each(fn link ->
+      if target_link_exists?(link, to_id) do
+        Repo.delete!(link)
+      else
+        link
+        |> Ecto.Changeset.change(to_id: to_id)
+        |> Repo.update!()
+      end
+    end)
+  end
+
+  defp ingredient_links(ingredient_id) do
+    Repo.all(
+      from l in RecipeLink,
+        where: l.to_type == :ingredient and l.to_id == ^ingredient_id
+    )
+  end
+
+  defp target_link_exists?(link, to_id) do
+    Repo.exists?(
+      from l in RecipeLink,
+        where:
+          l.from_recipe_id == ^link.from_recipe_id and l.to_type == :ingredient and
+            l.to_id == ^to_id and l.link_type == ^link.link_type
     )
   end
 

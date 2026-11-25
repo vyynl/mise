@@ -1,4 +1,4 @@
-# ADR 0002 — Planning profiles and week plans
+# ADR 0002: Planning profiles and week plans
 
 **Status:** Accepted (2026-11-18); §5 week boundary superseded by [ADR 0015](0015-active-time-sunday-weeks-and-prep-sessions.md)
 **Context:** `mise-spec.md` §3 defines an optional 1:1 `PlanningProfile` per
@@ -36,7 +36,7 @@ availability table would add joins for a query nobody makes. Variety tunables
 are the opposite: the planner filters per meal type and the UI edits three
 independent groups, so rows keep the unique constraint and defaults explicit.
 
-**Consequence:** availability cannot be filtered in SQL. Accepted — the planner
+**Consequence:** availability cannot be filtered in SQL. Accepted; the planner
 loads profiles into memory before solving.
 
 ### 3. Preference statements are versions, and approval is the only write

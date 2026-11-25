@@ -16,7 +16,7 @@ defmodule MiseWeb.ChatLive do
       with the viewer's `show_nutrition`, falling back to a neutral label.
     * The page subscribes to `planning:user:<id>`; a display-flag change clears
       model prose from the open conversation. Cards already on screen are not
-      recomposed — they are filtered at compose time, and contain catalog dish
+      recomposed, they are filtered at compose time, and contain catalog dish
       names, portions, waste counts and shopping rows only.
     * A plan preview is typed card data, never the candidate pool. Showing a
       plan does not approve it: `plan.approve` still goes through
@@ -27,7 +27,7 @@ defmodule MiseWeb.ChatLive do
 
   ## State
 
-  The conversation lives in socket assigns only — no table, no transcript on
+  The conversation lives in socket assigns only, no table, no transcript on
   disk. Messages are capped at 40 and rendered newest first. The held
   `%Mise.Planner.Proposal{}` is server-side; the client can only press *Apply*,
   which re-reads the live plan. `router_turns` keeps its content-free
@@ -162,7 +162,7 @@ defmodule MiseWeb.ChatLive do
         <:meta>
           <span class="inline-flex items-center gap-1">
             <.icon name="hero-clock" class="size-3.5" />
-            Transcripts are ephemeral — this page forgets when you leave.
+            Transcripts are ephemeral. This page forgets when you leave.
           </span>
         </:meta>
       </.page_header>
@@ -559,13 +559,13 @@ defmodule MiseWeb.ChatLive do
   defp card_message(%Result{kind: :plan_proposal, data: data} = result, show_nutrition) do
     lines =
       Enum.map(data.meals, fn meal ->
-        "#{Calendar.strftime(meal.date, "%a %d %b")} · #{meal.label} — " <>
+        "#{Calendar.strftime(meal.date, "%a %d %b")} · #{meal.label}: " <>
           "#{meal.dish || "recipe unavailable"} (#{portion_label(meal.portions)})"
       end)
 
     text =
       [
-        "Proposed plan for the week of #{Calendar.strftime(data.week_start, "%d %b")} — " <>
+        "Proposed plan for the week of #{Calendar.strftime(data.week_start, "%d %b")}: " <>
           "nothing applied yet.",
         Enum.join(lines, "\n"),
         waste_line(data),

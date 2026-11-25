@@ -1,4 +1,4 @@
-# ADR 0007 — Planner UI, persisted approval, revocation on edit
+# ADR 0007: Planner UI, persisted approval, revocation on edit
 
 **Status:** Accepted (2026-11-18)
 **Context:** `mise-spec.md` §5 requires a waste panel that blocks approval until
@@ -6,8 +6,8 @@ every perishable partial and batch surplus is fixed or explicitly
 acknowledged. ADR 0006 landed the gate (`Planner.approval_blockers/1`) but
 deliberately shipped no persisted approval, because a fake approval would have
 created a second state to migrate. The planner was also invisible: no LiveView
-exposed propose, apply, the waste panel, or the narrative. The shopping list —
-the consumer of an approved plan — could not be built honestly without an
+exposed propose, apply, the waste panel, or the narrative. The shopping list,
+the consumer of an approved plan, could not be built honestly without an
 approval state.
 
 ## Decisions

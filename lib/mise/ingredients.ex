@@ -27,6 +27,7 @@ defmodule Mise.Ingredients do
     Ingredient,
     IngredientUnitConversion,
     Matcher,
+    Merge,
     PurchaseUnits
   }
 
@@ -276,9 +277,24 @@ defmodule Mise.Ingredients do
     end
   end
 
-  def delete_ingredient(%Ingredient{} = ingredient) do
-    Repo.delete(ingredient)
-  end
+  @doc """
+  Merges `source` into `target`.
+
+  Recipe lines, shopping rows, recommendation links, aliases and unit
+  conversions move to the target; the source row is then deleted. Returns
+  `{:ok, target}` or `{:error, reason}`.
+  """
+  def merge_ingredients(%Ingredient{} = source, %Ingredient{} = target),
+    do: Merge.merge(source, target)
+
+  def merge_ingredients(_source, _target), do: {:error, :not_found}
+
+  @doc """
+  Deletes an ingredient. Recipe lines and shopping rows keep their text through
+  the foreign keys; recommendation links to the ingredient are removed.
+  """
+  def delete_ingredient(%Ingredient{} = ingredient), do: Merge.delete(ingredient)
+  def delete_ingredient(_ingredient), do: {:error, :not_found}
 
   @doc """
   Generic seed used by the recipe importer.

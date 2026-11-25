@@ -7,7 +7,7 @@ defmodule MiseWeb.PlanningLive do
 
     * **Goals are nutrition data.** The whole goals block is absent for a user
       with `show_nutrition: false`, and its fields are not read from the form
-      either — a hidden input is still an input.
+      either, a hidden input is still an input.
     * **The statement is approval-only.** Composing a draft writes nothing; the
       frozen statement appears only after the owner presses *Approve & freeze*.
 
@@ -148,7 +148,7 @@ defmodule MiseWeb.PlanningLive do
                   value={level}
                   selected={to_string(level) == to_string(@form.skill_level)}
                 >
-                  {level} — {skill_label(level)}
+                  {level} · {skill_label(level)}
                 </option>
               </select>
             </.field>
@@ -374,7 +374,7 @@ defmodule MiseWeb.PlanningLive do
         :if={@show_nutrition}
         class={@section != "assumed" && "hidden"}
         title="Assumed meals"
-        subtitle="What you typically eat when a meal is not planned — one row per meal type, every day."
+        subtitle="What you typically eat when a meal is not planned. One row per meal type, every day."
       >
         <p class="mb-4 text-sm muted">
           Breakfast, lunch and dinner count on days when that meal is skipped or
