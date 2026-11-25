@@ -2,10 +2,11 @@ defmodule MiseWeb.Plugs.RateLimit do
   @moduledoc """
   Applies `Mise.RateLimiter` to a route.
 
-  Client identity prefers `CF-Connecting-IP` (the deployment sits behind a
-  Cloudflare Tunnel) and falls back to the socket peer address. Both are
-  best-effort: rate limiting is a speed bump for the public surface, not an
-  authorization mechanism.
+  Client identity is the **socket peer address**. Forwarded headers
+  (`CF-Connecting-IP`, `X-Forwarded-For`, …) are attacker-controlled unless the
+  operator strips/replaces them, and this app does not trust them for access
+  control (ADR 0013). Behind a reverse proxy every client may share the proxy
+  address; enforce per-client limits at that proxy if that matters.
   """
 
   import Plug.Conn
@@ -42,9 +43,6 @@ defmodule MiseWeb.Plugs.RateLimit do
   end
 
   defp client_ip(conn) do
-    case get_req_header(conn, "cf-connecting-ip") do
-      [ip | _] when ip != "" -> ip
-      _ -> conn.remote_ip |> :inet.ntoa() |> to_string()
-    end
+    conn.remote_ip |> :inet.ntoa() |> to_string()
   end
 end

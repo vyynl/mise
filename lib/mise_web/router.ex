@@ -8,6 +8,7 @@ defmodule MiseWeb.Router do
     plug :put_root_layout, html: {MiseWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug MiseWeb.Plugs.TransportSecurity
     # HTML is never stored by a browser or shared cache. The service worker also
     # refuses to cache navigations; see docs/ADRs/0010-offline-replay.md.
     plug :put_no_store
@@ -16,6 +17,7 @@ defmodule MiseWeb.Router do
 
   pipeline :api do
     plug :accepts, ["json"]
+    plug :put_no_store
   end
 
   pipeline :require_authenticated do
@@ -40,6 +42,13 @@ defmodule MiseWeb.Router do
   # speed bump, not authorization.
   pipeline :public_surface do
     plug MiseWeb.Plugs.RateLimit, name: "public_surface", limit: 120, window_ms: 60_000
+  end
+
+  # Container/orchestrator probe. Unauthenticated, no household data.
+  scope "/", MiseWeb do
+    pipe_through :api
+
+    get "/health", HealthController, :show
   end
 
   scope "/", MiseWeb do

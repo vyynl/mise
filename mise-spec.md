@@ -33,7 +33,13 @@ It is also, deliberately, a **portfolio artifact**: a demonstration of macro-lev
 
 ## 2. Architecture Overview
 
-**Deployment.** Single Docker image. Runs under Portainer on TrueNAS. Exposed via Cloudflare Tunnel on the user's own domain. SQLite (fine for 4–10 concurrent users). Nightly logical backup to a mounted volume.
+**Deployment.** Single Docker image (Portainer or plain Docker). It binds HTTP on
+a configurable port; TLS, DNS, tunnels and reverse proxies are the operator's
+responsibility and are not configured by the app. `PUBLIC_URL` is the only
+externally meaningful address and drives generated links, WebAuthn origin, OAuth
+callbacks and cookie security. SQLite (fine for 4–10 concurrent users) with a
+persistent volume, a database-backed health probe, and a nightly verified
+logical backup to a mounted volume.
 
 **Stack (defaults; override permitted with justification).**
 - Elixir / Phoenix 1.7+ / LiveView
@@ -286,7 +292,7 @@ This project is a **public portfolio artifact**. Every doc is written for a huma
 **Voice & format principles.**
 - **Understandable-first.** Lead with *what it is* and *why it exists*, then *how*. A reader who stops after the first paragraph should still know what the thing does.
 - **Compact.** No padding, no restated obviousness, no marketing tone. Prefer tables, lists, and diagrams over prose walls.
-- **Human-presentable.** Assume a reader evaluating engineering judgment: clean structure, consistent terminology, correct grammar, sensible headings, no dead links, no "TODO" left in the shipped docs.
+- **Human-presentable.** Assume a reader evaluating engineering judgment: clean structure, consistent terminology, correct grammar, sensible headings, no dead links, no `TODO` left in the shipped docs.
 - **Design-decision forward.** Where a nontrivial choice was made, note it and link to an ADR. The portfolio value is in the reasoning, not just the result.
 
 **Required documents (MVP).**
@@ -299,7 +305,7 @@ This project is a **public portfolio artifact**. Every doc is written for a huma
 | `docs/API.md` | Public endpoints, especially `/r/:slug` JSON-LD contract, `/browse` behavior, auth boundaries | BWS integration and public surface are self-explanatory. |
 | `docs/PLANNER.md` | Candidate pool → solver → waste audit → narrative; tunables; failure modes | The "why" of the planner is legible to a non-author. |
 | `docs/NUTRITION_SAFETY.md` | Hard constraint, enforcement layers, test coverage | Reviewers can verify the safety claim. |
-| `docs/DEPLOYMENT.md` | Docker, Portainer, Cloudflare Tunnel, backup/restore, env vars | One reader can deploy from a clean host. |
+| `docs/DEPLOYMENT.md` | Docker, Portainer, `PUBLIC_URL`, backup/restore, env vars, operator-routed networking | One reader can deploy from a clean host. |
 | `docs/ADRs/NNNN-*.md` | One per significant decision (auth stack, SQLite, offline model, planner approach, LLM boundary, public surface) | Each ADR states context, decision, alternatives, consequences. |
 | `CONTRIBUTING.md` | Local dev setup, branch/PR conventions, test commands, doc-update expectation | A stranger can make a clean first PR. |
 | `SECURITY.md` | Threat model summary, secret-handling policy, disclosure contact | Secrets policy is explicit and matches §10. |

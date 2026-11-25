@@ -11,8 +11,9 @@ config :mise,
   ecto_repos: [Mise.Repo],
   generators: [timestamp_type: :utc_datetime]
 
-# Cookies are marked Secure in production builds (TLS terminates at the tunnel).
-config :mise, session_secure: config_env() == :prod
+# Session cookies are marked Secure when PUBLIC_URL uses HTTPS. The decision is
+# derived at runtime from the operator's public origin (Mise.PublicUrl), not by
+# build environment, so a local HTTP deployment can still sign in.
 
 # Configure the endpoint
 config :mise, MiseWeb.Endpoint,
@@ -133,6 +134,10 @@ config :mise, Oban,
     planner: 1,
     llm: 3,
     maintenance: 1
+  ],
+  # Nightly SQLite snapshot (03:00 UTC). Retention is BACKUP_RETENTION_DAYS.
+  plugins: [
+    {Oban.Plugins.Cron, crontab: [{"0 3 * * *", Mise.Backup.Worker}]}
   ],
   pruner: [max_age: {7, :day}]
 

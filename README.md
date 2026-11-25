@@ -11,9 +11,10 @@ week plans, the meal planner (pool, deterministic solver, waste audit, approval
 gate, narrative), the planner UI with persisted approval, the shopping list, the
 nutrition-safety filter, the LLM boundary, the router/action pipeline with its
 production typed handlers, the chat surface, and the installable PWA with an
-offline shopping outbox are implemented. Deployment hardening is next (see
-[`mise-spec.md`](mise-spec.md) §7 for the phase plan and
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what exists today).
+offline shopping outbox are implemented. The deployment set — single container,
+`PUBLIC_URL`, health probe, nightly backups, Portainer stack, and security/user
+docs — is included. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for running
+it and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it fits together.
 
 ## Stack
 
@@ -27,7 +28,7 @@ offline shopping outbox are implemented. Deployment hardening is next (see
 | Offline | Service worker (static shell only) + IndexedDB outbox |
 | HTTP client | Req |
 | Scraping | Floki |
-| Deployment | Single Docker image, persistent `/data` volume |
+| Deployment | Single Docker image, persistent `/data` volume, operator-routed networking |
 
 Auth is plain Ecto, not Ash or Pow; the reasoning and dependency evidence are
 in [`docs/ADRs/0001-auth-stack.md`](docs/ADRs/0001-auth-stack.md).
@@ -62,16 +63,29 @@ Credo, and secret scanning.
 ```bash
 docker build -t mise .
 
-docker run --rm -p 4000:4000 \
-  -e SECRET_KEY_BASE="$(mix phx.gen.secret)" \
-  -e PHX_HOST=localhost \
-  -e WEBAUTHN_ORIGIN=http://localhost:4000 \
+docker volume create mise_data
+
+docker run -d --name mise \
+  -p 127.0.0.1:4000:4000 \
+  -e PUBLIC_URL=http://localhost:4000 \
+  -e SECRET_KEY_BASE="$(openssl rand -hex 32)" \
+  -e DATABASE_PATH=/data/mise.db \
   -v mise_data:/data \
   mise
+
+curl -fsS http://127.0.0.1:4000/health
+
+docker exec -e MISE_ADMIN_EMAIL=you@example.com \
+  -e MISE_ADMIN_NAME="Your Name" mise /app/bin/create-admin
 ```
 
-WebAuthn binds credentials to `WEBAUTHN_ORIGIN` (default
-`https://$PHX_HOST`); a mismatch makes every passkey ceremony fail.
+`PUBLIC_URL` is the only address Mise needs: it drives links, the WebAuthn
+origin, OAuth callbacks and the `Secure` cookie flag. The app does not manage
+TLS, DNS, tunnels or reverse proxies; set `PUBLIC_URL` to the origin users type
+and route traffic however you prefer. See
+[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for Portainer, backups/restore, and
+local-only operation. Passkeys require HTTPS or `http://localhost`; plain HTTP on
+a LAN can use TOTP.
 
 ## Design at a glance
 
@@ -99,9 +113,10 @@ lib/mise/          domain contexts (Accounts, Ingredients, Recipes, Planning, We
 lib/mise_web/      Phoenix endpoint, router, LiveViews, components
 priv/repo/         Ecto migrations and seeds
 assets/            esbuild + Tailwind sources
-rel/               release overlays (server, migrate)
+deploy/            Portainer stack (no proxy/tunnel configuration)
+rel/               release overlays (server, migrate, backup, restore, admin)
 config/            compile-time and runtime configuration
-docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, PLANNER, ADRs
+docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, PLANNER, DEPLOYMENT, ADRs
 ```
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — context map and data flow.
@@ -109,6 +124,10 @@ docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, PLANNER, ADR
 - [`docs/API.md`](docs/API.md) — public JSON-LD contract and auth boundaries.
 - [`docs/NUTRITION_SAFETY.md`](docs/NUTRITION_SAFETY.md) — enforcement layers and the golden-path suite.
 - [`docs/PLANNER.md`](docs/PLANNER.md) — pool, solver, portion/batch math, waste gate, narrative.
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — one container, `PUBLIC_URL`, backups, restore, upgrades.
+- [`SECURITY.md`](SECURITY.md) — threat model, secret handling and disclosure.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — setup, gate, and documentation expectations.
 - [`docs/ADRs/`](docs/ADRs/) — design decisions: auth stack, planning profiles,
   LLM boundary, nutrition safety, router/actions, meal planner, planner
-  approval, shopping list, chat surface, offline replay.
+  approval, shopping list, chat surface, offline replay, SQLite, the public
+  surface, and deployment.

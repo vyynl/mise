@@ -4,8 +4,9 @@
 meal planner (pool, solver, waste audit, approval gate, narrative), the planner
 UI with persisted approval, the shopping list with live co-edit and offline
 outbox replay, the nutrition-safety filter, the LLM boundary, the router/action
-pipeline, its production typed handlers, the chat surface and the PWA shell are
-implemented. Deployment hardening remains (see `mise-spec.md` §7).
+pipeline, its production typed handlers, the chat surface, and the PWA shell are
+implemented and deployed as a single container. Deployment, security and
+contributor docs ship with it (see `mise-spec.md` §7).
 
 Mise is a Phoenix 1.8 / LiveView / Ecto / SQLite application. Domain code is
 split into contexts that own their tables; cross-context writes go through
@@ -26,6 +27,9 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
 | `Mise.Router.Handlers` | — | Production commit handlers for `plan.*` and `shopping.*`; no tables, no SQL |
 | `Mise.Nutrition` | — | Cross-cutting nutrition filter; no tables |
+| `Mise.Backup` | — | WAL-safe snapshots, retention and offline restore (SQLite file) |
+| `Mise.PublicUrl` | — | Validates `PUBLIC_URL`; derives endpoint, WebAuthn, OAuth and cookie settings |
+| `Mise.Admin` | — | First-admin provisioning through `Accounts` |
 | `Mise` (web) | — | Controllers, LiveViews, plugs; no direct table writes |
 
 `Mise.Repo` is shared infrastructure, not a boundary. A context must not query
@@ -61,6 +65,45 @@ browser ── passkey assertion ──▶ PasskeyLoginController ──▶ wax_
 
 See [`ADRs/0001-auth-stack.md`](ADRs/0001-auth-stack.md) for why this is not
 Ash or Pow.
+
+## Deployment and configuration
+
+```
+operator traffic (proxy, tunnel, LAN, localhost)
+        │  HTTP :PORT
+        ▼
+single container ── /data/mise.db (SQLite WAL)
+        │            /data/backups/mise-*.db (03:00 UTC, VACUUM INTO)
+        ├── GET /health ── PRAGMA quick_check
+        └── PUBLIC_URL ── endpoint URLs, WebAuthn origin,
+                          OAuth callbacks, Secure cookie flag
+```
+
+- **One public origin.** `Mise.PublicUrl` validates `PUBLIC_URL` as a bare
+  http(s) origin and derives everything that needs an absolute address:
+  schema.org JSON-LD `url`, admin setup links, WebAuthn (RP ID `:auto`), OAuth
+  redirect URIs and the session cookie's `Secure` flag. It is required in a
+  release and defaults to `http://localhost:4000` in dev/test.
+- **No networking in the app.** Mise binds HTTP; it does not terminate TLS,
+  redirect to HTTPS, manage DNS/tunnels, or trust forwarded headers for URLs,
+  access control or rate limiting. It sends HSTS when `PUBLIC_URL` is `https://`.
+  TLS termination and redirects belong to the operator's stack. `force_ssl` was
+  deliberately removed so a local/LAN HTTP deployment signs in correctly
+  (ADR 0013).
+- **Runtime cookie security.** `MiseWeb.Plugs.Session` sets `Secure` from the
+  `PUBLIC_URL` scheme per request, so `https://…` is secure and `http://…` works
+  locally without a rebuild.
+- **Health and migrations.** `GET /health` checks the database and exposes no
+  data; the image and Portainer stack use it. Migrations run when a release
+  starts.
+- **Backups.** A nightly Oban job writes a verified `VACUUM INTO` snapshot with
+  mode `0600`, prunes by `BACKUP_RETENTION_DAYS`, and leaves off-volume copies to
+  the operator. Restore is offline and removes stale `-wal`/`-shm` (ADR 0013).
+- **First admin.** `bin/create-admin` (release) or `mix mise.admin` (checkout)
+  provisions the account and prints a `PUBLIC_URL`-based setup link.
+
+See [`DEPLOYMENT.md`](DEPLOYMENT.md) and
+[`ADRs/0013-deployment.md`](ADRs/0013-deployment.md).
 
 ## Ingredient ingestion
 
@@ -504,23 +547,36 @@ service worker ── static shell + /assets/* (stale-while-revalidate)
   *Bought* until the server reload after replay.
 - Checked plan-generated items are preserved across unapproval and reapproval as
   purchase history. There is no "clear bought items" action yet.
-- `Secure` cookies are set in production builds; a plain-HTTP deployment on a
-  non-localhost host will not retain sessions. The supported deployment is the
-  Cloudflare Tunnel over HTTPS.
-- TOTP secrets are stored unencrypted; database access is already game-over, but
-  at-rest encryption is a possible hardening step.
+- `Secure` cookies follow `PUBLIC_URL`: `https://…` sets them, `http://…` does
+  not. The app sends HSTS for an `https://` origin but does not redirect
+  HTTP→HTTPS; add the redirect at the proxy. A mismatched `PUBLIC_URL` shows up
+  as wrong links or failed passkeys, not a silent fallback.
+- TLS, DNS, tunnels and reverse proxies are outside the image. `docs/DEPLOYMENT.md`
+  describes only the container, volume, `PUBLIC_URL` and health contract.
+- SQLite is single-node (ADR 0011). There is no replication: nightly snapshots
+  plus the operator's off-volume copies are the recovery story. Restore is
+  offline.
+- Backups contain the full database and are unencrypted; they rely on volume
+  permissions and the operator's storage controls.
+- `/health` checks the database only. It does not prove the LLM provider, OAuth
+  providers or a reverse proxy are reachable.
+- TOTP secrets and session hashes are stored unencrypted; database access is
+  already game-over, but at-rest encryption is a possible hardening step.
 
 ## Background work
 
 Oban runs with the SQLite-compatible Lite engine. Recipe fetching happens
 synchronously in the import LiveView today; moving it to the `recipes` queue is
-a follow-up when imports become long-running. Queues (`default`, `recipes`,
-`planner`, `llm`, `maintenance`) are already configured.
+a follow-up when imports become long-running. The `maintenance` queue runs the
+nightly backup. Queues (`default`, `recipes`, `planner`, `llm`, `maintenance`)
+are configured.
 
 ## What is not built yet
 
-Deployment hardening and the remaining §9 docs (DEPLOYMENT, CONTRIBUTING,
-SECURITY) plus ADRs for SQLite and the public surface. The PWA shell, offline
-outbox and its replay boundary are implemented (ADR 0010). The chat surface and
-its production handlers are implemented for `plan.*` and `shopping.*`; other
-chat intents still clarify until their owning context adds a handler and tests.
+The MVP is complete: every §7 item, including the deployment set, has an
+implementation, tests and docs. Explicitly deferred Phase 2 work: push
+notifications, smart-scale integration, full CRDT offline sync, multi-household
+or friend sharing beyond public recipe pages, and an MIP-based planner solver.
+Camera barcode scanning and recipe photo import are not built. Chat intents
+without a production handler still clarify until their owning context adds one
+and tests it.

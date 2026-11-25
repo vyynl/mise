@@ -3,7 +3,7 @@
 **Status:** Accepted (2026-11-18)
 **Context:** `mise-spec.md` §2 lists `ash_authentication` *or* Pow + `wax` as
 defaults, and explicitly allows an override with justification. The baseline is
-Phoenix 1.8.16 / LiveView / Ecto / SQLite with no Ash resources.
+Phoenix 1.8.17 / LiveView / Ecto / SQLite with no Ash resources.
 
 ## Requirements
 
@@ -47,7 +47,7 @@ for OAuth logins and the recovery sign-in path (`email + code`).
 ### Pow + `wax`
 
 - Pow 1.0.39 (and `main` as of this writing) declares
-  `{:phoenix, ">= 1.3.0 and < 1.8.0"}`. The baseline is Phoenix 1.8.16, so Pow
+  `{:phoenix, ">= 1.3.0 and < 1.8.0"}`. The baseline is Phoenix 1.8.17, so Pow
   cannot be installed without downgrading Phoenix — a worse trade than writing
   the small session layer.
 - Pow's value is its password/registration controllers, which the spec
@@ -61,11 +61,12 @@ for OAuth logins and the recovery sign-in path (`email + code`).
 - No new framework; the domain stays plain Ecto. Auth is auditable in
   `lib/mise/accounts.ex` and `lib/mise/accounts/webauthn.ex`.
 - Sessions are opaque 256-bit tokens stored as SHA-256 hashes; the cookie is
-  signed, `SameSite=Lax`, `Secure` in production, with a 60-day lifetime.
-  Login renews the session id; logout deletes the hash server-side.
-- The WebAuthn origin and RP ID come from `WEBAUTHN_ORIGIN` /
-  `WEBAUTHN_RP_ID` (defaults derived from `PHX_HOST`). They must match the
-  public URL or every ceremony fails.
+  signed, `SameSite=Lax`, `Secure` when `PUBLIC_URL` is HTTPS, with a 60-day
+  lifetime. Login renews the session id; logout deletes the hash server-side.
+- The WebAuthn origin is `PUBLIC_URL` and the RP ID is derived from it
+  (`:auto`). They must match the browser origin or every ceremony fails; see
+  [ADR 0013](0013-deployment.md).
+- OAuth redirect URIs also derive from `PUBLIC_URL` (`/auth/<provider>/callback`).
 - TOTP secrets are stored as raw bytes in the database. A database dump
   therefore contains the second factor; access to the database is already
   game-over, but at-rest encryption is a follow-up if the threat model changes.

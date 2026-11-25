@@ -20,7 +20,35 @@ if System.get_env("PHX_SERVER") do
   config :mise, MiseWeb.Endpoint, server: true
 end
 
-config :mise, MiseWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4000"))]
+# The only externally meaningful address. Mise does not manage TLS, DNS,
+# tunnels or reverse proxies; PUBLIC_URL tells it what URL to generate and
+# whether cookies must be Secure. See docs/DEPLOYMENT.md and ADR 0013.
+public_url =
+  case System.get_env("PUBLIC_URL") do
+    nil ->
+      if config_env() == :prod do
+        raise """
+        environment variable PUBLIC_URL is missing.
+
+        Set it to the address users type, for example:
+            PUBLIC_URL=https://mise.example.com
+            PUBLIC_URL=http://localhost:4000
+        """
+      else
+        "http://localhost:4000"
+      end
+
+    value ->
+      value
+  end
+
+public = Mise.PublicUrl.parse!(public_url)
+
+config :mise, :public_url, public
+
+config :mise, MiseWeb.Endpoint,
+  url: Mise.PublicUrl.endpoint_options(public),
+  http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
 if config_env() != :test do
   config :mise, :barcode,
@@ -44,7 +72,7 @@ end
 
 if config_env() != :prod do
   config :wax_,
-    origin: System.get_env("WEBAUTHN_ORIGIN") || "http://localhost:4000",
+    origin: public.url,
     rp_id: :auto,
     user_verification: "required"
 
@@ -52,12 +80,12 @@ if config_env() != :prod do
     github: [
       client_id: System.get_env("GITHUB_CLIENT_ID"),
       client_secret: System.get_env("GITHUB_CLIENT_SECRET"),
-      redirect_uri: "http://localhost:4000/auth/github/callback"
+      redirect_uri: Mise.PublicUrl.oauth_redirect(public, "github")
     ],
     google: [
       client_id: System.get_env("GOOGLE_CLIENT_ID"),
       client_secret: System.get_env("GOOGLE_CLIENT_SECRET"),
-      redirect_uri: "http://localhost:4000/auth/google/callback"
+      redirect_uri: Mise.PublicUrl.oauth_redirect(public, "google")
     ]
 end
 
@@ -87,15 +115,13 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
-  host = System.get_env("PHX_HOST") || "example.com"
-
   config :mise, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
-  # WebAuthn binds credentials to the public origin. Cloudflare Tunnel terminates
-  # TLS, so the app's canonical origin is https://PHX_HOST unless overridden.
+  # WebAuthn binds credentials to the public origin; OAuth callbacks must be
+  # registered at the same origin. Both derive from PUBLIC_URL.
   config :wax_,
-    origin: System.get_env("WEBAUTHN_ORIGIN") || "https://#{host}",
-    rp_id: System.get_env("WEBAUTHN_RP_ID") || :auto,
+    origin: public.url,
+    rp_id: :auto,
     user_verification: "required"
 
   # Optional OAuth providers. Unconfigured providers are hidden in the UI.
@@ -103,56 +129,26 @@ if config_env() == :prod do
     github: [
       client_id: System.get_env("GITHUB_CLIENT_ID"),
       client_secret: System.get_env("GITHUB_CLIENT_SECRET"),
-      redirect_uri: "https://#{host}/auth/github/callback"
+      redirect_uri: Mise.PublicUrl.oauth_redirect(public, "github")
     ],
     google: [
       client_id: System.get_env("GOOGLE_CLIENT_ID"),
       client_secret: System.get_env("GOOGLE_CLIENT_SECRET"),
-      redirect_uri: "https://#{host}/auth/google/callback"
+      redirect_uri: Mise.PublicUrl.oauth_redirect(public, "google")
     ]
 
   config :mise, MiseWeb.Endpoint,
-    url: [host: host, port: 443, scheme: "https"],
     http: [
-      # Enable IPv6 and bind on all interfaces.
-      # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
-      # See the documentation on https://bandit.hexdocs.pm/Bandit.html#t:options/0
-      # for details about using IPv6 vs IPv4 and loopback vs public addresses.
-      ip: {0, 0, 0, 0, 0, 0, 0, 0}
+      # Bind on all IPv4 interfaces inside the container. Routing, TLS and
+      # exposure are the operator's concern; see docs/DEPLOYMENT.md. IPv4-only
+      # avoids a boot failure on hosts with IPv6 disabled.
+      ip: {0, 0, 0, 0}
     ],
     secret_key_base: secret_key_base
 
-  # ## SSL Support
-  #
-  # To get SSL working, you will need to add the `https` key
-  # to your endpoint configuration:
-  #
-  #     config :mise, MiseWeb.Endpoint,
-  #       https: [
-  #         ...,
-  #         port: 443,
-  #         cipher_suite: :strong,
-  #         keyfile: System.get_env("SOME_APP_SSL_KEY_PATH"),
-  #         certfile: System.get_env("SOME_APP_SSL_CERT_PATH")
-  #       ]
-  #
-  # The `cipher_suite` is set to `:strong` to support only the
-  # latest and more secure SSL ciphers. This means old browsers
-  # and clients may not be supported. You can set it to
-  # `:compatible` for wider support.
-  #
-  # `:keyfile` and `:certfile` expect an absolute path to the key
-  # and cert in disk or a relative path inside priv, for example
-  # "priv/ssl/server.key". For all supported SSL configuration
-  # options, see https://plug.hexdocs.pm/Plug.SSL.html#configure/1
-  #
-  # We also recommend setting `force_ssl` in your config/prod.exs,
-  # ensuring no data is ever sent via http, always redirecting to https:
-  #
-  #     config :mise, MiseWeb.Endpoint,
-  #       force_ssl: [hsts: true]
-  #
-  # Check `Plug.SSL` for all available options in `force_ssl`.
+  # TLS is terminated by the operator's reverse proxy (or not at all for a
+  # local-only run). Mise sends HSTS when PUBLIC_URL is https; it does not
+  # redirect HTTP to HTTPS.
 
   # ## Configuring the mailer
   #

@@ -52,10 +52,11 @@ jobs:
       - run: mix format --check-formatted
       - run: mix compile --warnings-as-errors
       - run: mix credo --strict
+      - run: mix mise.docs_check
       - run: mix test
 
   docker:
-    name: Docker build
+    name: Docker build and smoke test
     runs-on: ubuntu-latest
     needs: quality
     steps:
@@ -63,3 +64,65 @@ jobs:
 
       - name: Build image
         run: docker build -t mise:ci .
+
+      - name: Start container
+        run: |
+          docker volume create mise_ci_data
+          docker run -d --name mise-ci -p 4000:4000 \
+            -v mise_ci_data:/data \
+            -e PUBLIC_URL=http://localhost:4000 \
+            -e SECRET_KEY_BASE="$(openssl rand -hex 32)" \
+            -e DATABASE_PATH=/data/mise.db \
+            mise:ci
+
+      - name: Wait for /health
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4000/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "health check did not pass" >&2
+          exit 1
+
+      - name: Exercise admin, backup and restore
+        run: |
+          docker exec \
+            -e MISE_ADMIN_EMAIL=ci@example.com \
+            -e MISE_ADMIN_NAME=CI \
+            mise-ci /app/bin/create-admin
+
+          docker exec mise-ci /app/bin/backup
+          snapshot=$(docker exec mise-ci sh -c 'ls /data/backups/mise-*.db | head -n1')
+          test -n "$snapshot"
+
+          docker stop mise-ci
+          docker run --rm -v mise_ci_data:/data \
+            -e PUBLIC_URL=http://localhost:4000 \
+            -e SECRET_KEY_BASE="$(openssl rand -hex 32)" \
+            -e DATABASE_PATH=/data/mise.db \
+            -e MISE_RESTORE_SOURCE="$snapshot" \
+            mise:ci /app/bin/restore
+          docker start mise-ci
+
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4000/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "health check did not pass after restore" >&2
+          exit 1
+
+      - name: Container logs
+        if: always()
+        run: docker logs mise-ci || true
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f mise-ci || true
+
+      - name: Remove volume
+        if: always()
+        run: docker volume rm mise_ci_data || true

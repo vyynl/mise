@@ -170,17 +170,36 @@ defmodule MiseWeb.AuthControllerTest do
   end
 
   describe "rate limiting" do
-    test "blocks repeated login attempts from one client", %{conn: _conn} do
+    test "blocks repeated login attempts from one peer", %{conn: _conn} do
       Application.put_env(:mise, :rate_limit_enabled, true)
       on_exit(fn -> Application.put_env(:mise, :rate_limit_enabled, false) end)
 
-      ip = "203.0.113.#{:rand.uniform(200)}"
+      peer = {203, 0, 113, 42}
       params = %{email: "nobody@example.com", code: "000000"}
 
       statuses =
         Enum.map(1..25, fn _attempt ->
           build_conn()
-          |> put_req_header("cf-connecting-ip", ip)
+          |> Map.put(:remote_ip, peer)
+          |> post(~p"/login", params)
+          |> Map.fetch!(:status)
+        end)
+
+      assert 429 in statuses
+    end
+
+    test "does not split the bucket on a forged forwarding header", %{conn: _conn} do
+      Application.put_env(:mise, :rate_limit_enabled, true)
+      on_exit(fn -> Application.put_env(:mise, :rate_limit_enabled, false) end)
+
+      peer = {203, 0, 113, 43}
+      params = %{email: "nobody@example.com", code: "000000"}
+
+      statuses =
+        Enum.map(1..25, fn attempt ->
+          build_conn()
+          |> Map.put(:remote_ip, peer)
+          |> put_req_header("cf-connecting-ip", "198.51.100.#{attempt}")
           |> post(~p"/login", params)
           |> Map.fetch!(:status)
         end)

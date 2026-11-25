@@ -9,7 +9,8 @@ defmodule Mix.Tasks.Mise.Admin do
 
   Mise has no self-registration, so this task (or `MISE_ADMIN_EMAIL` during
   `mix ecto.setup`) is how the first account is provisioned. The printed link
-  is single-use and expires after 24 hours.
+  is single-use and expires after 24 hours. In a container release use
+  `bin/create-admin` instead.
   """
 
   use Mix.Task
@@ -28,34 +29,19 @@ defmodule Mix.Tasks.Mise.Admin do
     email = opts[:email] || Mix.raise("--email is required")
     name = opts[:name] || "Administrator"
 
-    alias Mise.Accounts
+    case Mise.Admin.provision(email, name) do
+      {:ok, %{user: user, url: url}} ->
+        Mix.shell().info("""
+        Administrator: #{user.email}
+        One-time setup link (expires in 24 hours):
+            #{url}
+        """)
 
-    user =
-      case Accounts.get_user_by_email(email) do
-        nil ->
-          case Accounts.create_user(%{
-                 email: email,
-                 display_name: name,
-                 role: "admin",
-                 show_nutrition: false
-               }) do
-            {:ok, user} ->
-              user
+      {:error, :email_required} ->
+        Mix.raise("--email is required")
 
-            {:error, changeset} ->
-              Mix.raise("Could not create administrator: #{inspect(changeset.errors)}")
-          end
-
-        user ->
-          user
-      end
-
-    {:ok, token} = Accounts.create_setup_token(user)
-
-    Mix.shell().info("""
-    Administrator: #{user.email}
-    One-time setup link (expires in 24 hours):
-        #{MiseWeb.Endpoint.url()}/setup/#{token}
-    """)
+      {:error, %Ecto.Changeset{} = changeset} ->
+        Mix.raise("Could not create administrator: #{inspect(changeset.errors)}")
+    end
   end
 end

@@ -2,7 +2,21 @@
 
 Mise's public surface is read-only and unauthenticated by design. Everything
 else requires a session. There is no token API and no write endpoint for
-unauthenticated clients.
+unauthenticated clients. See [`DEPLOYMENT.md`](DEPLOYMENT.md) for how the
+container is exposed.
+
+## Health — `GET /health`
+
+Unauthenticated probe for the container and orchestrator. It runs SQLite's
+`PRAGMA quick_check` and returns no household data:
+
+```json
+{"status": "ok"}
+```
+
+`200` when the database is reachable; `503` with `{"status":"unavailable"}`
+otherwise. Responses are `Cache-Control: no-store`. The Docker image and the
+Portainer stack use this endpoint.
 
 ## Public recipe page — `GET /r/:slug`
 
@@ -10,7 +24,7 @@ Returns HTML containing schema.org `Recipe` JSON-LD plus a human-readable page.
 Every recipe has a URL, whether or not it is listed in `/browse`.
 
 **Access:** unauthenticated, GET only. Rate limited to 120 requests/minute per
-client (`CF-Connecting-IP`, falling back to the peer address). Writes to this
+client by socket peer address. Forwarded headers are not trusted. Writes to this
 URL return 404; no cookie or header changes that.
 
 ### JSON-LD contract

@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+if [ -z "${MISE_RESTORE_SOURCE:-}" ]; then
+  echo "usage: MISE_RESTORE_SOURCE=/data/backups/mise-....db $0" >&2
+  exit 64
+fi
+
+cd -P -- "$(dirname -- "$0")"
+exec ./mise eval 'Mise.Release.restore(System.get_env("MISE_RESTORE_SOURCE"))'

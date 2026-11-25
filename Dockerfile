@@ -77,7 +77,7 @@ RUN mix release
 FROM ${RUNNER_IMAGE} AS final
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates \
+  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
 
 # Set the locale
@@ -97,6 +97,7 @@ RUN mkdir -p /data && chown nobody /data
 # set runner ENV
 ENV MIX_ENV="prod"
 ENV DATABASE_PATH="/data/mise.db"
+ENV BACKUP_PATH="/data/backups"
 
 EXPOSE 4000
 
@@ -104,6 +105,11 @@ EXPOSE 4000
 COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/mise ./
 
 USER nobody
+
+# The container is healthy when the app answers its own probe. TLS, DNS and
+# routing are outside this image (docs/DEPLOYMENT.md).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT:-4000}/health" || exit 1
 
 # If using an environment that doesn't automatically reap zombie processes, it is
 # advised to add an init process such as tini via `apt-get install`

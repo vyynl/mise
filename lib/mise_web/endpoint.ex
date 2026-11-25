@@ -9,8 +9,7 @@ defmodule MiseWeb.Endpoint do
     key: "_mise_key",
     signing_salt: "q7gXq7rw",
     same_site: "Lax",
-    max_age: 60 * 24 * 60 * 60,
-    secure: Application.compile_env(:mise, :session_secure, false)
+    max_age: 60 * 24 * 60 * 60
   ]
 
   socket "/live", Phoenix.LiveView.Socket,
@@ -52,6 +51,6 @@ defmodule MiseWeb.Endpoint do
 
   plug Plug.MethodOverride
   plug Plug.Head
-  plug Plug.Session, @session_options
+  plug MiseWeb.Plugs.Session, @session_options
   plug MiseWeb.Router
 end
