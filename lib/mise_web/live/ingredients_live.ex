@@ -22,6 +22,10 @@ defmodule MiseWeb.IngredientsLive do
       |> assign(:page_title, "Ingredients")
       |> assign(:query, "")
       |> assign(:category, "")
+      |> assign(:filter_unit, nil)
+      |> assign(:filter_waste, nil)
+      |> assign(:filter_source, nil)
+      |> assign(:unit_options, [])
       |> assign(:editing, nil)
       |> assign(:editor_open, false)
       |> assign(:editor_nonce, 0)
@@ -68,6 +72,49 @@ defmodule MiseWeb.IngredientsLive do
       |> load()
 
     {:noreply, socket}
+  end
+
+  def handle_event("filter_changed", %{"filter" => params}, socket) do
+    socket =
+      socket
+      |> maybe_assign_filter(:filter_unit, params["unit"])
+      |> maybe_assign_filter(:filter_waste, params["waste"])
+      |> maybe_assign_filter(:filter_source, params["source"])
+      |> load()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_filters", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:filter_unit, nil)
+     |> assign(:filter_waste, nil)
+     |> assign(:filter_source, nil)
+     |> load()}
+  end
+
+  def handle_event("review_pending", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} ->
+        case Ingredients.list_pending_review() do
+          [] ->
+            {:noreply, put_flash(socket, :info, "No ingredients need review right now.")}
+
+          [first | _] ->
+            {:noreply,
+             socket
+             |> assign(:filter_source, "pending")
+             |> assign(:editing, first)
+             |> assign(:editor_open, true)
+             |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
+             |> assign(:form_errors, [])
+             |> load()}
+        end
+
+      {:error, _reason} ->
+        unauthenticated(socket)
+    end
   end
 
   def handle_event("create", %{"ingredient" => params}, socket) do
@@ -286,10 +333,16 @@ defmodule MiseWeb.IngredientsLive do
 
       <section
         :if={@pending_count > 0}
-        class="mt-4 rounded-field border border-warning/50 bg-warning/10 p-3 text-sm"
+        class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-field border border-warning/50 bg-warning/10 p-3 text-sm"
       >
-        <span class="font-semibold">{@pending_count}</span>
-        ingredient(s) were generic-seeded by recipe imports and need review.
+        <p>
+          <span class="font-semibold">{@pending_count}</span>
+          {if @pending_count == 1, do: "ingredient needs", else: "ingredients need"} review.
+          They were generic-seeded by recipe imports. Add purchase details or scan the package.
+        </p>
+        <button type="button" class="btn btn-warning btn-sm" phx-click="review_pending">
+          <.icon name="hero-clipboard-document-check" class="size-4" /> Review now
+        </button>
       </section>
 
       <.section_card class="mt-4">
@@ -333,16 +386,83 @@ defmodule MiseWeb.IngredientsLive do
 
       <.section_card class="mt-4">
         <div class="table-wrap">
+          <div
+            :if={@filter_unit || @filter_waste || @filter_source}
+            class="mb-2 flex flex-wrap items-center gap-2 text-xs"
+          >
+            <span class="eyebrow">Active filters</span>
+            <.badge :if={@filter_unit} tone={:muted}>unit: {@filter_unit}</.badge>
+            <.badge :if={@filter_waste} tone={:muted}>waste: {@filter_waste}</.badge>
+            <.badge :if={@filter_source} tone={:muted}>
+              source: {source_label_filter(@filter_source)}
+            </.badge>
+            <button type="button" class="btn btn-ghost btn-xs" phx-click="clear_filters">
+              Clear
+            </button>
+          </div>
           <table class="table table-sm">
             <caption class="sr-only">Ingredient catalog</caption>
             <thead>
               <tr>
                 <th scope="col">Ingredient</th>
                 <th scope="col">Category</th>
-                <th scope="col">Purchase unit</th>
+                <th scope="col" class="min-w-40">
+                  <span class="block">Purchase unit</span>
+                  <select
+                    name="filter[unit]"
+                    phx-change="filter_changed"
+                    class="select select-ghost select-xs mt-1 w-full"
+                    aria-label="Filter by purchase unit"
+                  >
+                    <option value="" selected={is_nil(@filter_unit)}>All</option>
+                    <option value="missing" selected={@filter_unit == "missing"}>
+                      Missing (null)
+                    </option>
+                    <option value="set" selected={@filter_unit == "set"}>Has unit</option>
+                    <option
+                      :for={unit <- @unit_options}
+                      value={unit}
+                      selected={@filter_unit == unit}
+                    >
+                      {unit}
+                    </option>
+                  </select>
+                </th>
                 <th scope="col">Grams / unit</th>
-                <th scope="col">Waste</th>
+                <th scope="col" class="min-w-32">
+                  <span class="block">Waste</span>
+                  <select
+                    name="filter[waste]"
+                    phx-change="filter_changed"
+                    class="select select-ghost select-xs mt-1 w-full"
+                    aria-label="Filter by waste tracking"
+                  >
+                    <option value="" selected={is_nil(@filter_waste)}>All</option>
+                    <option value="tracked" selected={@filter_waste == "tracked"}>Tracked</option>
+                    <option value="staple" selected={@filter_waste == "staple"}>Staple</option>
+                  </select>
+                </th>
                 <th scope="col">Nutrition</th>
+                <th scope="col" class="min-w-36">
+                  <span class="block">Source</span>
+                  <select
+                    name="filter[source]"
+                    phx-change="filter_changed"
+                    class="select select-ghost select-xs mt-1 w-full"
+                    aria-label="Filter by ingredient source"
+                  >
+                    <option value="" selected={is_nil(@filter_source)}>All</option>
+                    <option value="pending" selected={@filter_source == "pending"}>
+                      Needs review
+                    </option>
+                    <option value="manual" selected={@filter_source == "manual"}>Manual</option>
+                    <option value="usda" selected={@filter_source == "usda"}>USDA</option>
+                    <option value="off" selected={@filter_source == "off"}>Open Food Facts</option>
+                    <option value="manual_over_off" selected={@filter_source == "manual_over_off"}>
+                      Manual (from OFF)
+                    </option>
+                  </select>
+                </th>
                 <th scope="col"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
@@ -485,6 +605,19 @@ defmodule MiseWeb.IngredientsLive do
         >
           {message}
         </p>
+
+        <div
+          :if={@editing && @editing.source == :generic_pending_review}
+          class="mb-4 space-y-2 rounded-field border border-warning/40 bg-warning/10 p-3 text-sm"
+        >
+          <p>
+            This ingredient came from a recipe import. Confirm its category, purchase unit and
+            grams per unit, or scan the package barcode to start from the label.
+          </p>
+          <.link navigate={~p"/ingredients/scan"} class="btn btn-outline btn-sm">
+            <.icon name="hero-camera" class="size-4" /> Scan barcode
+          </.link>
+        </div>
 
         <form
           id="ingredient-form"
@@ -653,6 +786,9 @@ defmodule MiseWeb.IngredientsLive do
       </span>
     </label>
     <%= if @show_nutrition do %>
+      <p class="text-xs opacity-60 sm:col-span-2">
+        Nutrition is stored per 100 g. The purchase-unit grams above scale a recipe amount.
+      </p>
       <label class="form-control">
         <span class="label-text">kcal / 100g</span>
         <input
@@ -709,14 +845,73 @@ defmodule MiseWeb.IngredientsLive do
     {:noreply, put_flash(socket, :error, "Sign in to continue.")}
   end
 
+  defp maybe_assign_filter(socket, key, value) do
+    if is_nil(value) do
+      socket
+    else
+      assign(socket, key, blank_to_nil(value))
+    end
+  end
+
   defp load(socket) do
     ingredients =
       Ingredients.list_ingredients(query: socket.assigns.query, category: socket.assigns.category)
+      |> filter_rows(
+        socket.assigns.filter_unit,
+        socket.assigns.filter_waste,
+        socket.assigns.filter_source
+      )
+
+    unit_options =
+      Ingredients.list_ingredients()
+      |> Enum.map(& &1.default_unit)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+      |> Enum.sort()
 
     socket
     |> assign(:ingredients, ingredients)
+    |> assign(:unit_options, unit_options)
     |> assign(:pending_count, length(Ingredients.list_pending_review()))
   end
+
+  defp filter_rows(ingredients, unit, waste, source) do
+    ingredients
+    |> filter_unit(unit)
+    |> filter_waste(waste)
+    |> filter_source(source)
+  end
+
+  defp filter_unit(ingredients, nil), do: ingredients
+  defp filter_unit(ingredients, ""), do: ingredients
+  defp filter_unit(ingredients, "missing"), do: Enum.filter(ingredients, &is_nil(&1.default_unit))
+
+  defp filter_unit(ingredients, "set"),
+    do: Enum.filter(ingredients, &(not is_nil(&1.default_unit)))
+
+  defp filter_unit(ingredients, unit),
+    do: Enum.filter(ingredients, &(&1.default_unit == unit))
+
+  defp filter_waste(ingredients, nil), do: ingredients
+  defp filter_waste(ingredients, ""), do: ingredients
+  defp filter_waste(ingredients, "tracked"), do: Enum.filter(ingredients, & &1.waste_tracked)
+  defp filter_waste(ingredients, "staple"), do: Enum.reject(ingredients, & &1.waste_tracked)
+  defp filter_waste(ingredients, _value), do: ingredients
+
+  defp filter_source(ingredients, nil), do: ingredients
+  defp filter_source(ingredients, ""), do: ingredients
+
+  defp filter_source(ingredients, "pending"),
+    do: Enum.filter(ingredients, &(&1.source == :generic_pending_review))
+
+  defp filter_source(ingredients, "manual"), do: Enum.filter(ingredients, &(&1.source == :manual))
+
+  defp filter_source(ingredients, "manual_over_off"),
+    do: Enum.filter(ingredients, &(&1.source == :manual_over_off))
+
+  defp filter_source(ingredients, "usda"), do: Enum.filter(ingredients, &(&1.source == :usda))
+  defp filter_source(ingredients, "off"), do: Enum.filter(ingredients, &(&1.source == :off))
+  defp filter_source(ingredients, _value), do: ingredients
 
   defp attrs(params, show_nutrition) do
     base = %{
@@ -774,6 +969,13 @@ defmodule MiseWeb.IngredientsLive do
   defp source_label(:off), do: "Open Food Facts"
   defp source_label(:usda), do: "USDA"
   defp source_label(:manual), do: "manual"
+
+  defp source_label_filter("pending"), do: "needs review"
+  defp source_label_filter("manual_over_off"), do: "manual (from OFF)"
+  defp source_label_filter("off"), do: "Open Food Facts"
+  defp source_label_filter("usda"), do: "USDA"
+  defp source_label_filter("manual"), do: "manual"
+  defp source_label_filter(value), do: value
 
   defp category_label(category), do: category |> Atom.to_string() |> String.replace("_", " ")
 

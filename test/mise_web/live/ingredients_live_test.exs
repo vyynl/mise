@@ -105,12 +105,64 @@ defmodule MiseWeb.IngredientsLiveTest do
     refute html =~ "Basmati Rice"
   end
 
+  test "filters the table by purchase unit and clears the filter", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, _unit} =
+      Ingredients.create_ingredient(%{
+        canonical_name: "Unit Onion",
+        category: :produce,
+        default_unit: "each",
+        default_grams_per_unit: 150
+      })
+
+    {:ok, _missing} =
+      Ingredients.create_ingredient(%{canonical_name: "Missing Unit", category: :misc})
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    html =
+      view
+      |> element("select[name='filter[unit]']")
+      |> render_change(%{"filter" => %{"unit" => "missing"}})
+
+    assert html =~ "Missing Unit"
+    refute html =~ "Unit Onion"
+    assert html =~ "unit: missing"
+
+    html = view |> render_click("clear_filters", %{})
+
+    assert html =~ "Unit Onion"
+    assert html =~ "Missing Unit"
+  end
+
+  test "review pending filters to stubs and opens the first editor", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, stub} = Ingredients.find_or_create_stub("Review Cabbage")
+
+    {:ok, _manual} =
+      Ingredients.create_ingredient(%{canonical_name: "Manual Rice", category: :dry_goods})
+
+    {:ok, view, html} = live(conn, ~p"/ingredients")
+    assert html =~ "needs review"
+
+    view |> render_click("review_pending", %{})
+    html = render(view)
+
+    assert html =~ "Review Cabbage"
+    refute html =~ "Manual Rice"
+    assert html =~ "Scan barcode"
+    assert html =~ "ingredient-editor-open"
+    assert html =~ "source: needs review"
+    assert Ingredients.get_ingredient!(stub.id).source == :generic_pending_review
+  end
+
   test "reviews a generic stub and promotes it", %{conn: conn} do
     conn = log_in(conn, user_fixture())
     {:ok, stub} = Ingredients.find_or_create_stub("Cabbage")
 
     {:ok, view, html} = live(conn, ~p"/ingredients")
-    assert html =~ "need review"
+    assert html =~ "needs review"
 
     view |> render_click("edit", %{"id" => stub.id})
 
