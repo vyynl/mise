@@ -25,6 +25,8 @@ defmodule Mise.Ingredients.Merge do
     :protein_g,
     :carbs_g,
     :fat_g,
+    :serving_size_g,
+    :serving_units,
     :density_g_per_ml,
     :default_unit,
     :default_grams_per_unit,

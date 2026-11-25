@@ -23,6 +23,7 @@ text). See `priv/repo/migrations/` for the authoritative definitions.
 | `is_perishable` | Physical perishability; inferred for imported stubs. |
 | `waste_tracked` | Household planning policy. Defaults true; when false, leftover purchase units of this ingredient are ignored by the waste audit (pantry staples such as garlic). |
 | `kcal`, `protein_g`, `carbs_g`, `fat_g` | Per 100g. Nullable: `nil` means unknown, not zero. |
+| `serving_size_g`, `serving_units` | Optional label-serving metadata. `serving_size_g` is the grams value on a Nutrition Facts panel; `serving_units` is how many `default_unit`s make one serving. Entry/display only; macros stay per 100g. |
 | `density_g_per_ml` | Optional, for ml → grams conversion. |
 | `source` | `off`, `usda`, `manual`, `generic_pending_review`, `manual_over_off`. |
 | `default_unit`, `default_grams_per_unit` | **Purchase** unit for waste math (`each`/`head`/`bunch`/…). |
@@ -45,6 +46,9 @@ columns: a spice can display in teaspoons while its purchase unit is a jar.
    `density_g_per_ml` or a per-ingredient conversion row.
 5. Count units (`clove`, `breast`, `head`, `each`) convert to grams only through
    `grams_per_count_unit`. No generic "one onion = 150 g" guess.
+6. Macro fields are always stored per 100g. The editor accepts per-serving values
+   from a label and converts them on save; `serving_size_g`/`serving_units` never
+   change planner math.
 
 ## Recipes
 

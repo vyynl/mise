@@ -8,7 +8,7 @@ defmodule Mise.Ingredients.OpenFoodFacts do
   already exists.
   """
 
-  @fields "product_name,brands,quantity,serving_size,nutriments,categories_tags"
+  @fields "product_name,brands,quantity,serving_size,serving_quantity,nutriments,categories_tags"
 
   def lookup(barcode, opts \\ []) when is_binary(barcode) do
     base =
@@ -41,6 +41,7 @@ defmodule Mise.Ingredients.OpenFoodFacts do
       name: product["product_name"] |> blank_to_nil(),
       brand: product["brands"] |> blank_to_nil(),
       quantity: product["quantity"] |> blank_to_nil(),
+      serving_size_g: serving_size_g(product),
       per_100g: %{
         kcal: kcal(nutriments),
         protein_g: number(nutriments["proteins_100g"]),
@@ -71,6 +72,22 @@ defmodule Mise.Ingredients.OpenFoodFacts do
         value
     end
   end
+
+  defp serving_size_g(product) do
+    case number(product["serving_quantity"]) do
+      nil -> parse_serving_size(product["serving_size"])
+      value -> value
+    end
+  end
+
+  defp parse_serving_size(text) when is_binary(text) do
+    case Regex.run(~r/(\d+(?:[.,]\d+)?)\s*g\b/i, text) do
+      [_, value] -> number(value)
+      _ -> nil
+    end
+  end
+
+  defp parse_serving_size(_text), do: nil
 
   defp number(nil), do: nil
   defp number(""), do: nil

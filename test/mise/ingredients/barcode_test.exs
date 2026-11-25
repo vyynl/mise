@@ -25,6 +25,7 @@ defmodule Mise.Ingredients.BarcodeTest do
           "product" => %{
             "product_name" => "Nutella",
             "brands" => "Ferrero",
+            "serving_size" => "15 g",
             "nutriments" => %{
               "energy-kcal_100g" => 539,
               "proteins_100g" => "6.3",
@@ -40,6 +41,7 @@ defmodule Mise.Ingredients.BarcodeTest do
 
       assert result.name == "Nutella"
       assert result.brand == "Ferrero"
+      assert Decimal.equal?(result.serving_size_g, Decimal.new(15))
       assert Decimal.equal?(result.per_100g.kcal, Decimal.new(539))
       assert Decimal.equal?(result.per_100g.protein_g, Decimal.new("6.3"))
       assert result.source == :off
@@ -82,6 +84,8 @@ defmodule Mise.Ingredients.BarcodeTest do
             %{
               "description" => "OAT MILK",
               "brandOwner" => "Acme",
+              "servingSize" => 240,
+              "servingSizeUnit" => "g",
               "foodNutrients" => [
                 %{"nutrientName" => "Energy", "unitName" => "KCAL", "value" => 45},
                 %{"nutrientName" => "Protein", "unitName" => "G", "value" => 1.2},
@@ -105,6 +109,7 @@ defmodule Mise.Ingredients.BarcodeTest do
 
       assert result.name == "OAT MILK"
       assert result.source == :usda
+      assert Decimal.equal?(result.serving_size_g, Decimal.new(240))
       assert Decimal.equal?(result.per_100g.kcal, Decimal.new(45))
       assert Decimal.equal?(result.per_100g.protein_g, Decimal.new("1.2"))
     end

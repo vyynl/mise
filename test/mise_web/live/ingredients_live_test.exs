@@ -4,6 +4,7 @@ defmodule MiseWeb.IngredientsLiveTest do
   import Phoenix.LiveViewTest
 
   alias Mise.Ingredients
+  alias Mise.Ingredients.Ingredient
   alias Mise.Recipes
 
   test "requires authentication", %{conn: conn} do
@@ -66,6 +67,65 @@ defmodule MiseWeb.IngredientsLiveTest do
     })
 
     refute Ingredients.get_ingredient(ingredient.id).waste_tracked
+  end
+
+  test "reads per-serving nutrition and stores it per 100 g", %{conn: conn} do
+    conn = log_in(conn, user_fixture(%{show_nutrition: true}))
+
+    {:ok, ingredient} =
+      Ingredients.create_ingredient(%{
+        canonical_name: "Serving Crackers",
+        category: :snacks,
+        kcal: 200,
+        protein_g: 10,
+        serving_size_g: 50
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+    view |> render_click("edit", %{"id" => ingredient.id})
+
+    html = render(view)
+    assert html =~ ~s(name="ingredient[serving_size_g]" value="50")
+    assert html =~ ~s(name="ingredient[kcal_per_serving]" value="100")
+
+    render_submit(view, "update", %{
+      "ingredient" => %{
+        "canonical_name" => "Serving Crackers",
+        "category" => "snacks",
+        "is_perishable" => "true",
+        "serving_size_g" => "50",
+        "serving_units" => "2",
+        "kcal_per_serving" => "100",
+        "protein_g_per_serving" => "5"
+      }
+    })
+
+    updated = Ingredients.get_ingredient!(ingredient.id)
+    assert Decimal.equal?(updated.serving_size_g, Decimal.new(50))
+    assert Decimal.equal?(updated.serving_units, Decimal.new(2))
+    assert Decimal.equal?(updated.kcal, Decimal.new(200))
+    assert Decimal.equal?(updated.protein_g, Decimal.new(10))
+  end
+
+  test "leaves a count-style serving without grams", %{conn: conn} do
+    conn = log_in(conn, user_fixture(%{show_nutrition: true}))
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    render_submit(view, "create", %{
+      "ingredient" => %{
+        "canonical_name" => "Count Style",
+        "category" => "produce",
+        "default_unit" => "each",
+        "serving_units" => "2",
+        "serving_size_g" => ""
+      }
+    })
+
+    ingredient = Ingredients.get_by_name("Count Style")
+    assert ingredient.serving_size_g == nil
+    assert Decimal.equal?(ingredient.serving_units, Decimal.new(2))
+    assert Ingredient.planner_macros(ingredient) == :unknown
   end
 
   test "shows validation errors without crashing", %{conn: conn} do
@@ -273,7 +333,8 @@ defmodule MiseWeb.IngredientsLiveTest do
                  "ingredient[category]" => "drinks",
                  "ingredient[default_unit]" => "carton",
                  "ingredient[default_grams_per_unit]" => "1000",
-                 "ingredient[kcal]" => "45"
+                 "ingredient[serving_size_g]" => "100",
+                 "ingredient[kcal_per_serving]" => "45"
                }
              )
              |> render_submit()

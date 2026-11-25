@@ -13,6 +13,7 @@ defmodule Mise.Ingredients.Barcode do
           name: String.t() | nil,
           brand: String.t() | nil,
           quantity: String.t() | nil,
+          serving_size_g: Decimal.t() | nil,
           per_100g: map(),
           source: :off | :usda
         }

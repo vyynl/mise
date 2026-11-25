@@ -183,57 +183,85 @@ defmodule MiseWeb.BarcodeLive do
               <span class="label-text">Perishable</span>
             </label>
 
-            <div :if={@current_user.show_nutrition} class="sm:col-span-3 space-y-3">
-              <p class="text-xs font-semibold uppercase tracking-wide opacity-60">
-                Per 100g
+            <fieldset
+              :if={@current_user.show_nutrition}
+              class="rounded-box border border-base-300 p-4 sm:col-span-3"
+            >
+              <legend class="px-1 font-display text-base font-semibold">Nutrition Facts</legend>
+              <p class="mb-3 text-xs opacity-60">
+                Use the serving size and per-serving values from the panel. They are
+                converted to per-100g on save.
               </p>
-              <div class="grid gap-3 sm:grid-cols-4">
+              <div class="grid gap-3 sm:grid-cols-2">
                 <label class="form-control">
-                  <span class="label-text">kcal</span>
+                  <span class="label-text">Serving size (g)</span>
                   <input
                     type="number"
                     step="0.1"
                     min="0"
-                    name="ingredient[kcal]"
-                    value={@form_params["kcal"]}
+                    name="ingredient[serving_size_g]"
+                    value={@form_params["serving_size_g"]}
                     class="input input-bordered"
                   />
                 </label>
                 <label class="form-control">
-                  <span class="label-text">Protein (g)</span>
+                  <span class="label-text">Units per serving</span>
                   <input
                     type="number"
                     step="0.1"
                     min="0"
-                    name="ingredient[protein_g]"
-                    value={@form_params["protein_g"]}
+                    name="ingredient[serving_units]"
+                    value={@form_params["serving_units"]}
+                    placeholder="e.g. 2"
                     class="input input-bordered"
                   />
                 </label>
                 <label class="form-control">
-                  <span class="label-text">Carbs (g)</span>
+                  <span class="label-text">Calories per serving</span>
                   <input
                     type="number"
                     step="0.1"
                     min="0"
-                    name="ingredient[carbs_g]"
-                    value={@form_params["carbs_g"]}
+                    name="ingredient[kcal_per_serving]"
+                    value={@form_params["kcal_per_serving"]}
                     class="input input-bordered"
                   />
                 </label>
                 <label class="form-control">
-                  <span class="label-text">Fat (g)</span>
+                  <span class="label-text">Protein (g) per serving</span>
                   <input
                     type="number"
                     step="0.1"
                     min="0"
-                    name="ingredient[fat_g]"
-                    value={@form_params["fat_g"]}
+                    name="ingredient[protein_g_per_serving]"
+                    value={@form_params["protein_g_per_serving"]}
+                    class="input input-bordered"
+                  />
+                </label>
+                <label class="form-control">
+                  <span class="label-text">Carbs (g) per serving</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    name="ingredient[carbs_g_per_serving]"
+                    value={@form_params["carbs_g_per_serving"]}
+                    class="input input-bordered"
+                  />
+                </label>
+                <label class="form-control">
+                  <span class="label-text">Fat (g) per serving</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    name="ingredient[fat_g_per_serving]"
+                    value={@form_params["fat_g_per_serving"]}
                     class="input input-bordered"
                   />
                 </label>
               </div>
-            </div>
+            </fieldset>
             <p :if={!@current_user.show_nutrition} class="sm:col-span-3 text-xs muted">
               Nutrition fields are hidden because nutrition display is off. The
               ingredient still saves with whatever the lookup returned.
@@ -252,6 +280,7 @@ defmodule MiseWeb.BarcodeLive do
   defp prefill(candidate) do
     per_100g = candidate.per_100g
     category = Categories.infer(candidate.name || "")
+    serving = candidate_serving(candidate)
 
     %{
       "canonical_name" => candidate.name || "",
@@ -259,11 +288,25 @@ defmodule MiseWeb.BarcodeLive do
       "default_unit" => "",
       "default_grams_per_unit" => "",
       "is_perishable" => if(Categories.perishable?(category), do: "true", else: "false"),
-      "kcal" => decimal_string(per_100g.kcal),
-      "protein_g" => decimal_string(per_100g.protein_g),
-      "carbs_g" => decimal_string(per_100g.carbs_g),
-      "fat_g" => decimal_string(per_100g.fat_g)
+      "serving_size_g" => decimal_string(serving),
+      "serving_units" => "",
+      "kcal_per_serving" => per_serving_string(per_100g.kcal, serving),
+      "protein_g_per_serving" => per_serving_string(per_100g.protein_g, serving),
+      "carbs_g_per_serving" => per_serving_string(per_100g.carbs_g, serving),
+      "fat_g_per_serving" => per_serving_string(per_100g.fat_g, serving)
     }
+  end
+
+  defp candidate_serving(candidate), do: candidate[:serving_size_g] || Decimal.new(100)
+
+  defp per_serving_string(nil, _serving), do: ""
+
+  defp per_serving_string(value, serving) do
+    value
+    |> Decimal.mult(serving)
+    |> Decimal.div(Decimal.new(100))
+    |> Decimal.round(2)
+    |> decimal_string()
   end
 
   defp ingredient_attrs(params, show_nutrition, candidate) do
@@ -277,17 +320,31 @@ defmodule MiseWeb.BarcodeLive do
 
     cond do
       show_nutrition ->
-        Map.merge(base, %{
-          kcal: decimal_or_nil(params["kcal"]),
-          protein_g: decimal_or_nil(params["protein_g"]),
-          carbs_g: decimal_or_nil(params["carbs_g"]),
-          fat_g: decimal_or_nil(params["fat_g"])
-        })
+        serving = decimal_or_nil(params["serving_size_g"])
+        units = decimal_or_nil(params["serving_units"])
+
+        macros =
+          if serving do
+            %{
+              kcal: per_100g(params["kcal_per_serving"], serving),
+              protein_g: per_100g(params["protein_g_per_serving"], serving),
+              carbs_g: per_100g(params["carbs_g_per_serving"], serving),
+              fat_g: per_100g(params["fat_g_per_serving"], serving)
+            }
+          else
+            %{kcal: nil, protein_g: nil, carbs_g: nil, fat_g: nil}
+          end
+
+        base
+        |> Map.merge(macros)
+        |> Map.merge(%{serving_size_g: serving, serving_units: units})
 
       candidate ->
         # The provider values are still persisted for planning; they are simply
         # never rendered to a user who has not opted in.
         Map.merge(base, %{
+          serving_size_g: candidate[:serving_size_g],
+          serving_units: nil,
           kcal: candidate.per_100g.kcal,
           protein_g: candidate.per_100g.protein_g,
           carbs_g: candidate.per_100g.carbs_g,
@@ -296,6 +353,22 @@ defmodule MiseWeb.BarcodeLive do
 
       true ->
         base
+    end
+  end
+
+  defp per_100g(nil, _serving), do: nil
+
+  defp per_100g(value, serving) do
+    case decimal_or_nil(value) do
+      nil ->
+        nil
+
+      decimal ->
+        if Decimal.compare(serving, Decimal.new(0)) == :gt do
+          decimal
+          |> Decimal.mult(Decimal.div(Decimal.new(100), serving))
+          |> Decimal.round(3)
+        end
     end
   end
 
@@ -314,9 +387,17 @@ defmodule MiseWeb.BarcodeLive do
 
     macros_changed =
       show_nutrition and
-        Enum.any?([:kcal, :protein_g, :carbs_g, :fat_g], fn key ->
-          not same_decimal?(decimal_or_nil(params[Atom.to_string(key)]), candidate.per_100g[key])
-        end)
+        Enum.any?(
+          [{"kcal", :kcal}, {"protein_g", :protein_g}, {"carbs_g", :carbs_g}, {"fat_g", :fat_g}],
+          fn {field, key} ->
+            serving = decimal_or_nil(params["serving_size_g"]) || Decimal.new(100)
+
+            per_100g =
+              per_100g(params[field <> "_per_serving"], serving)
+
+            not same_decimal?(per_100g, candidate.per_100g[key])
+          end
+        )
 
     name_changed or macros_changed
   end

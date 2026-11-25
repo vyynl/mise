@@ -2,10 +2,14 @@ defmodule Mise.Ingredients.Ingredient do
   @moduledoc """
   A canonical pantry ingredient.
 
-  Per-100g values are the single source of nutrition math. Spices are real
+  Per-100g values are the single source for nutrition math. Spices are real
   ingredients with real rows, but they are **zeroed for planner math**, see
   `planner_macros/1`. Ingredients created on demand by the recipe importer are
   marked `:generic_pending_review` until a human confirms them.
+
+  `serving_size_g` is the label serving size a human reads from a US Nutrition
+  Facts panel. The editor accepts per-serving values and converts them to
+  per-100g on save, so planner math and stored fields stay per-100g.
 
   `is_perishable` describes the ingredient. `waste_tracked` is the household's
   planning policy: when false, leftover purchase units of this ingredient are
@@ -47,6 +51,8 @@ defmodule Mise.Ingredients.Ingredient do
     field :protein_g, :decimal
     field :carbs_g, :decimal
     field :fat_g, :decimal
+    field :serving_size_g, :decimal
+    field :serving_units, :decimal
     field :density_g_per_ml, :decimal
     field :source, Ecto.Enum, values: @sources, default: :manual
     field :default_unit, :string
@@ -73,6 +79,8 @@ defmodule Mise.Ingredients.Ingredient do
       :protein_g,
       :carbs_g,
       :fat_g,
+      :serving_size_g,
+      :serving_units,
       :density_g_per_ml,
       :source,
       :default_unit,
@@ -92,6 +100,8 @@ defmodule Mise.Ingredients.Ingredient do
     |> validate_number(:protein_g, greater_than_or_equal_to: 0)
     |> validate_number(:carbs_g, greater_than_or_equal_to: 0)
     |> validate_number(:fat_g, greater_than_or_equal_to: 0)
+    |> validate_number(:serving_size_g, greater_than: 0)
+    |> validate_number(:serving_units, greater_than: 0)
     |> validate_number(:density_g_per_ml, greater_than: 0)
     |> validate_number(:default_grams_per_unit, greater_than: 0)
     |> validate_number(:grams_per_count_unit, greater_than: 0)

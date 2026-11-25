@@ -52,6 +52,7 @@ defmodule Mise.Ingredients.Usda do
       name: food["description"] |> blank_to_nil(),
       brand: food["brandOwner"] |> blank_to_nil(),
       quantity: nil,
+      serving_size_g: serving_size_g(food),
       per_100g: %{
         kcal: nutrient(nutrients, ["energy"], "KCAL"),
         protein_g: nutrient(nutrients, ["protein"], nil),
@@ -60,6 +61,17 @@ defmodule Mise.Ingredients.Usda do
       },
       source: :usda
     }
+  end
+
+  defp serving_size_g(food) do
+    unit =
+      food["servingSizeUnit"]
+      |> to_string()
+      |> String.downcase()
+
+    if unit in ["g", "grm", "gram", "grams"] do
+      to_decimal(food["servingSize"])
+    end
   end
 
   defp request(url, params, opts) do
