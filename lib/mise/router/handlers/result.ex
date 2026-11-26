@@ -11,7 +11,8 @@ defmodule Mise.Router.Handlers.Result do
   """
 
   @type kind ::
-          :plan_proposal
+          :recipe_matches
+          | :plan_proposal
           | :plan_applied
           | :plan_approved
           | :slot_updated

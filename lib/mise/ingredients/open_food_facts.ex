@@ -46,7 +46,14 @@ defmodule Mise.Ingredients.OpenFoodFacts do
         kcal: kcal(nutriments),
         protein_g: number(nutriments["proteins_100g"]),
         carbs_g: number(nutriments["carbohydrates_100g"]),
-        fat_g: number(nutriments["fat_100g"])
+        fat_g: number(nutriments["fat_100g"]),
+        saturated_fat_g: number(nutriments["saturated-fat_100g"]),
+        trans_fat_g: number(nutriments["trans-fat_100g"]),
+        cholesterol_mg: milligrams(number(nutriments["cholesterol_100g"])),
+        sodium_mg: sodium_mg(nutriments),
+        fiber_g: number(nutriments["fiber_100g"]),
+        sugars_g: number(nutriments["sugars_100g"]),
+        added_sugars_g: number(nutriments["added-sugars_100g"])
       },
       source: :off
     }
@@ -70,6 +77,25 @@ defmodule Mise.Ingredients.OpenFoodFacts do
 
       value ->
         value
+    end
+  end
+
+  # Open Food Facts normalizes `_100g` nutrient values to grams except energy,
+  # which is kJ. Stored cholesterol and sodium are milligrams.
+  defp milligrams(nil), do: nil
+  defp milligrams(grams), do: grams |> Decimal.mult(Decimal.new(1000)) |> Decimal.round(3)
+
+  # Salt is 2.5 times sodium by mass, so sodium grams are salt grams / 2.5.
+  defp sodium_mg(nutriments) do
+    case number(nutriments["sodium_100g"]) do
+      nil ->
+        case number(nutriments["salt_100g"]) do
+          nil -> nil
+          salt -> salt |> Decimal.mult(Decimal.new(400)) |> Decimal.round(3)
+        end
+
+      sodium ->
+        milligrams(sodium)
     end
   end
 

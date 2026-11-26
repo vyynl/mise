@@ -358,6 +358,36 @@ defmodule Mise.RecipesTest do
     end
   end
 
+  describe "search" do
+    test "matches title, cuisine and raw ingredient text", %{user: user} do
+      {:ok, chicken} =
+        Recipes.create_recipe(
+          %{
+            title: "Lemon Chicken",
+            cuisine: "Mediterranean",
+            raw_ingredients: "200 g chicken\n1 lemon"
+          },
+          user
+        )
+
+      {:ok, soup} =
+        Recipes.create_recipe(
+          %{title: "Tomato Soup", raw_ingredients: "500 g tomatoes"},
+          user
+        )
+
+      assert [%{id: chicken_id}] = Recipes.search_recipes("chicken")
+      assert chicken_id == chicken.id
+
+      assert [%{id: ^chicken_id}] = Recipes.search_recipes("mediterranean")
+
+      assert [%{id: soup_id}] = Recipes.search_recipes("tomatoes")
+      assert soup_id == soup.id
+
+      assert Recipes.search_recipes("dragon fruit") == []
+    end
+  end
+
   describe "public catalog" do
     test "only public recipes are listed", %{user: user} do
       {:ok, _private} = Recipes.create_recipe(%{title: "Secret Soup"}, user)

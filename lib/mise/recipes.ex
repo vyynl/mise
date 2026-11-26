@@ -42,6 +42,46 @@ defmodule Mise.Recipes do
     |> Repo.all()
   end
 
+  @doc """
+  Searches recipe titles, cuisines, and raw ingredient text.
+
+  Terms are ANDed, so every term must appear in at least one of those fields.
+  Results are newest first and capped by `:limit` (default 5).
+  """
+  def search_recipes(term, opts \\ []) when is_binary(term) do
+    limit = Keyword.get(opts, :limit, 5)
+
+    terms =
+      term
+      |> String.downcase()
+      |> String.replace(~r/[^\p{L}\p{N}\s-]/u, " ")
+      |> String.split()
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.uniq()
+
+    if terms == [] do
+      []
+    else
+      query =
+        from r in Recipe,
+          left_join: i in assoc(r, :recipe_ingredients),
+          distinct: true,
+          order_by: [desc: r.inserted_at],
+          limit: ^limit
+
+      Enum.reduce(terms, query, fn term, query ->
+        where(
+          query,
+          [r, i],
+          fragment("instr(lower(?), ?) > 0", r.title, ^term) or
+            fragment("instr(lower(?), ?) > 0", r.cuisine, ^term) or
+            fragment("instr(lower(?), ?) > 0", i.raw_text, ^term)
+        )
+      end)
+      |> Repo.all()
+    end
+  end
+
   def list_public_recipes(opts \\ []) do
     list_recipes(Keyword.put(opts, :public, true))
   end

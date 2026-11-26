@@ -44,6 +44,7 @@ defmodule Mise.Router.Handlers do
   alias Mise.Planner
   alias Mise.Planner.Waste
   alias Mise.Recipes.InternalApi, as: RecipesApi
+  alias Mise.Recipes.Recipe
   alias Mise.Router.Action
   alias Mise.Router.Handlers.Result
   alias Mise.ShoppingList
@@ -53,6 +54,7 @@ defmodule Mise.Router.Handlers do
   alias Mise.WeekPlans.Slot
 
   @handled ~w(
+    recipe.discover
     plan.propose plan.approve plan.edit_slot plan.waste_resolve
     shopping.add shopping.check shopping.remove shopping.move_category
   )
@@ -66,6 +68,7 @@ defmodule Mise.Router.Handlers do
   def map, do: Map.new(@handled, &{&1, __MODULE__})
 
   @doc "Dispatches one validated action. Unknown intents clarify."
+  def commit(%Action{intent: "recipe.discover"} = action, _ctx), do: recipe_discover(action)
   def commit(%Action{intent: "plan.propose"} = action, ctx), do: plan_propose(action, ctx)
   def commit(%Action{intent: "plan.approve"} = action, ctx), do: plan_approve(action, ctx)
   def commit(%Action{intent: "plan.edit_slot"} = action, ctx), do: plan_edit_slot(action, ctx)
@@ -120,6 +123,60 @@ defmodule Mise.Router.Handlers do
   end
 
   def apply_proposal(_proposal, _actor), do: {:clarify, :stale_proposal}
+
+  # ---------------------------------------------------------------------------
+  # recipe.discover
+  # ---------------------------------------------------------------------------
+
+  @recipe_stopwords ~w(
+    a an the me my i we want need find suggest recommend give show something some
+    for with using recipe recipes please can could make cook dinner lunch breakfast
+    quick fast easy
+  )
+
+  defp recipe_discover(%Action{payload: payload}) do
+    query = recipe_query(payload.query)
+    recipes = discover_recipes(query)
+
+    if recipes == [] do
+      {:clarify, :no_recipe_matches}
+    else
+      {:ok,
+       %Result{
+         kind: :recipe_matches,
+         data: %{query: query, recipes: Enum.map(recipes, &recipe_summary/1)}
+       }}
+    end
+  end
+
+  defp discover_recipes(""), do: RecipesApi.list_recipes() |> Enum.take(5)
+  defp discover_recipes(query), do: RecipesApi.search_recipes(query, limit: 5)
+
+  defp recipe_query(text) when is_binary(text) do
+    terms =
+      text
+      |> String.downcase()
+      |> String.replace(~r/[^\p{L}\p{N}\s-]/u, " ")
+      |> String.split()
+      |> Enum.reject(&(&1 in @recipe_stopwords))
+      |> Enum.uniq()
+
+    case terms do
+      [] -> ""
+      terms -> Enum.join(terms, " ")
+    end
+  end
+
+  defp recipe_summary(%Recipe{} = recipe) do
+    %{
+      id: recipe.id,
+      title: recipe.title,
+      slug: recipe.slug,
+      cuisine: recipe.cuisine,
+      minutes: Recipe.elapsed_minutes(recipe),
+      servings: recipe.servings
+    }
+  end
 
   # ---------------------------------------------------------------------------
   # plan.propose

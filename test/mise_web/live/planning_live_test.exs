@@ -187,6 +187,36 @@ defmodule MiseWeb.PlanningLiveTest do
     assert Decimal.equal?(targets.protein_g, Decimal.new("128.0"))
   end
 
+  test "stores manual daily targets without body metrics", %{conn: conn} do
+    user = user_fixture(%{show_nutrition: true})
+    conn = log_in(conn, user)
+    {:ok, view, _html} = live(conn, ~p"/settings/planning")
+
+    render_submit(view, "save_profile", %{
+      "profile" => %{
+        "skill_level" => "3",
+        "leftover_preference" => "eat_leftovers",
+        "goals_opt_in" => "true",
+        "target_kcal" => "2200",
+        "target_protein_g" => "160",
+        "target_carbs_g" => "220",
+        "target_fat_g" => "70"
+      },
+      "availability" => availability_params(),
+      "time_budget" => budget_params(),
+      "tunables" => tunable_params()
+    })
+
+    profile = Planning.get_profile_by_user(user.id)
+    assert Decimal.equal?(profile.target_kcal, Decimal.new(2200))
+    assert Decimal.equal?(profile.target_protein_g, Decimal.new(160))
+    assert {:ok, targets} = Planning.macro_targets(profile)
+    assert Decimal.equal?(targets.kcal, Decimal.new(2200))
+    assert Decimal.equal?(targets.protein_g, Decimal.new(160))
+    assert Decimal.equal?(targets.carbs_g, Decimal.new(220))
+    assert Decimal.equal?(targets.fat_g, Decimal.new(70))
+  end
+
   test "composing a draft writes nothing; approval freezes the statement", %{conn: conn} do
     user = user_fixture()
     conn = log_in(conn, user)

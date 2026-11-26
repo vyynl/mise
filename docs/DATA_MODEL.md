@@ -21,16 +21,16 @@ text). See `priv/repo/migrations/` for the authoritative definitions.
 | `aliases` | JSON array of matching hints. |
 | `category` | `produce`, `meat`, `cold`, `freezer`, `dry_goods`, `health_beauty`, `drinks`, `snacks`, `spices`, `baking`, `misc`. |
 | `is_perishable` | Physical perishability; inferred for imported stubs. |
-| `waste_tracked` | Household planning policy. Defaults true; when false, leftover purchase units of this ingredient are ignored by the waste audit (pantry staples such as garlic). |
+| `waste_tracked` | Planning policy. Follows `is_perishable` on create and update unless a caller sets it explicitly; the planner ignores leftover purchase units for shelf-stable items. |
 | `kcal`, `protein_g`, `carbs_g`, `fat_g` | Per 100g. Nullable: `nil` means unknown, not zero. |
 | `saturated_fat_g`, `trans_fat_g`, `cholesterol_mg`, `sodium_mg`, `fiber_g`, `sugars_g`, `added_sugars_g` | Optional label sub-nutrients, also per 100g. Display metadata only; planner math uses the four main macros. |
 | `serving_size_g`, `serving_units`, `servings_per_container` | Optional label-serving metadata. `serving_size_g` is the grams value on a Nutrition Facts panel; `serving_units` is how many `default_unit`s make one serving; `servings_per_container` can derive container weight when grams per unit is blank. Entry/display only; macros stay per 100g. |
 | `density_g_per_ml` | Optional, for ml → grams conversion. |
 | `source` | `off`, `usda`, `manual`, `generic_pending_review`, `manual_over_off`. |
-| `default_unit`, `default_grams_per_unit` | **Purchase** unit for waste math (`each`/`head`/`bunch`/…). |
+| `default_unit`, `default_grams_per_unit` | **Purchase** unit for waste math (`each`/`head`/`bunch`/…). The ingredient editor and barcode confirmation derive purchase weight from label serving size times servings per container; a blank serving size keeps the ingredient count-style. |
 | `display_unit` | Preferred recipe display unit (`tsp`, `cup`, `g`, `each`). Optional. |
 | `grams_per_count_unit` | Optional cross-dimension factor for a count unit. Absent means macros and waste stay unknown for count amounts; the importer never invents a clove or breast weight. |
-| `count_per_purchase_unit` | Count units per purchase unit (`each` → 1). Enables count-aware waste (`0.5 each` onion → buy 1, waste 0.5). |
+| `count_per_purchase_unit` | Count units per purchase unit (`each` → 1). This is count-unit packaging, not a nutrition serving. Enables count-aware waste (`0.5 each` onion → buy 1, waste 0.5). |
 | `barcode` | Unique when present (8–14 digit GTIN/EAN). |
 
 `ingredient_unit_conversions` stores per-ingredient grams-per-unit factors for
@@ -50,7 +50,12 @@ columns: a spice can display in teaspoons while its purchase unit is a jar.
 6. Macro and label sub-nutrient fields are always stored per 100g. The editor
    accepts per-serving values from a label and converts them on save;
    `serving_size_g`, `serving_units` and `servings_per_container` never change
-   planner math on their own.
+   planner math on their own. Purchase weight is derived as
+   `serving_size_g * servings_per_container` (missing servings count as one),
+   and a blank `serving_size_g` keeps the ingredient count-style.
+7. `waste_tracked` follows `is_perishable` on create and update unless a caller
+   passes it explicitly. Perishables count toward waste; shelf-stable items do
+   not.
 
 ## Recipes
 
@@ -146,8 +151,10 @@ planning is opt-in per weekday.
 
 1. One profile per user. Profiles are optional and never created by reading a
    page, only by saving the profile form.
-2. `goals_opt_in` requires a goal **and** either complete body metrics
-   (`sex, age, height_cm, weight_kg`) or all four explicit targets.
+2. `goals_opt_in` requires either all four explicit targets
+   (`target_kcal`, `target_protein_g`, `target_carbs_g`, `target_fat_g`) or a
+   goal plus complete body metrics (`sex, age, height_cm, weight_kg`). Manual
+   targets need no goal.
 3. `planning_fallback_meals` has at most one row per `(profile, meal_type)`.
    `complete?/1` requires `enabled` plus all four macro values; the planner
    ignores anything less.

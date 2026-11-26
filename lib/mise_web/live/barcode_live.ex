@@ -85,7 +85,7 @@ defmodule MiseWeb.BarcodeLive do
     attrs =
       params
       |> ingredient_attrs(socket.assigns.show_nutrition, candidate)
-      |> Map.put(:source, source_for(candidate, params, socket.assigns.show_nutrition))
+      |> Map.put(:source, Barcode.source_for(candidate, params, socket.assigns.show_nutrition))
 
     case Ingredients.save_scanned(barcode, attrs) do
       {:ok, ingredient} ->
@@ -148,7 +148,7 @@ defmodule MiseWeb.BarcodeLive do
 
           <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
 
-          <form id="barcode-save" phx-submit="save" class="grid gap-3 sm:grid-cols-3">
+          <form id="barcode-save" phx-submit="save" class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label class="form-control sm:col-span-2">
               <span class="label-text">Name</span>
               <input
@@ -181,17 +181,6 @@ defmodule MiseWeb.BarcodeLive do
                 type="text"
                 name="ingredient[default_unit]"
                 value={@form_params["default_unit"]}
-                class="input input-bordered"
-              />
-            </label>
-            <label class="form-control">
-              <span class="label-text">Grams per unit</span>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                name="ingredient[default_grams_per_unit]"
-                value={@form_params["default_grams_per_unit"]}
                 class="input input-bordered"
               />
             </label>
@@ -257,7 +246,6 @@ defmodule MiseWeb.BarcodeLive do
       "canonical_name" => candidate.name || "",
       "category" => Atom.to_string(category),
       "default_unit" => "",
-      "default_grams_per_unit" => "",
       "is_perishable" => if(Categories.perishable?(category), do: "true", else: "false")
     }
 
@@ -274,15 +262,15 @@ defmodule MiseWeb.BarcodeLive do
       canonical_name: params["canonical_name"],
       category: params["category"],
       is_perishable: params["is_perishable"] == "true",
-      default_unit: blank_to_nil(params["default_unit"]),
-      default_grams_per_unit: decimal_or_nil(params["default_grams_per_unit"])
+      waste_tracked: params["is_perishable"] == "true",
+      default_unit: blank_to_nil(params["default_unit"])
     }
 
     cond do
       show_nutrition and NutritionLabel.params?(params) ->
         base
         |> Map.merge(NutritionLabel.attrs(params))
-        |> NutritionLabel.with_derived_purchase_unit()
+        |> NutritionLabel.with_purchase_weight()
 
       candidate ->
         # The provider values are still persisted for planning; they are simply
@@ -294,48 +282,18 @@ defmodule MiseWeb.BarcodeLive do
           kcal: candidate.per_100g.kcal,
           protein_g: candidate.per_100g.protein_g,
           carbs_g: candidate.per_100g.carbs_g,
-          fat_g: candidate.per_100g.fat_g
+          fat_g: candidate.per_100g.fat_g,
+          saturated_fat_g: candidate.per_100g[:saturated_fat_g],
+          trans_fat_g: candidate.per_100g[:trans_fat_g],
+          cholesterol_mg: candidate.per_100g[:cholesterol_mg],
+          sodium_mg: candidate.per_100g[:sodium_mg],
+          fiber_g: candidate.per_100g[:fiber_g],
+          sugars_g: candidate.per_100g[:sugars_g],
+          added_sugars_g: candidate.per_100g[:added_sugars_g]
         })
 
       true ->
         base
-    end
-  end
-
-  defp source_for(nil, _params, _show_nutrition), do: :manual
-
-  defp source_for(%{source: :off} = candidate, params, show_nutrition) do
-    if edited?(candidate, params, show_nutrition), do: :manual_over_off, else: :off
-  end
-
-  defp source_for(%{source: :usda} = candidate, params, show_nutrition) do
-    if edited?(candidate, params, show_nutrition), do: :manual, else: :usda
-  end
-
-  defp edited?(candidate, params, show_nutrition) do
-    name_changed = blank_to_nil(params["canonical_name"]) != candidate.name
-
-    macros_changed =
-      show_nutrition and NutritionLabel.params?(params) and
-        Enum.any?(NutritionLabel.macro_fields(), fn key ->
-          not same_decimal?(NutritionLabel.attrs(params)[key], candidate.per_100g[key])
-        end)
-
-    name_changed or macros_changed
-  end
-
-  defp same_decimal?(nil, nil), do: true
-  defp same_decimal?(nil, _), do: false
-  defp same_decimal?(_, nil), do: false
-  defp same_decimal?(left, right), do: Decimal.equal?(left, right)
-
-  defp decimal_or_nil(""), do: nil
-  defp decimal_or_nil(nil), do: nil
-
-  defp decimal_or_nil(value) do
-    case Decimal.parse(value) do
-      {decimal, _rest} -> decimal
-      :error -> nil
     end
   end
 

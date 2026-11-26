@@ -28,7 +28,8 @@ defmodule MiseWeb.ChatLive do
   ## State
 
   The conversation lives in socket assigns only, no table, no transcript on
-  disk. Messages are capped at 40 and rendered newest first. The held
+  disk. Messages are capped at 40, stored newest first, and rendered oldest
+  first so the newest bubble sits next to the input. The held
   `%Mise.Planner.Proposal{}` is server-side; the client can only press *Apply*,
   which re-reads the live plan. `router_turns` keeps its content-free
   diagnostics.
@@ -189,20 +190,38 @@ defmodule MiseWeb.ChatLive do
           </div>
         </div>
 
-        <ol id="chat-log" class="max-h-[60dvh] space-y-3 overflow-y-auto p-4 sm:p-5">
-          <li :for={message <- @messages} id={"message-#{message.id}"} class="space-y-2">
+        <ol
+          id="chat-log"
+          phx-hook="ChatScroll"
+          class="max-h-[60dvh] space-y-3 overflow-y-auto p-4 sm:p-5"
+        >
+          <li
+            :for={message <- Enum.reverse(@messages)}
+            id={"message-#{message.id}"}
+            class="chat-message-in space-y-2"
+          >
             <p :if={message.role == :user} class="flex justify-end">
-              <span class="max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content">
+              <span class="max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content break-words">
                 {message.text}
               </span>
             </p>
 
             <div
               :if={message.role == :assistant}
-              class="max-w-[90%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm whitespace-pre-line"
+              class="max-w-[90%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm whitespace-pre-line break-words"
             >
               {message.text}
             </div>
+
+            <ul :if={message[:recipes] not in [nil, []]} class="space-y-1 pl-1 text-sm">
+              <li :for={recipe <- message[:recipes]}>
+                <.link navigate={~p"/recipes/#{recipe.id}"} class="link">{recipe.title}</.link>
+                <span :if={recipe.cuisine} class="text-xs muted"> · {recipe.cuisine}</span>
+                <span :if={recipe.minutes > 0} class="text-xs muted">
+                  · {recipe.minutes} min
+                </span>
+              </li>
+            </ul>
 
             <p :if={message.role == :system} class="text-center text-xs italic muted">
               {message.text}
@@ -228,9 +247,14 @@ defmodule MiseWeb.ChatLive do
           </li>
 
           <li :if={@pending_turn} id="chat-pending" aria-busy="true" aria-live="polite">
-            <div class="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm">
-              <span class="loading loading-dots loading-sm" aria-hidden="true"></span>
-              <span>Thinking…</span>
+            <div
+              role="status"
+              class="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm"
+            >
+              <span class="chat-typing-dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </span>
+              <span>Mise is thinking…</span>
             </div>
           </li>
         </ol>
@@ -556,6 +580,17 @@ defmodule MiseWeb.ChatLive do
   # Card text
   # ---------------------------------------------------------------------------
 
+  defp card_message(%Result{kind: :recipe_matches, data: data} = result, show_nutrition) do
+    subject =
+      if data.query == "",
+        do: "Recent recipes",
+        else: "Recipes matching “#{data.query}”"
+
+    result
+    |> message("#{subject}.", show_nutrition, nil)
+    |> Map.put(:recipes, data.recipes)
+  end
+
   defp card_message(%Result{kind: :plan_proposal, data: data} = result, show_nutrition) do
     lines =
       Enum.map(data.meals, fn meal ->
@@ -649,7 +684,8 @@ defmodule MiseWeb.ChatLive do
       card_kind: kind,
       text: safe(text, show_nutrition),
       week_start: week_start,
-      proposal_live: false
+      proposal_live: false,
+      recipes: []
     }
   end
 
@@ -729,6 +765,13 @@ defmodule MiseWeb.ChatLive do
 
   defp clarify_text(:low_confidence, show_nutrition) do
     safe("I'm not sure what you mean yet. Could you say it a different way?", show_nutrition)
+  end
+
+  defp clarify_text(:no_recipe_matches, show_nutrition) do
+    safe(
+      "I couldn't find a recipe for that. Try a shorter search, or browse the recipes page.",
+      show_nutrition
+    )
   end
 
   defp clarify_text(:no_recipes_to_plan, show_nutrition) do
@@ -919,6 +962,7 @@ defmodule MiseWeb.ChatLive do
       |> Map.put_new(:card_kind, nil)
       |> Map.put_new(:week_start, nil)
       |> Map.put_new(:proposal_live, false)
+      |> Map.put_new(:recipes, [])
 
     assign(socket, :messages, Enum.take([message | socket.assigns.messages], @message_cap))
   end
@@ -942,6 +986,7 @@ defmodule MiseWeb.ChatLive do
     |> Map.put_new(:card_kind, nil)
     |> Map.put_new(:week_start, nil)
     |> Map.put_new(:proposal_live, false)
+    |> Map.put_new(:recipes, [])
   end
 
   # Card and clarify text is deterministic or user-supplied, but a user or a

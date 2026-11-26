@@ -33,11 +33,26 @@ import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/mise"
 import topbar from "../vendor/topbar"
 
+// Keep the chat log pinned to the newest message without yanking the view when
+// the reader has scrolled up to read history.
+const ChatScroll = {
+  mounted() {
+    this.scrollToBottom()
+  },
+  updated() {
+    const distance = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight
+    if (distance < 120) this.scrollToBottom()
+  },
+  scrollToBottom() {
+    this.el.scrollTop = this.el.scrollHeight
+  },
+}
+
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder},
+  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, ChatScroll},
 })
 
 // Show progress bar on live navigation and form submits
@@ -103,19 +118,57 @@ window.addEventListener("phx:close-menus", () => {
 
 // Native <dialog> drawers: JS.show does not call showModal, so bridge the
 // open/close commands explicitly. The browser keeps the focus trap and Escape.
+const openDialogs = new Set()
+
+const closeDialog = (dialog) => {
+  if (dialog.open) {
+    dialog.close()
+  } else if (dialog.matches(":modal")) {
+    // A LiveView patch removed `open` while the dialog was still in the top
+    // layer, so close() alone would no-op and leave the page inert.
+    dialog.showModal()
+    dialog.close()
+  }
+}
+
+const watchDialog = (dialog) => {
+  if (dialog._openWatcher) return
+
+  dialog.addEventListener("close", () => openDialogs.delete(dialog.id))
+
+  // LiveView may remove the `open` attribute added by showModal() on the next
+  // patch. Re-open while the dialog is still marked open so the modal and its
+  // focus trap survive a server render.
+  const watcher = new MutationObserver(() => {
+    if (openDialogs.has(dialog.id) && !dialog.open) dialog.showModal()
+  })
+  watcher.observe(dialog, { attributes: true, attributeFilter: ["open"] })
+  dialog._openWatcher = watcher
+}
+
 window.addEventListener("phx:open-dialog", (event) => {
   const dialog = document.getElementById(event.detail.id)
-  if (dialog && !dialog.open) dialog.showModal()
+  if (!dialog) return
+
+  openDialogs.add(dialog.id)
+  watchDialog(dialog)
+  if (!dialog.open) dialog.showModal()
 })
 
 window.addEventListener("phx:close-dialog", (event) => {
   const dialog = document.getElementById(event.detail.id)
-  if (dialog && dialog.open) dialog.close()
+  if (!dialog) return
+
+  openDialogs.delete(dialog.id)
+  closeDialog(dialog)
 })
 
 // Close an open slot-editor dialog only after the server confirmed the save.
 window.addEventListener("phx:slot-saved", () => {
-  document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close())
+  document.querySelectorAll("dialog").forEach((dialog) => {
+    openDialogs.delete(dialog.id)
+    closeDialog(dialog)
+  })
 })
 
 // Flash countdowns: auto-dismiss after the bar drains, pause while hovered or

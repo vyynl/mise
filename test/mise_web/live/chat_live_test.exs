@@ -50,6 +50,9 @@ defmodule MiseWeb.ChatLiveTest do
       html = send_message(view, "add 2 kg onions")
       assert html =~ "Added 2 kg onions to the shopping list."
 
+      assert :binary.match(html, "add 2 kg onions") <
+               :binary.match(html, "Added 2 kg onions to the shopping list.")
+
       item = Repo.get_by(Item, name: "onions")
       assert item.source == :manual
       assert Decimal.equal?(item.quantity, Decimal.new("2"))
@@ -70,6 +73,33 @@ defmodule MiseWeb.ChatLiveTest do
       html = send_message(view, "check off milk")
       assert html =~ "couldn&#39;t find that item" or html =~ "couldn't find that item"
       assert Repo.all(Item) == []
+    end
+  end
+
+  describe "recipe search" do
+    test "finds a local recipe by title and ingredient text", %{conn: conn} do
+      user = user_fixture()
+      recipe = recipe_fixture(user, %{title: "Lemon Chicken"}, ["200 g chicken", "1 lemon"])
+      recipe_fixture(user, %{title: "Tomato Soup"}, ["500 g tomatoes"])
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+      html = send_message(view, "find me a chicken recipe")
+
+      assert html =~ "Lemon Chicken"
+      refute html =~ "Tomato Soup"
+      assert html =~ "/recipes/#{recipe.id}"
+    end
+
+    test "a miss clarifies without writing", %{conn: conn} do
+      user = user_fixture()
+      recipe_fixture(user, %{title: "Lemon Chicken"}, ["200 g chicken"])
+      before = Repo.aggregate(Mise.Recipes.Recipe, :count, :id)
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+      html = send_message(view, "find me a dragon fruit recipe")
+
+      assert html =~ "couldn&#39;t find a recipe" or html =~ "couldn't find a recipe"
+      assert Repo.aggregate(Mise.Recipes.Recipe, :count, :id) == before
     end
   end
 

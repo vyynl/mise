@@ -57,6 +57,11 @@ defmodule MiseWeb.HomeLiveTest do
 
     assert html =~ "Today’s target"
     assert html =~ "Protein"
+    assert html =~ "Carbs"
+    assert html =~ "Fat"
+    assert html =~ "/ 120 g"
+    assert html =~ "/ 220 g"
+    assert html =~ "/ 60 g"
     assert html =~ "Update targets"
   end
 

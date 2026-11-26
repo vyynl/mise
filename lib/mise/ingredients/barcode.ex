@@ -7,7 +7,7 @@ defmodule Mise.Ingredients.Barcode do
   persists anything.
   """
 
-  alias Mise.Ingredients.{OpenFoodFacts, Usda}
+  alias Mise.Ingredients.{NutritionLabel, OpenFoodFacts, Usda}
 
   @type candidate :: %{
           name: String.t() | nil,
@@ -30,6 +30,43 @@ defmodule Mise.Ingredients.Barcode do
   end
 
   def valid_barcode?(barcode), do: Regex.match?(~r/^\d{8,14}$/, barcode)
+
+  @doc """
+  Provenance for a confirmed scan.
+
+  A provider (`:off` or `:usda`) stays as the source when the user keeps the
+  provider name and every label nutrient. Any name or nutrient edit records a
+  manual confirmation.
+  """
+  def source_for(nil, _params, _show_nutrition), do: :manual
+
+  def source_for(%{source: :off} = candidate, params, show_nutrition) do
+    if edited?(candidate, params, show_nutrition), do: :manual_over_off, else: :off
+  end
+
+  def source_for(%{source: :usda} = candidate, params, show_nutrition) do
+    if edited?(candidate, params, show_nutrition), do: :manual, else: :usda
+  end
+
+  defp edited?(candidate, params, show_nutrition) do
+    name_changed = blank_to_nil(params["canonical_name"]) != candidate.name
+
+    nutrients_changed =
+      show_nutrition and NutritionLabel.params?(params) and
+        Enum.any?(NutritionLabel.fields(), fn {field, _param} ->
+          not same_decimal?(NutritionLabel.attrs(params)[field], candidate.per_100g[field])
+        end)
+
+    name_changed or nutrients_changed
+  end
+
+  defp same_decimal?(nil, nil), do: true
+  defp same_decimal?(nil, _), do: false
+  defp same_decimal?(_, nil), do: false
+  defp same_decimal?(left, right), do: Decimal.equal?(left, right)
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value), do: value
 
   defp lookup_providers(barcode, opts) do
     case OpenFoodFacts.lookup(barcode, opts) do

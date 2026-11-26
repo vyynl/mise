@@ -57,7 +57,19 @@ defmodule Mise.Ingredients.Usda do
         kcal: nutrient(nutrients, ["energy"], "KCAL"),
         protein_g: nutrient(nutrients, ["protein"], nil),
         carbs_g: nutrient(nutrients, ["carbohydrate, by difference"], nil),
-        fat_g: nutrient(nutrients, ["total lipid (fat)"], nil)
+        fat_g: nutrient(nutrients, ["total lipid (fat)"], nil),
+        saturated_fat_g: nutrient(nutrients, ["fatty acids, total saturated"], "G"),
+        trans_fat_g: nutrient(nutrients, ["fatty acids, total trans"], "G"),
+        cholesterol_mg: nutrient(nutrients, ["cholesterol"], "MG"),
+        sodium_mg: nutrient(nutrients, ["sodium, na", "sodium"], "MG"),
+        fiber_g: nutrient(nutrients, ["fiber, total dietary", "dietary fiber"], "G"),
+        sugars_g:
+          nutrient(
+            nutrients,
+            ["total sugars", "sugars, total including nlea", "sugars, total"],
+            "G"
+          ),
+        added_sugars_g: nutrient(nutrients, ["sugars, added", "added sugars"], "G")
       },
       source: :usda
     }
@@ -83,19 +95,41 @@ defmodule Mise.Ingredients.Usda do
   end
 
   defp nutrient(nutrients, names, unit) do
+    target = unit && String.downcase(unit)
+
+    case find_nutrient(nutrients, names) do
+      nil -> nil
+      {value, actual_unit} -> convert_unit(value, actual_unit, target)
+    end
+  end
+
+  defp find_nutrient(nutrients, names) do
     nutrients
     |> Enum.find(fn nutrient ->
       name = nutrient["nutrientName"] |> to_string() |> String.downcase()
-
-      name in names and
-        (is_nil(unit) or String.downcase(to_string(nutrient["unitName"])) == String.downcase(unit))
+      name in names
     end)
     |> case do
-      nil -> nil
-      %{"value" => value} -> to_decimal(value)
-      _ -> nil
+      nil ->
+        nil
+
+      nutrient ->
+        unit = nutrient["unitName"] |> to_string() |> String.downcase()
+        {to_decimal(nutrient["value"]), unit}
     end
   end
+
+  defp convert_unit(value, _actual_unit, nil), do: value
+  defp convert_unit(value, unit, unit), do: value
+  defp convert_unit(value, "g", "mg"), do: Decimal.mult(value, Decimal.new(1000))
+
+  defp convert_unit(value, "mg", "g"),
+    do: value |> Decimal.div(Decimal.new(1000)) |> Decimal.round(3)
+
+  defp convert_unit(value, unit, "mg") when unit in ["µg", "μg", "ug", "mcg"],
+    do: value |> Decimal.div(Decimal.new(1000)) |> Decimal.round(3)
+
+  defp convert_unit(_value, _actual_unit, _target), do: nil
 
   defp to_decimal(value) when is_number(value), do: Decimal.from_float(value * 1.0)
 

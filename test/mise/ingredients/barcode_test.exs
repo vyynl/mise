@@ -64,6 +64,55 @@ defmodule Mise.Ingredients.BarcodeTest do
       assert Decimal.equal?(Decimal.round(result.per_100g.kcal, 0), Decimal.new(884))
     end
 
+    test "normalizes label sub-nutrients and converts sodium and cholesterol to mg" do
+      Req.Test.stub(:barcode, fn conn ->
+        Req.Test.json(conn, %{
+          "status" => 1,
+          "product" => %{
+            "product_name" => "Butter",
+            "nutriments" => %{
+              "energy-kcal_100g" => 717,
+              "saturated-fat_100g" => "51.4",
+              "trans-fat_100g" => 3.3,
+              "cholesterol_100g" => 0.215,
+              "sodium_100g" => 0.011,
+              "fiber_100g" => 0,
+              "sugars_100g" => "0.06",
+              "added-sugars_100g" => 0
+            }
+          }
+        })
+      end)
+
+      assert {:ok, result} =
+               OpenFoodFacts.lookup(@barcode, req_options: [plug: {Req.Test, :barcode}])
+
+      assert Decimal.equal?(result.per_100g.saturated_fat_g, Decimal.new("51.4"))
+      assert Decimal.equal?(result.per_100g.trans_fat_g, Decimal.new("3.3"))
+      assert Decimal.equal?(result.per_100g.cholesterol_mg, Decimal.new("215"))
+      assert Decimal.equal?(result.per_100g.sodium_mg, Decimal.new("11"))
+      assert Decimal.equal?(result.per_100g.fiber_g, Decimal.new(0))
+      assert Decimal.equal?(result.per_100g.sugars_g, Decimal.new("0.06"))
+      assert Decimal.equal?(result.per_100g.added_sugars_g, Decimal.new(0))
+    end
+
+    test "derives sodium from salt when sodium is absent" do
+      Req.Test.stub(:barcode, fn conn ->
+        Req.Test.json(conn, %{
+          "status" => 1,
+          "product" => %{
+            "product_name" => "Salted Crackers",
+            "nutriments" => %{"energy-kcal_100g" => 450, "salt_100g" => 0.107}
+          }
+        })
+      end)
+
+      assert {:ok, result} =
+               OpenFoodFacts.lookup(@barcode, req_options: [plug: {Req.Test, :barcode}])
+
+      assert Decimal.equal?(result.per_100g.sodium_mg, Decimal.new("42.8"))
+    end
+
     test "missing products are not errors" do
       Req.Test.stub(:barcode, fn conn ->
         conn |> Plug.Conn.put_status(404) |> Req.Test.json(%{"status" => 0})
@@ -94,7 +143,18 @@ defmodule Mise.Ingredients.BarcodeTest do
                   "unitName" => "G",
                   "value" => 7.0
                 },
-                %{"nutrientName" => "Total lipid (fat)", "unitName" => "G", "value" => 1.5}
+                %{"nutrientName" => "Total lipid (fat)", "unitName" => "G", "value" => 1.5},
+                %{
+                  "nutrientName" => "Fatty acids, total saturated",
+                  "unitName" => "G",
+                  "value" => 0.2
+                },
+                %{"nutrientName" => "Fatty acids, total trans", "unitName" => "G", "value" => 0},
+                %{"nutrientName" => "Cholesterol", "unitName" => "MG", "value" => 5},
+                %{"nutrientName" => "Sodium, Na", "unitName" => "G", "value" => 0.05},
+                %{"nutrientName" => "Fiber, total dietary", "unitName" => "G", "value" => 1.0},
+                %{"nutrientName" => "Total Sugars", "unitName" => "G", "value" => 6.0},
+                %{"nutrientName" => "Sugars, added", "unitName" => "G", "value" => 3.0}
               ]
             }
           ]
@@ -112,6 +172,13 @@ defmodule Mise.Ingredients.BarcodeTest do
       assert Decimal.equal?(result.serving_size_g, Decimal.new(240))
       assert Decimal.equal?(result.per_100g.kcal, Decimal.new(45))
       assert Decimal.equal?(result.per_100g.protein_g, Decimal.new("1.2"))
+      assert Decimal.equal?(result.per_100g.saturated_fat_g, Decimal.new("0.2"))
+      assert Decimal.equal?(result.per_100g.trans_fat_g, Decimal.new(0))
+      assert Decimal.equal?(result.per_100g.cholesterol_mg, Decimal.new(5))
+      assert Decimal.equal?(result.per_100g.sodium_mg, Decimal.new(50))
+      assert Decimal.equal?(result.per_100g.fiber_g, Decimal.new(1))
+      assert Decimal.equal?(result.per_100g.sugars_g, Decimal.new(6))
+      assert Decimal.equal?(result.per_100g.added_sugars_g, Decimal.new(3))
     end
 
     test "without an API key it is a no-op" do
@@ -160,6 +227,54 @@ defmodule Mise.Ingredients.BarcodeTest do
                  api_key: "test-key",
                  req_options: [plug: {Req.Test, :barcode}]
                )
+    end
+  end
+
+  describe "confirmed source" do
+    @candidate %{
+      name: "Milk",
+      source: :off,
+      per_100g: %{saturated_fat_g: Decimal.new(2)}
+    }
+
+    test "keeps the provider when the name and nutrients are unchanged" do
+      assert Barcode.source_for(@candidate, %{"canonical_name" => "Milk"}, true) == :off
+
+      assert Barcode.source_for(
+               %{@candidate | source: :usda},
+               %{"canonical_name" => "Milk"},
+               true
+             ) == :usda
+    end
+
+    test "a sub-nutrient edit marks Open Food Facts as manual" do
+      params = %{
+        "canonical_name" => "Milk",
+        "serving_size_g" => "100",
+        "saturated_fat_g_per_serving" => "3"
+      }
+
+      assert Barcode.source_for(@candidate, params, true) == :manual_over_off
+    end
+
+    test "a name edit marks USDA as manual" do
+      candidate = %{@candidate | source: :usda}
+
+      assert Barcode.source_for(candidate, %{"canonical_name" => "Oat Milk"}, true) == :manual
+    end
+
+    test "nutrition edits are ignored when nutrition display is off" do
+      params = %{
+        "canonical_name" => "Milk",
+        "serving_size_g" => "100",
+        "saturated_fat_g_per_serving" => "3"
+      }
+
+      assert Barcode.source_for(@candidate, params, false) == :off
+    end
+
+    test "manual entry has manual provenance" do
+      assert Barcode.source_for(nil, %{"canonical_name" => "Milk"}, true) == :manual
     end
   end
 end

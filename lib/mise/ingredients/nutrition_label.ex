@@ -109,35 +109,38 @@ defmodule Mise.Ingredients.NutritionLabel do
     )
   end
 
-  @doc "Container weight derived from serving size and servings per container."
-  def derived_purchase_grams(%{serving_size_g: serving, servings_per_container: container})
-      when not is_nil(serving) and not is_nil(container) do
+  @doc """
+  Grams for one purchase unit, treating the purchase unit as the package.
+
+  A serving size makes the ingredient weighted: the purchase weight is serving
+  grams times servings per container. A missing servings-per-container counts
+  as one serving. Without a serving size the ingredient stays count-style and
+  this returns nil.
+  """
+  def purchase_grams(%{serving_size_g: nil}), do: nil
+
+  def purchase_grams(%{serving_size_g: serving} = attrs) do
+    servings = Map.get(attrs, :servings_per_container) || Decimal.new(1)
+
     if Decimal.compare(serving, Decimal.new(0)) == :gt and
-         Decimal.compare(container, Decimal.new(0)) == :gt do
-      Decimal.mult(serving, container)
+         Decimal.compare(servings, Decimal.new(0)) == :gt do
+      Decimal.mult(serving, servings)
     end
   end
 
-  def derived_purchase_grams(_attrs), do: nil
-
   @doc """
-  Fills `default_grams_per_unit` from serving size times servings per container
-  when the purchase unit is blank or explicitly a container.
-  """
-  def with_derived_purchase_unit(attrs) do
-    if is_nil(Map.get(attrs, :default_grams_per_unit)) and
-         Map.get(attrs, :default_unit) in [nil, "", "container"] do
-      case derived_purchase_grams(attrs) do
-        nil ->
-          attrs
+  Fills `default_grams_per_unit` from the label.
 
-        grams ->
-          %{
-            attrs
-            | default_unit: Map.get(attrs, :default_unit) || "container",
-              default_grams_per_unit: grams
-          }
-      end
+  A serving size makes the ingredient weighted; a blank serving size clears the
+  purchase weight and keeps it count-style. A blank purchase unit becomes
+  `"container"` when a weight is derived.
+  """
+  def with_purchase_weight(attrs) do
+    grams = purchase_grams(attrs)
+    attrs = Map.put(attrs, :default_grams_per_unit, grams)
+
+    if grams && is_nil(Map.get(attrs, :default_unit)) do
+      Map.put(attrs, :default_unit, "container")
     else
       attrs
     end

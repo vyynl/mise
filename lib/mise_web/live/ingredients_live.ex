@@ -23,7 +23,7 @@ defmodule MiseWeb.IngredientsLive do
       |> assign(:query, "")
       |> assign(:category, "")
       |> assign(:filter_unit, nil)
-      |> assign(:filter_waste, nil)
+      |> assign(:filter_perishable, nil)
       |> assign(:filter_source, nil)
       |> assign(:unit_options, [])
       |> assign(:editing, nil)
@@ -35,6 +35,7 @@ defmodule MiseWeb.IngredientsLive do
       |> assign(:merge_targets, [])
       |> assign(:merge_open, false)
       |> assign(:merge_nonce, 0)
+      |> assign(:actions_ingredient, nil)
       |> assign(:form_errors, [])
       |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
       |> assign(:ingredients, [])
@@ -70,7 +71,6 @@ defmodule MiseWeb.IngredientsLive do
     socket =
       socket
       |> assign(:query, params["query"] || "")
-      |> assign(:category, params["category"] || "")
       |> load()
 
     {:noreply, socket}
@@ -80,8 +80,9 @@ defmodule MiseWeb.IngredientsLive do
     socket =
       socket
       |> maybe_assign_filter(:filter_unit, params["unit"])
-      |> maybe_assign_filter(:filter_waste, params["waste"])
+      |> maybe_assign_filter(:filter_perishable, params["perishable"])
       |> maybe_assign_filter(:filter_source, params["source"])
+      |> maybe_assign_filter(:category, params["category"])
       |> load()
 
     {:noreply, socket}
@@ -90,8 +91,9 @@ defmodule MiseWeb.IngredientsLive do
   def handle_event("clear_filters", _params, socket) do
     {:noreply,
      socket
+     |> assign(:category, "")
      |> assign(:filter_unit, nil)
-     |> assign(:filter_waste, nil)
+     |> assign(:filter_perishable, nil)
      |> assign(:filter_source, nil)
      |> load()}
   end
@@ -149,11 +151,8 @@ defmodule MiseWeb.IngredientsLive do
   end
 
   def handle_event("edit", %{"id" => id}, socket) do
-    case Ingredients.get_ingredient(parse_id(id)) do
-      nil ->
-        {:noreply, put_flash(socket, :error, "Ingredient not found.")}
-
-      ingredient ->
+    case {MiseWeb.LiveAuth.authorize(socket), Ingredients.get_ingredient(parse_id(id))} do
+      {{:ok, _user}, %Ingredient{} = ingredient} ->
         {:noreply,
          socket
          |> assign(:editing, ingredient)
@@ -161,6 +160,49 @@ defmodule MiseWeb.IngredientsLive do
          |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
          |> assign(:form_category, Atom.to_string(ingredient.category))
          |> assign(:show_spice_nutrition, false)}
+
+      {{:ok, _user}, nil} ->
+        {:noreply, put_flash(socket, :error, "Ingredient not found.")}
+
+      {{:error, _reason}, _ingredient} ->
+        unauthenticated(socket)
+    end
+  end
+
+  def handle_event("open_actions", %{"id" => id}, socket) do
+    case {MiseWeb.LiveAuth.authorize(socket), Ingredients.get_ingredient(parse_id(id))} do
+      {{:ok, _user}, %Ingredient{} = ingredient} ->
+        {:noreply, assign(socket, :actions_ingredient, ingredient)}
+
+      {{:ok, _user}, nil} ->
+        {:noreply, put_flash(socket, :error, "Ingredient not found.")}
+
+      {{:error, _reason}, _ingredient} ->
+        unauthenticated(socket)
+    end
+  end
+
+  def handle_event("toggle_perishable", %{"id" => id}, socket) do
+    with {:ok, _user} <- MiseWeb.LiveAuth.authorize(socket),
+         %Ingredient{} = ingredient <- Ingredients.get_ingredient(parse_id(id)) do
+      perishable = not ingredient.is_perishable
+
+      case Ingredients.update_ingredient(ingredient, %{
+             is_perishable: perishable,
+             waste_tracked: perishable
+           }) do
+        {:ok, _updated} ->
+          {:noreply, load(socket)}
+
+        {:error, %Ecto.Changeset{}} ->
+          {:noreply,
+           socket
+           |> load()
+           |> put_flash(:error, "Could not update that ingredient.")}
+      end
+    else
+      nil -> {:noreply, put_flash(socket, :error, "Ingredient not found.")}
+      {:error, _reason} -> unauthenticated(socket)
     end
   end
 
@@ -309,6 +351,7 @@ defmodule MiseWeb.IngredientsLive do
           {:ok, deleted} ->
             {:noreply,
              socket
+             |> assign(:actions_ingredient, nil)
              |> load()
              |> put_flash(:info, "Deleted #{deleted.canonical_name}.")}
 
@@ -381,22 +424,6 @@ defmodule MiseWeb.IngredientsLive do
                 class="input input-bordered input-sm w-full"
               />
             </.field>
-            <.field for="ingredient-category-filter" label="Category">
-              <select
-                id="ingredient-category-filter"
-                name="category"
-                class="select select-bordered select-sm"
-              >
-                <option value="">All categories</option>
-                <option
-                  :for={category <- Ingredient.categories()}
-                  value={category}
-                  selected={@category == Atom.to_string(category)}
-                >
-                  {category_label(category)}
-                </option>
-              </select>
-            </.field>
           </form>
         </.toolbar>
       </.section_card>
@@ -404,12 +431,17 @@ defmodule MiseWeb.IngredientsLive do
       <.section_card class="mt-4">
         <div class="table-wrap">
           <div
-            :if={@filter_unit || @filter_waste || @filter_source}
+            :if={@category != "" || @filter_unit || @filter_perishable || @filter_source}
             class="mb-2 flex flex-wrap items-center gap-2 text-xs"
           >
             <span class="eyebrow">Active filters</span>
+            <.badge :if={@category != ""} tone={:muted}>
+              category: {category_filter_label(@category)}
+            </.badge>
             <.badge :if={@filter_unit} tone={:muted}>unit: {@filter_unit}</.badge>
-            <.badge :if={@filter_waste} tone={:muted}>waste: {@filter_waste}</.badge>
+            <.badge :if={@filter_perishable} tone={:muted}>
+              perishable: {@filter_perishable}
+            </.badge>
             <.badge :if={@filter_source} tone={:muted}>
               source: {source_label_filter(@filter_source)}
             </.badge>
@@ -421,9 +453,26 @@ defmodule MiseWeb.IngredientsLive do
             <caption class="sr-only">Ingredient catalog</caption>
             <thead>
               <tr>
-                <th scope="col">Ingredient</th>
-                <th scope="col">Category</th>
-                <th scope="col" class="min-w-40">
+                <th scope="col" class="align-top"><span class="block">Ingredient</span></th>
+                <th scope="col" class="min-w-36 align-top">
+                  <span class="block">Category</span>
+                  <select
+                    name="filter[category]"
+                    phx-change="filter_changed"
+                    class="select select-ghost select-xs mt-1 w-full"
+                    aria-label="Filter by category"
+                  >
+                    <option value="" selected={@category == ""}>All</option>
+                    <option
+                      :for={category <- Ingredient.categories()}
+                      value={category}
+                      selected={@category == Atom.to_string(category)}
+                    >
+                      {category_label(category)}
+                    </option>
+                  </select>
+                </th>
+                <th scope="col" class="min-w-40 align-top">
                   <span class="block">Purchase unit</span>
                   <select
                     name="filter[unit]"
@@ -445,22 +494,24 @@ defmodule MiseWeb.IngredientsLive do
                     </option>
                   </select>
                 </th>
-                <th scope="col">Grams / unit</th>
-                <th scope="col" class="min-w-32">
-                  <span class="block">Waste</span>
+                <th scope="col" class="align-top">
+                  <span class="block">Servings / container</span>
+                </th>
+                <th scope="col" class="align-top"><span class="block">Purchase weight</span></th>
+                <th scope="col" class="min-w-32 align-top">
+                  <span class="block">Perishable</span>
                   <select
-                    name="filter[waste]"
+                    name="filter[perishable]"
                     phx-change="filter_changed"
                     class="select select-ghost select-xs mt-1 w-full"
-                    aria-label="Filter by waste tracking"
+                    aria-label="Filter by perishable"
                   >
-                    <option value="" selected={is_nil(@filter_waste)}>All</option>
-                    <option value="tracked" selected={@filter_waste == "tracked"}>Tracked</option>
-                    <option value="staple" selected={@filter_waste == "staple"}>Staple</option>
+                    <option value="" selected={is_nil(@filter_perishable)}>All</option>
+                    <option value="yes" selected={@filter_perishable == "yes"}>Perishable</option>
+                    <option value="no" selected={@filter_perishable == "no"}>Shelf-stable</option>
                   </select>
                 </th>
-                <th scope="col">Nutrition</th>
-                <th scope="col" class="min-w-36">
+                <th scope="col" class="min-w-36 align-top">
                   <span class="block">Source</span>
                   <select
                     name="filter[source]"
@@ -480,25 +531,30 @@ defmodule MiseWeb.IngredientsLive do
                     </option>
                   </select>
                 </th>
-                <th scope="col"><span class="sr-only">Actions</span></th>
+                <th scope="col" class="align-top"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
               <tr :for={ingredient <- @ingredients}>
-                <td>
+                <td class="align-top">
                   <p class="font-medium">{ingredient.canonical_name}</p>
-                  <p class="text-xs muted">{source_label(ingredient.source)}</p>
                 </td>
-                <td>{category_label(ingredient.category)}</td>
-                <td>{ingredient.default_unit || "—"}</td>
-                <td>{grams_per_unit(ingredient)}</td>
-                <td>
-                  <.badge tone={if ingredient.waste_tracked, do: :muted, else: :success}>
-                    {if ingredient.waste_tracked, do: "tracked", else: "staple"}
-                  </.badge>
+                <td class="align-top">{category_label(ingredient.category)}</td>
+                <td class="align-top">{ingredient.default_unit || "—"}</td>
+                <td class="align-top">{servings_per_container(ingredient)}</td>
+                <td class="align-top">{grams_per_unit(ingredient)}</td>
+                <td class="align-top">
+                  <input
+                    type="checkbox"
+                    class="checkbox checkbox-sm"
+                    checked={ingredient.is_perishable}
+                    phx-click="toggle_perishable"
+                    phx-value-id={ingredient.id}
+                    aria-label={"Toggle perishable for #{ingredient.canonical_name}"}
+                  />
                 </td>
-                <td class="max-w-48 text-xs">{macros_summary(ingredient, @show_nutrition)}</td>
-                <td class="text-right">
+                <td class="align-top text-xs">{source_label(ingredient.source)}</td>
+                <td class="align-top text-right">
                   <div class="hidden items-center justify-end gap-1 sm:flex">
                     <button
                       type="button"
@@ -507,9 +563,9 @@ defmodule MiseWeb.IngredientsLive do
                         JS.push("edit", value: %{"id" => ingredient.id})
                         |> open_drawer("ingredient-editor")
                       }
-                      aria-label={"Edit #{ingredient.canonical_name}"}
+                      aria-label={"Preview #{ingredient.canonical_name}"}
                     >
-                      Edit
+                      Preview
                     </button>
                     <button
                       type="button"
@@ -536,51 +592,17 @@ defmodule MiseWeb.IngredientsLive do
                     </button>
                   </div>
 
-                  <details class="dropdown dropdown-end sm:hidden">
-                    <summary
-                      class="btn btn-ghost btn-sm btn-circle"
-                      aria-label={"Actions for #{ingredient.canonical_name}"}
-                    >
-                      <.icon name="hero-ellipsis-horizontal" class="size-5" />
-                    </summary>
-                    <ul class="dropdown-content menu z-50 max-h-[min(70dvh,24rem)] w-52 max-w-[calc(100vw_-_2rem)] overflow-y-auto overscroll-contain rounded-box bg-base-100 p-2 shadow">
-                      <li>
-                        <button
-                          type="button"
-                          phx-click={
-                            JS.push("edit", value: %{"id" => ingredient.id})
-                            |> open_drawer("ingredient-editor")
-                          }
-                        >
-                          Edit
-                        </button>
-                      </li>
-                      <li>
-                        <button
-                          type="button"
-                          phx-click={
-                            JS.push("open_merge", value: %{"id" => ingredient.id})
-                            |> open_drawer("ingredient-merge")
-                          }
-                        >
-                          Merge
-                        </button>
-                      </li>
-                      <li>
-                        <button
-                          type="button"
-                          class="text-error"
-                          phx-click="delete"
-                          phx-value-id={ingredient.id}
-                          data-confirm={
-                            "Delete #{ingredient.canonical_name}? Recipe lines keep their raw text but lose the catalog link."
-                          }
-                        >
-                          Delete
-                        </button>
-                      </li>
-                    </ul>
-                  </details>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm btn-circle sm:hidden"
+                    phx-click={
+                      JS.push("open_actions", value: %{"id" => ingredient.id})
+                      |> open_drawer("ingredient-actions")
+                    }
+                    aria-label={"Actions for #{ingredient.canonical_name}"}
+                  >
+                    <.icon name="hero-ellipsis-horizontal" class="size-5" />
+                  </button>
                 </td>
               </tr>
             </tbody>
@@ -639,7 +661,7 @@ defmodule MiseWeb.IngredientsLive do
         <form
           id="ingredient-form"
           phx-submit={if @editing, do: "update", else: "create"}
-          class="grid gap-3 sm:grid-cols-2"
+          class="grid grid-cols-1 gap-3 sm:grid-cols-2"
         >
           <.ingredient_fields
             ingredient={@editing}
@@ -730,6 +752,53 @@ defmodule MiseWeb.IngredientsLive do
           </div>
         </:footer>
       </.drawer>
+
+      <.drawer
+        id="ingredient-actions"
+        title={
+          if @actions_ingredient,
+            do: "Actions for #{@actions_ingredient.canonical_name}",
+            else: "Ingredient actions"
+        }
+      >
+        <div :if={@actions_ingredient} class="grid gap-2">
+          <button
+            type="button"
+            class="btn btn-outline justify-start"
+            phx-click={
+              JS.push("edit", value: %{"id" => @actions_ingredient.id})
+              |> close_drawer("ingredient-actions")
+              |> open_drawer("ingredient-editor")
+            }
+          >
+            <.icon name="hero-eye" class="size-4" /> Preview
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline justify-start"
+            phx-click={
+              JS.push("open_merge", value: %{"id" => @actions_ingredient.id})
+              |> close_drawer("ingredient-actions")
+              |> open_drawer("ingredient-merge")
+            }
+          >
+            <.icon name="hero-arrows-right-left" class="size-4" /> Merge
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline justify-start text-error"
+            phx-click={
+              JS.push("delete", value: %{"id" => @actions_ingredient.id})
+              |> close_drawer("ingredient-actions")
+            }
+            data-confirm={
+              "Delete #{@actions_ingredient.canonical_name}? Recipe lines keep their raw text but lose the catalog link."
+            }
+          >
+            <.icon name="hero-trash" class="size-4" /> Delete
+          </button>
+        </div>
+      </.drawer>
     </Layouts.app>
     """
   end
@@ -743,7 +812,7 @@ defmodule MiseWeb.IngredientsLive do
     ~H"""
     <h3 class="eyebrow sm:col-span-2">Ingredient details</h3>
 
-    <label class="form-control sm:col-span-2">
+    <label class="form-control">
       <span class="label-text">Name</span>
       <input
         type="text"
@@ -779,45 +848,23 @@ defmodule MiseWeb.IngredientsLive do
         class="input input-bordered"
       />
     </label>
-    <label class="form-control">
-      <span class="label-text">Grams per unit</span>
-      <input
-        type="number"
-        step="0.1"
-        min="0"
-        name="ingredient[default_grams_per_unit]"
-        value={@ingredient && decimal_input(@ingredient.default_grams_per_unit)}
-        class="input input-bordered"
-      />
-      <span class="mt-1 text-xs opacity-60">
-        Leave blank to derive container weight from serving size times servings per container.
-      </span>
-    </label>
-    <label class="label cursor-pointer justify-start gap-2">
-      <input
-        type="checkbox"
-        name="ingredient[is_perishable]"
-        value="true"
-        checked={@ingredient && @ingredient.is_perishable}
-        class="checkbox"
-      />
-      <span class="label-text">Perishable</span>
-    </label>
-    <label class="label cursor-pointer justify-start gap-2">
-      <input
-        type="checkbox"
-        name="ingredient[waste_tracked]"
-        value="true"
-        checked={is_nil(@ingredient) or @ingredient.waste_tracked}
-        class="checkbox"
-      />
-      <span class="label-text">
-        Count as planning waste
-        <span class="block text-xs muted">
-          Turn off for pantry staples like garlic; leftovers stop blocking approval.
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-1 sm:col-span-2">
+      <label class="label min-w-0 cursor-pointer justify-start gap-2 py-1">
+        <input
+          type="checkbox"
+          name="ingredient[is_perishable]"
+          value="true"
+          checked={@ingredient && @ingredient.is_perishable}
+          class="checkbox checkbox-sm"
+        />
+        <span class="label-text min-w-0 whitespace-normal">
+          Perishable
+          <span class="block text-xs muted">
+            Perishables count toward planning waste; shelf-stable items do not.
+          </span>
         </span>
-      </span>
-    </label>
+      </label>
+    </div>
 
     <%= if @show_nutrition do %>
       <%= if nutrition_hidden_for_spice?(@form_category, @show_spice_nutrition) do %>
@@ -891,7 +938,7 @@ defmodule MiseWeb.IngredientsLive do
       Ingredients.list_ingredients(query: socket.assigns.query, category: socket.assigns.category)
       |> filter_rows(
         socket.assigns.filter_unit,
-        socket.assigns.filter_waste,
+        socket.assigns.filter_perishable,
         socket.assigns.filter_source
       )
 
@@ -908,10 +955,10 @@ defmodule MiseWeb.IngredientsLive do
     |> assign(:pending_count, length(Ingredients.list_pending_review()))
   end
 
-  defp filter_rows(ingredients, unit, waste, source) do
+  defp filter_rows(ingredients, unit, perishable, source) do
     ingredients
     |> filter_unit(unit)
-    |> filter_waste(waste)
+    |> filter_perishable(perishable)
     |> filter_source(source)
   end
 
@@ -925,11 +972,11 @@ defmodule MiseWeb.IngredientsLive do
   defp filter_unit(ingredients, unit),
     do: Enum.filter(ingredients, &(&1.default_unit == unit))
 
-  defp filter_waste(ingredients, nil), do: ingredients
-  defp filter_waste(ingredients, ""), do: ingredients
-  defp filter_waste(ingredients, "tracked"), do: Enum.filter(ingredients, & &1.waste_tracked)
-  defp filter_waste(ingredients, "staple"), do: Enum.reject(ingredients, & &1.waste_tracked)
-  defp filter_waste(ingredients, _value), do: ingredients
+  defp filter_perishable(ingredients, nil), do: ingredients
+  defp filter_perishable(ingredients, ""), do: ingredients
+  defp filter_perishable(ingredients, "yes"), do: Enum.filter(ingredients, & &1.is_perishable)
+  defp filter_perishable(ingredients, "no"), do: Enum.reject(ingredients, & &1.is_perishable)
+  defp filter_perishable(ingredients, _value), do: ingredients
 
   defp filter_source(ingredients, nil), do: ingredients
   defp filter_source(ingredients, ""), do: ingredients
@@ -951,72 +998,46 @@ defmodule MiseWeb.IngredientsLive do
       canonical_name: params["canonical_name"],
       category: params["category"],
       is_perishable: params["is_perishable"] == "true",
-      waste_tracked: params["waste_tracked"] == "true",
-      default_unit: blank_to_nil(params["default_unit"]),
-      default_grams_per_unit: decimal(params["default_grams_per_unit"])
+      waste_tracked: params["is_perishable"] == "true",
+      default_unit: blank_to_nil(params["default_unit"])
     }
 
     if show_nutrition and NutritionLabel.params?(params) do
       base
       |> Map.merge(NutritionLabel.attrs(params))
-      |> NutritionLabel.with_derived_purchase_unit()
+      |> NutritionLabel.with_purchase_weight()
     else
       base
     end
   end
 
-  defp decimal(""), do: nil
-  defp decimal(nil), do: nil
-  defp decimal(value), do: value
-
-  defp decimal_input(nil), do: nil
-
-  defp decimal_input(decimal) do
-    decimal
-    |> Decimal.normalize()
-    |> Decimal.to_string(:normal)
-  end
-
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(value), do: value
-
-  defp macros_summary(_ingredient, false), do: "nutrition hidden"
-
-  defp macros_summary(%{category: :spices}, true), do: "macros zeroed for planning"
-
-  defp macros_summary(ingredient, true) do
-    case Ingredient.planner_macros(ingredient) do
-      {:ok, macros} ->
-        serving = ingredient.serving_size_g || Decimal.new(100)
-
-        kcal =
-          macros.kcal
-          |> Decimal.mult(serving)
-          |> Decimal.div(Decimal.new(100))
-
-        protein =
-          macros.protein_g
-          |> Decimal.mult(serving)
-          |> Decimal.div(Decimal.new(100))
-
-        "#{Decimal.round(kcal, 0)} kcal · #{Decimal.round(protein, 1)}g protein " <>
-          "per #{Decimal.round(serving, 1)} g"
-
-      :unknown ->
-        "macros unknown"
-    end
-  end
 
   defp grams_per_unit(%{default_grams_per_unit: nil}), do: "—"
 
   defp grams_per_unit(%{default_grams_per_unit: grams}),
     do: "#{Decimal.round(grams, 1)} g"
 
+  defp servings_per_container(%{servings_per_container: nil}), do: "—"
+
+  defp servings_per_container(%{servings_per_container: value}),
+    do: value |> Decimal.normalize() |> Decimal.to_string(:normal)
+
   defp source_label(:generic_pending_review), do: "needs review"
   defp source_label(:manual_over_off), do: "manual (from OFF)"
   defp source_label(:off), do: "Open Food Facts"
   defp source_label(:usda), do: "USDA"
   defp source_label(:manual), do: "manual"
+
+  defp category_filter_label(value) do
+    Ingredient.categories()
+    |> Enum.find(fn category -> Atom.to_string(category) == value end)
+    |> case do
+      nil -> value
+      category -> category_label(category)
+    end
+  end
 
   defp source_label_filter("pending"), do: "needs review"
   defp source_label_filter("manual_over_off"), do: "manual (from OFF)"

@@ -249,7 +249,7 @@ defmodule Mise.Ingredients do
 
   def update_ingredient(%Ingredient{} = ingredient, attrs) do
     ingredient
-    |> Ingredient.changeset(attrs)
+    |> Ingredient.changeset(sync_waste_tracking(attrs))
     |> Repo.update()
   end
 
@@ -406,6 +406,7 @@ defmodule Mise.Ingredients do
     attrs
     |> Map.put_new(:source, :manual)
     |> derive_perishable()
+    |> derive_waste_tracked()
   end
 
   defp derive_perishable(attrs) do
@@ -413,6 +414,24 @@ defmodule Mise.Ingredients do
       attrs
     else
       Map.put(attrs, :is_perishable, Categories.perishable?(Map.get(attrs, :category)))
+    end
+  end
+
+  # Waste is perishability policy: perishables count, shelf-stable items do not.
+  # An explicit waste_tracked wins so callers can still override it.
+  defp derive_waste_tracked(attrs) do
+    if Map.has_key?(attrs, :waste_tracked) do
+      attrs
+    else
+      Map.put(attrs, :waste_tracked, Map.get(attrs, :is_perishable, false))
+    end
+  end
+
+  defp sync_waste_tracking(attrs) do
+    if Map.has_key?(attrs, :waste_tracked) or not Map.has_key?(attrs, :is_perishable) do
+      attrs
+    else
+      Map.put(attrs, :waste_tracked, Map.get(attrs, :is_perishable))
     end
   end
 

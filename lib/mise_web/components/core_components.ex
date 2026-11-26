@@ -697,11 +697,11 @@ defmodule MiseWeb.CoreComponents do
   def nutrition_facts(assigns) do
     ~H"""
     <fieldset class={[
-      "rounded-box border-2 border-base-content/80 bg-base-100 p-4 text-base-content",
+      "min-w-0 w-full rounded-box border-2 border-base-content/80 bg-base-100 p-4 text-base-content",
       @class
     ]}>
       <legend class="sr-only">Nutrition Facts</legend>
-      <p class="font-display text-3xl font-black tracking-tight">Nutrition Facts</p>
+      <p class="font-display text-2xl font-black tracking-tight sm:text-3xl">Nutrition Facts</p>
 
       <div class="mt-2 border-b-8 border-base-content pb-2">
         <.label_value label="Servings per container">
@@ -712,13 +712,13 @@ defmodule MiseWeb.CoreComponents do
             inputmode="decimal"
             name="ingredient[servings_per_container]"
             value={@values["servings_per_container"]}
-            class="w-20 border-0 border-b border-base-content/30 bg-transparent px-1 py-0 text-right font-semibold focus:border-primary focus:outline-none"
+            class="w-20 shrink-0 border-0 border-b border-base-content/30 bg-transparent px-1 py-0 text-right font-semibold focus:border-primary focus:outline-none"
             aria-label="Servings per container"
           />
         </.label_value>
 
         <.label_value label="Serving size">
-          <span class="flex flex-wrap items-baseline justify-end gap-1">
+          <span class="flex min-w-0 flex-wrap items-baseline justify-end gap-1">
             <input
               type="number"
               step="0.1"
@@ -726,7 +726,7 @@ defmodule MiseWeb.CoreComponents do
               inputmode="decimal"
               name="ingredient[serving_units]"
               value={@values["serving_units"]}
-              class="w-16 border-0 border-b border-base-content/30 bg-transparent px-1 py-0 text-right font-semibold focus:border-primary focus:outline-none"
+              class="w-16 shrink-0 border-0 border-b border-base-content/30 bg-transparent px-1 py-0 text-right font-semibold focus:border-primary focus:outline-none"
               aria-label="Units per serving"
             />
             <span class="text-sm font-semibold">{@default_unit || "unit"}</span>
@@ -738,7 +738,7 @@ defmodule MiseWeb.CoreComponents do
               inputmode="decimal"
               name="ingredient[serving_size_g]"
               value={@values["serving_size_g"]}
-              class="w-20 border-0 border-b border-base-content/30 bg-transparent px-1 py-0 text-right font-semibold focus:border-primary focus:outline-none"
+              class="w-20 shrink-0 border-0 border-b border-base-content/30 bg-transparent px-1 py-0 text-right font-semibold focus:border-primary focus:outline-none"
               aria-label="Serving size in grams"
             />
             <span class="text-sm font-semibold">g)</span>
@@ -748,7 +748,7 @@ defmodule MiseWeb.CoreComponents do
 
       <p class="mt-2 text-xs font-bold uppercase tracking-wide">Amount per serving</p>
 
-      <div class="flex items-baseline justify-between gap-2 border-b-8 border-base-content py-1">
+      <div class="flex min-w-0 flex-wrap items-baseline justify-between gap-2 border-b-8 border-base-content py-1">
         <span class="font-display text-xl font-bold">Calories</span>
         <input
           type="number"
@@ -843,7 +843,7 @@ defmodule MiseWeb.CoreComponents do
 
   defp label_value(assigns) do
     ~H"""
-    <div class="flex items-baseline justify-between gap-2 py-0.5">
+    <div class="flex min-w-0 flex-wrap items-baseline justify-between gap-2 py-0.5">
       <span class="text-sm font-semibold">{@label}</span>
       {render_slot(@inner_block)}
     </div>
@@ -858,11 +858,14 @@ defmodule MiseWeb.CoreComponents do
 
   defp nutrient_row(assigns) do
     ~H"""
-    <div class={["flex items-baseline justify-between gap-2 py-1", @indent && "pl-4"]}>
-      <span class={["text-sm", if(@indent, do: "font-normal", else: "font-bold")]}>
+    <div class={[
+      "flex min-w-0 flex-wrap items-baseline justify-between gap-2 py-1",
+      @indent && "pl-4"
+    ]}>
+      <span class={["min-w-0 text-sm", if(@indent, do: "font-normal", else: "font-bold")]}>
         {@label}
       </span>
-      <span class="flex items-baseline gap-1">
+      <span class="flex shrink-0 items-baseline gap-1">
         <input
           type="number"
           step="0.1"

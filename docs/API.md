@@ -192,6 +192,7 @@ against the database; every write also re-reads the live row.
 
 | Intent | Handler behaviour |
 |---|---|
+| `recipe.discover` | Searches local recipe titles, cuisines, and raw ingredient text. Returns up to five links. Read-only. |
 | `plan.propose` | Loads or starts the week, returns a `Planner.propose/2` preview. **Assigns no slots** (opening a new week creates the plan row and its slots). |
 | `plan.propose` (`apply: true`) | Applies the server-held proposal through `Planner.apply/3`. Only a rule-classified confirmation may set the flag; a model-classified turn clarifies. |
 | `plan.approve` | `Planner.approve/2` only; blocked plans clarify with the readiness/waste rows, then `ShoppingList.sync_for_plan/1`. |

@@ -188,7 +188,7 @@ only through an ingredient density or a per-ingredient conversion row.
 
 The adversarial cases are tests: a half onion, a quarter cabbage, a partly used
 herb bunch, and batch surplus without a leftover consumer. The half onion still
-blocks; a pantry staple with `waste_tracked: false` (garlic) does not.
+blocks; an explicitly untracked item (`waste_tracked: false`, garlic) does not.
 
 ### Fingerprints and acknowledgements
 

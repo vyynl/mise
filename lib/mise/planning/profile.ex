@@ -148,36 +148,41 @@ defmodule Mise.Planning.Profile do
   end
 
   # A goal without a way to compute targets would be a lie: require either all
-  # four body metrics (baseline derivation) or a complete explicit target set.
+  # four explicit targets or a goal plus all four body metrics.
   defp validate_goal_block(changeset) do
     if get_field(changeset, :goals_opt_in) do
-      changeset
-      |> validate_required([:goal], message: "is required when goals are enabled")
-      |> validate_target_source()
+      if explicit_targets?(changeset) do
+        changeset
+      else
+        changeset
+        |> validate_required([:goal], message: "is required for the body-metric estimate")
+        |> validate_target_source()
+      end
     else
       changeset
     end
   end
 
   defp validate_target_source(changeset) do
-    explicit? =
-      Enum.all?([:target_kcal, :target_protein_g, :target_carbs_g, :target_fat_g], fn field ->
-        not is_nil(get_field(changeset, field))
-      end)
-
     metrics? =
       Enum.all?([:sex, :age, :height_cm, :weight_kg], fn field ->
         not is_nil(get_field(changeset, field))
       end)
 
-    if explicit? or metrics? do
+    if explicit_targets?(changeset) or metrics? do
       changeset
     else
       add_error(
         changeset,
         :goals_opt_in,
-        "needs body metrics (sex, age, height, weight) or explicit macro targets"
+        "needs body metrics (sex, age, height, weight) or all four explicit macro targets"
       )
     end
+  end
+
+  defp explicit_targets?(changeset) do
+    Enum.all?([:target_kcal, :target_protein_g, :target_carbs_g, :target_fat_g], fn field ->
+      not is_nil(get_field(changeset, field))
+    end)
   end
 end

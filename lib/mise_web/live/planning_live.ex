@@ -297,62 +297,121 @@ defmodule MiseWeb.PlanningLive do
               label="Use macro targets when planning my meals"
               checked={@form.goals_opt_in}
             />
-            <div class="mt-4 grid gap-3 sm:grid-cols-3">
-              <.field for="profile-goal" label="Goal">
-                <select id="profile-goal" name="profile[goal]" class="select select-bordered w-full">
-                  <option value="" selected={@form.goal in [nil, ""]}>—</option>
-                  <option
-                    :for={goal <- Profile.goal_values()}
-                    value={goal}
-                    selected={to_string(goal) == to_string(@form.goal)}
-                  >
-                    {goal}
-                  </option>
-                </select>
-              </.field>
-              <.field for="profile-sex" label="Sex (for the baseline estimate)">
-                <select id="profile-sex" name="profile[sex]" class="select select-bordered w-full">
-                  <option value="" selected={@form.sex in [nil, ""]}>—</option>
-                  <option
-                    :for={sex <- Profile.sex_values()}
-                    value={sex}
-                    selected={to_string(sex) == to_string(@form.sex)}
-                  >
-                    {sex}
-                  </option>
-                </select>
-              </.field>
-              <.field for="profile-age" label="Age">
-                <input
-                  id="profile-age"
-                  type="number"
-                  min="13"
-                  max="120"
-                  class="input input-bordered w-full"
-                  name="profile[age]"
-                  value={@form.age}
-                />
-              </.field>
-              <.field for="profile-height" label="Height (cm)">
-                <input
-                  id="profile-height"
-                  type="number"
-                  step="0.1"
-                  class="input input-bordered w-full"
-                  name="profile[height_cm]"
-                  value={@form.height_cm}
-                />
-              </.field>
-              <.field for="profile-weight" label="Weight (kg)">
-                <input
-                  id="profile-weight"
-                  type="number"
-                  step="0.1"
-                  class="input input-bordered w-full"
-                  name="profile[weight_kg]"
-                  value={@form.weight_kg}
-                />
-              </.field>
+            <div class="mt-4 space-y-2">
+              <h3 class="font-display text-base font-semibold">Estimate from body metrics</h3>
+              <p class="text-xs muted">
+                Used when fewer than four manual targets are set.
+              </p>
+              <div class="grid gap-3 sm:grid-cols-3">
+                <.field for="profile-goal" label="Goal (for the estimate)">
+                  <select id="profile-goal" name="profile[goal]" class="select select-bordered w-full">
+                    <option value="" selected={@form.goal in [nil, ""]}>—</option>
+                    <option
+                      :for={goal <- Profile.goal_values()}
+                      value={goal}
+                      selected={to_string(goal) == to_string(@form.goal)}
+                    >
+                      {goal}
+                    </option>
+                  </select>
+                </.field>
+                <.field for="profile-sex" label="Sex (for the baseline estimate)">
+                  <select id="profile-sex" name="profile[sex]" class="select select-bordered w-full">
+                    <option value="" selected={@form.sex in [nil, ""]}>—</option>
+                    <option
+                      :for={sex <- Profile.sex_values()}
+                      value={sex}
+                      selected={to_string(sex) == to_string(@form.sex)}
+                    >
+                      {sex}
+                    </option>
+                  </select>
+                </.field>
+                <.field for="profile-age" label="Age">
+                  <input
+                    id="profile-age"
+                    type="number"
+                    min="13"
+                    max="120"
+                    class="input input-bordered w-full"
+                    name="profile[age]"
+                    value={@form.age}
+                  />
+                </.field>
+                <.field for="profile-height" label="Height (cm)">
+                  <input
+                    id="profile-height"
+                    type="number"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[height_cm]"
+                    value={@form.height_cm}
+                  />
+                </.field>
+                <.field for="profile-weight" label="Weight (kg)">
+                  <input
+                    id="profile-weight"
+                    type="number"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[weight_kg]"
+                    value={@form.weight_kg}
+                  />
+                </.field>
+              </div>
+            </div>
+
+            <div class="mt-6 space-y-2 border-t border-base-200 pt-4">
+              <h3 class="font-display text-base font-semibold">Or set daily targets</h3>
+              <p class="text-xs muted">
+                Fill all four to use these instead of the body-metric estimate.
+              </p>
+              <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <.field for="profile-target-kcal" label="Daily calories (kcal)">
+                  <input
+                    id="profile-target-kcal"
+                    type="number"
+                    min="0"
+                    step="1"
+                    class="input input-bordered w-full"
+                    name="profile[target_kcal]"
+                    value={@form.target_kcal}
+                  />
+                </.field>
+                <.field for="profile-target-protein" label="Protein (g)">
+                  <input
+                    id="profile-target-protein"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[target_protein_g]"
+                    value={@form.target_protein_g}
+                  />
+                </.field>
+                <.field for="profile-target-carbs" label="Carbs (g)">
+                  <input
+                    id="profile-target-carbs"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[target_carbs_g]"
+                    value={@form.target_carbs_g}
+                  />
+                </.field>
+                <.field for="profile-target-fat" label="Fat (g)">
+                  <input
+                    id="profile-target-fat"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[target_fat_g]"
+                    value={@form.target_fat_g}
+                  />
+                </.field>
+              </div>
             </div>
           </.section_card>
         </section>
@@ -775,6 +834,10 @@ defmodule MiseWeb.PlanningLive do
       age: nil,
       height_cm: nil,
       weight_kg: nil,
+      target_kcal: nil,
+      target_protein_g: nil,
+      target_carbs_g: nil,
+      target_fat_g: nil,
       tunables:
         Map.new(VarietyTunables.meal_types(), fn meal_type ->
           {meal_type, Profile.tunable_defaults(meal_type)}
@@ -801,7 +864,11 @@ defmodule MiseWeb.PlanningLive do
         sex: profile.sex && Atom.to_string(profile.sex),
         age: profile.age,
         height_cm: decimal_input(profile.height_cm),
-        weight_kg: decimal_input(profile.weight_kg)
+        weight_kg: decimal_input(profile.weight_kg),
+        target_kcal: decimal_input(profile.target_kcal),
+        target_protein_g: decimal_input(profile.target_protein_g),
+        target_carbs_g: decimal_input(profile.target_carbs_g),
+        target_fat_g: decimal_input(profile.target_fat_g)
       })
     else
       Map.merge(base, %{
@@ -810,7 +877,11 @@ defmodule MiseWeb.PlanningLive do
         sex: "",
         age: nil,
         height_cm: nil,
-        weight_kg: nil
+        weight_kg: nil,
+        target_kcal: nil,
+        target_protein_g: nil,
+        target_carbs_g: nil,
+        target_fat_g: nil
       })
     end
   end
@@ -836,7 +907,11 @@ defmodule MiseWeb.PlanningLive do
         sex: blank_to_nil(params["sex"]),
         age: params["age"],
         height_cm: blank_to_nil(params["height_cm"]),
-        weight_kg: blank_to_nil(params["weight_kg"])
+        weight_kg: blank_to_nil(params["weight_kg"]),
+        target_kcal: blank_to_nil(params["target_kcal"]),
+        target_protein_g: blank_to_nil(params["target_protein_g"]),
+        target_carbs_g: blank_to_nil(params["target_carbs_g"]),
+        target_fat_g: blank_to_nil(params["target_fat_g"])
       })
     else
       base
@@ -923,7 +998,18 @@ defmodule MiseWeb.PlanningLive do
   defp saved_message(was_visible, user, profile_params) do
     goal_fields_sent? =
       Enum.any?(
-        ["goals_opt_in", "goal", "sex", "age", "height_cm", "weight_kg"],
+        [
+          "goals_opt_in",
+          "goal",
+          "sex",
+          "age",
+          "height_cm",
+          "weight_kg",
+          "target_kcal",
+          "target_protein_g",
+          "target_carbs_g",
+          "target_fat_g"
+        ],
         &Map.has_key?(profile_params, &1)
       )
 

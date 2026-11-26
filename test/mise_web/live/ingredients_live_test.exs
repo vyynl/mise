@@ -24,7 +24,6 @@ defmodule MiseWeb.IngredientsLiveTest do
           "ingredient[canonical_name]" => "Red Onion",
           "ingredient[category]" => "produce",
           "ingredient[default_unit]" => "each",
-          "ingredient[default_grams_per_unit]" => "150",
           "ingredient[is_perishable]" => "true"
         }
       )
@@ -36,20 +35,20 @@ defmodule MiseWeb.IngredientsLiveTest do
 
     ingredient = Ingredients.get_by_name("red onion")
     assert ingredient.default_unit == "each"
+    assert ingredient.default_grams_per_unit == nil
     assert ingredient.is_perishable
     assert ingredient.waste_tracked
     assert ingredient.source == :manual
   end
 
-  test "can mark an ingredient as a pantry staple", %{conn: conn} do
+  test "perishable controls whether leftovers count as waste", %{conn: conn} do
     conn = log_in(conn, user_fixture())
 
     {:ok, ingredient} =
       Ingredients.create_ingredient(%{
         canonical_name: "Garlic",
         category: :produce,
-        default_unit: "clove",
-        default_grams_per_unit: 3
+        default_unit: "clove"
       })
 
     {:ok, view, _html} = live(conn, ~p"/ingredients")
@@ -61,12 +60,67 @@ defmodule MiseWeb.IngredientsLiveTest do
         "canonical_name" => "Garlic",
         "category" => "produce",
         "default_unit" => "clove",
-        "default_grams_per_unit" => "3",
-        "is_perishable" => "true"
+        "is_perishable" => "false"
       }
     })
 
-    refute Ingredients.get_ingredient(ingredient.id).waste_tracked
+    updated = Ingredients.get_ingredient(ingredient.id)
+    refute updated.is_perishable
+    refute updated.waste_tracked
+  end
+
+  test "toggles perishable from the table and syncs waste tracking", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, ingredient} =
+      Ingredients.create_ingredient(%{canonical_name: "Table Toggle", category: :produce})
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    table = view |> element("table") |> render()
+    assert table =~ "Servings / container"
+    assert table =~ "Purchase weight"
+    assert table =~ "Perishable"
+    refute table =~ "Pantry"
+    assert table =~ "Preview"
+
+    assert ingredient.is_perishable
+    assert ingredient.waste_tracked
+
+    view |> render_click("toggle_perishable", %{"id" => ingredient.id})
+    updated = Ingredients.get_ingredient!(ingredient.id)
+    refute updated.is_perishable
+    refute updated.waste_tracked
+
+    view |> render_click("toggle_perishable", %{"id" => ingredient.id})
+    updated = Ingredients.get_ingredient!(ingredient.id)
+    assert updated.is_perishable
+    assert updated.waste_tracked
+  end
+
+  test "filters by category from the table header", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, _onion} =
+      Ingredients.create_ingredient(%{canonical_name: "Table Onion", category: :produce})
+
+    {:ok, _rice} =
+      Ingredients.create_ingredient(%{canonical_name: "Table Rice", category: :dry_goods})
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    html =
+      view
+      |> element("select[name='filter[category]']")
+      |> render_change(%{"filter" => %{"category" => "dry_goods"}})
+
+    assert html =~ "Table Rice"
+    refute html =~ "Table Onion"
+    assert html =~ "category: dry goods"
+
+    html = view |> render_click("clear_filters", %{})
+    assert html =~ "Table Onion"
+    assert html =~ "Table Rice"
   end
 
   test "reads per-serving nutrition and stores it per 100 g", %{conn: conn} do
@@ -116,6 +170,8 @@ defmodule MiseWeb.IngredientsLiveTest do
     assert Decimal.equal?(updated.kcal, Decimal.new(200))
     assert Decimal.equal?(updated.protein_g, Decimal.new(10))
     assert Decimal.equal?(updated.saturated_fat_g, Decimal.new(6))
+    assert updated.default_unit == "container"
+    assert Decimal.equal?(updated.default_grams_per_unit, Decimal.new(400))
   end
 
   test "derives container weight from servings per container", %{conn: conn} do
@@ -232,7 +288,7 @@ defmodule MiseWeb.IngredientsLiveTest do
 
     html =
       view
-      |> form("form[phx-change=search]", %{"query" => "onion", "category" => ""})
+      |> form("form[phx-change=search]", %{"query" => "onion"})
       |> render_change()
 
     assert html =~ "Onion"
@@ -307,8 +363,7 @@ defmodule MiseWeb.IngredientsLiveTest do
         %{
           "ingredient[canonical_name]" => "Cabbage",
           "ingredient[category]" => "produce",
-          "ingredient[default_unit]" => "head",
-          "ingredient[default_grams_per_unit]" => "900"
+          "ingredient[default_unit]" => "head"
         }
       )
       |> render_submit()
@@ -317,27 +372,28 @@ defmodule MiseWeb.IngredientsLiveTest do
     assert Ingredients.get_ingredient!(stub.id).source == :manual
   end
 
-  test "marks spices as zeroed for opted-in users", %{conn: conn} do
+  test "does not render nutrition values in the catalog table", %{conn: conn} do
     conn = log_in(conn, user_fixture(%{show_nutrition: true}))
     {:ok, _spice} = Ingredients.create_ingredient(%{canonical_name: "Cumin", category: :spices})
 
-    {:ok, _view, html} = live(conn, ~p"/ingredients")
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
 
-    assert html =~ "zeroed"
-    assert html =~ "macros zeroed for planning"
+    table = view |> element("table") |> render()
+    refute table =~ "Nutrition"
+    refute table =~ "kcal"
   end
 
-  test "hides nutrition from users who have not opted in", %{conn: conn} do
+  test "does not render nutrition values for users who have not opted in", %{conn: conn} do
     conn = log_in(conn, user_fixture())
 
     {:ok, _rice} =
       Ingredients.create_ingredient(%{canonical_name: "Rice", category: :dry_goods, kcal: 130})
 
-    {:ok, _view, html} = live(conn, ~p"/ingredients")
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
 
-    assert html =~ "nutrition hidden"
-    refute html =~ "130 kcal"
-    refute html =~ "kcal / 100g"
+    table = view |> element("table") |> render()
+    refute table =~ "130 kcal"
+    refute table =~ "nutrition hidden"
   end
 
   test "merges an ingredient from the actions menu", %{conn: conn} do
@@ -406,7 +462,6 @@ defmodule MiseWeb.IngredientsLiveTest do
                  "ingredient[canonical_name]" => "Mystery Oat Milk",
                  "ingredient[category]" => "drinks",
                  "ingredient[default_unit]" => "carton",
-                 "ingredient[default_grams_per_unit]" => "1000",
                  "ingredient[serving_size_g]" => "100",
                  "ingredient[kcal_per_serving]" => "45"
                }

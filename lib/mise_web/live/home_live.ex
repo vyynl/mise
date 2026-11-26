@@ -96,7 +96,7 @@ defmodule MiseWeb.HomeLive do
         <div>
           <h2 id="nutrition-heading" class="font-display text-lg font-semibold">Today’s target</h2>
           <p class="text-sm muted">
-            Daily calories first, then protein. Carbs and fat stay as notes.
+            Today's planned intake against your daily targets.
           </p>
         </div>
         <.link navigate={~p"/settings/planning?section=goals"} class="btn btn-ghost btn-sm">
@@ -115,34 +115,27 @@ defmodule MiseWeb.HomeLive do
           </p>
         </div>
 
-        <div class="border-t border-base-200 pt-3 sm:border-0 sm:pt-0">
-          <.macro_bar
+        <div class="space-y-2 border-t border-base-200 pt-3 sm:border-0 sm:pt-0">
+          <.macro_row
             label="Protein"
             value={@nutrition.daily.total.protein_g}
             target={@nutrition.target.protein_g}
-            tone="primary"
           />
-          <p class="mt-2 text-xs muted">
-            Carbs {format_macro(@nutrition.daily.total.carbs_g)} g <span aria-hidden="true">·</span>
-            Fat {format_macro(@nutrition.daily.total.fat_g)} g
-          </p>
+          <.macro_row
+            label="Carbs"
+            value={@nutrition.daily.total.carbs_g}
+            target={@nutrition.target.carbs_g}
+          />
+          <.macro_row
+            label="Fat"
+            value={@nutrition.daily.total.fat_g}
+            target={@nutrition.target.fat_g}
+          />
         </div>
       </div>
 
-      <dl class="mt-4 grid grid-cols-2 gap-3 text-sm">
-        <div>
-          <dt class="eyebrow">This week</dt>
-          <dd>{format_macro(@nutrition.weekly.total.kcal)} kcal</dd>
-        </div>
-        <div>
-          <dt class="eyebrow">Weekly target</dt>
-          <dd>{format_macro(@nutrition.weekly.target.kcal)} kcal</dd>
-        </div>
-      </dl>
-
       <p class="mt-3 text-xs muted">
         Includes planned meals and your assumed meals for anything not planned today.
-        Weekly targets are the daily target × 7.
       </p>
     </section>
     """
@@ -179,27 +172,15 @@ defmodule MiseWeb.HomeLive do
   attr :label, :string, required: true
   attr :value, :any, required: true
   attr :target, :any, required: true
-  attr :tone, :string, default: "primary"
+  attr :unit, :string, default: "g"
 
-  defp macro_bar(assigns) do
-    assigns = assign(assigns, :pct, percent(assigns.value, assigns.target))
-
+  defp macro_row(assigns) do
     ~H"""
-    <div>
-      <div class="flex items-baseline justify-between gap-2 text-sm">
-        <span class="font-medium">{@label}</span>
-        <span class="muted tabular-nums">
-          {format_macro(@value)} / {format_macro(@target)}
-        </span>
-      </div>
-      <progress
-        class={["progress mt-1 h-2", @tone == "primary" && "progress-primary"]}
-        value={@pct}
-        max="100"
-        aria-label={"#{@label} progress"}
-      >
-        {@pct}%
-      </progress>
+    <div class="flex items-baseline justify-between gap-2 text-sm">
+      <span class="font-medium">{@label}</span>
+      <span class="muted tabular-nums">
+        {format_macro(@value)} {@unit} / {format_macro(@target)} {@unit}
+      </span>
     </div>
     """
   end
@@ -448,15 +429,4 @@ defmodule MiseWeb.HomeLive do
 
   defp format_macro(value) when is_float(value), do: :erlang.float_to_binary(value, decimals: 0)
   defp format_macro(value), do: to_string(value)
-
-  defp percent(value, %Decimal{} = target) do
-    percent(value, Decimal.to_float(target))
-  end
-
-  defp percent(value, target) when is_number(target) and target > 0 do
-    value = if is_struct(value, Decimal), do: Decimal.to_float(value), else: value
-    value |> Kernel./(target) |> Kernel.*(100) |> min(100) |> round()
-  end
-
-  defp percent(_value, _target), do: 0
 end
