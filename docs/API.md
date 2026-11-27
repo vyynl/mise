@@ -198,6 +198,8 @@ against the database; every write also re-reads the live row.
 | `plan.approve` | `Planner.approve/2` only; blocked plans clarify with the readiness/waste rows, then `ShoppingList.sync_for_plan/1`. |
 | `plan.edit_slot` | Re-checks `authorize_slot_edit/2`, updates the slot (which clears approval), then reconciles the list. |
 | `plan.waste_resolve` | Accepts a blocking row by slot/ingredient; an untargeted accept applies only when one row remains. |
+| `availability.set` | Adds the named meals to the current week's plan for the actor. Never edits profile defaults, never prunes existing slots. |
+| `availability.override_week` | Marks the actor's matching slot as `skip` in the named week. A missing plan or slot clarifies; approval is cleared by the write. |
 | `shopping.add` | Manual item (`source: :manual`), never reconciled away. |
 | `shopping.check` | Idempotent check through the `toggle_item/3` compare-and-set. |
 | `shopping.remove` / `shopping.move_category` | Manual rows only; plan-generated rows clarify. |

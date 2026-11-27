@@ -14,6 +14,7 @@ defmodule Mise.Router.HandlersTest do
   alias Mise.ShoppingList
   alias Mise.ShoppingList.Item
   alias Mise.WeekPlans
+  alias Mise.Week
 
   setup do
     Fixture.reset()
@@ -328,6 +329,93 @@ defmodule Mise.Router.HandlersTest do
 
       assert {:ok, %Result{data: data}} = edit_slot(slot, %{"batch_size" => 2}, admin)
       refute data.approval_cleared
+    end
+  end
+
+  describe "availability" do
+    test "adds this week's slots without touching the profile defaults" do
+      user = user_fixture()
+      plan = week_plan_fixture(%{week_start_date: Week.start(Date.utc_today())})
+
+      assert {:commit, %Action{intent: "availability.set", result: %Result{} = result}} =
+               Router.handle("I'm cooking dinner Tue/Thu", context(user))
+
+      assert result.kind == :availability_set
+      assert result.data.added == 2
+
+      slots = WeekPlans.list_slots(plan)
+
+      assert Enum.map(slots, &{Date.to_iso8601(&1.date), &1.slot_type, &1.user_id}) |> Enum.sort() ==
+               [
+                 {Date.to_iso8601(Week.date_for(plan.week_start_date, "tue")), :dinner, user.id},
+                 {Date.to_iso8601(Week.date_for(plan.week_start_date, "thu")), :dinner, user.id}
+               ]
+
+      assert Mise.Planning.get_profile_by_user(user.id) == nil
+    end
+
+    test "skips this week's matching slot and clears approval" do
+      user = user_fixture()
+      plan = week_plan_fixture(%{week_start_date: Week.start(Date.utc_today())})
+
+      slot =
+        slot_fixture(plan, user, %{
+          date: Week.date_for(plan.week_start_date, "fri"),
+          slot_type: :breakfast
+        })
+
+      assert {:commit, %Action{result: %Result{} = result}} =
+               Router.handle("skip breakfast Friday", context(user))
+
+      assert result.kind == :availability_overridden
+      assert result.data.changed == 1
+      assert WeekPlans.get_slot(slot.id).source == :skip
+    end
+
+    test "skips only the actor's own matching slots" do
+      user = user_fixture()
+      other = user_fixture()
+      plan = week_plan_fixture(%{week_start_date: Week.start(Date.utc_today())})
+      date = Week.date_for(plan.week_start_date, "fri")
+
+      mine = slot_fixture(plan, user, %{date: date, slot_type: :breakfast})
+      theirs = slot_fixture(plan, other, %{date: date, slot_type: :breakfast})
+
+      assert {:commit, %Action{result: %Result{data: %{changed: 1}}}} =
+               Router.handle("skip breakfast Friday", context(user))
+
+      assert WeekPlans.get_slot(mine.id).source == :skip
+      assert WeekPlans.get_slot(theirs.id).source == :planned
+    end
+
+    test "a missing slot clarifies instead of creating a skip row" do
+      user = user_fixture()
+      plan = week_plan_fixture(%{week_start_date: Week.start(Date.utc_today())})
+      slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+      assert {:clarify, :no_matching_slots} =
+               Router.handle("skip breakfast Friday", context(user))
+
+      assert length(WeekPlans.list_slots(plan)) == 1
+    end
+
+    test "a deleted week plan clarifies and writes nothing" do
+      user = user_fixture()
+      plan = week_plan_fixture(%{week_start_date: Week.start(Date.utc_today())})
+      {:ok, _deleted} = WeekPlans.delete_week_plan(plan)
+
+      assert {:clarify, :week_plan_not_found} =
+               Router.handle("I'm cooking dinner Tuesday", context(user))
+    end
+
+    test "an unknown day or meal is rejected by the validator" do
+      user = user_fixture()
+      _plan = week_plan_fixture(%{week_start_date: Week.start(Date.utc_today())})
+
+      assert {:clarify, {:invalid_action, errors}} =
+               Router.handle("skip breakfast Funday", context(user))
+
+      assert Map.has_key?(errors, :days)
     end
   end
 

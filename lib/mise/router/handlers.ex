@@ -56,6 +56,7 @@ defmodule Mise.Router.Handlers do
   @handled ~w(
     recipe.discover
     plan.propose plan.approve plan.edit_slot plan.waste_resolve
+    availability.set availability.override_week
     shopping.add shopping.check shopping.remove shopping.move_category
   )
 
@@ -75,6 +76,11 @@ defmodule Mise.Router.Handlers do
 
   def commit(%Action{intent: "plan.waste_resolve"} = action, ctx),
     do: plan_waste_resolve(action, ctx)
+
+  def commit(%Action{intent: "availability.set"} = action, ctx), do: availability_set(action, ctx)
+
+  def commit(%Action{intent: "availability.override_week"} = action, ctx),
+    do: availability_override(action, ctx)
 
   def commit(%Action{intent: "shopping.add"} = action, ctx), do: shopping_add(action, ctx)
   def commit(%Action{intent: "shopping.check"} = action, ctx), do: shopping_check(action, ctx)
@@ -526,6 +532,152 @@ defmodule Mise.Router.Handlers do
           # Earlier rows in this batch may already be inserted.
           {:halt, {:clarify, :waste_resolution_partial}}
       end
+    end)
+  end
+
+  # ---------------------------------------------------------------------------
+  # availability.set / availability.override_week
+  #
+  # Chat treats availability as a change to the current week's plan, not to the
+  # profile defaults. The profile page stays the place for defaults; a per-week
+  # deviation never writes back to it.
+  # ---------------------------------------------------------------------------
+
+  defp availability_set(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         {:ok, week_plan} <- current_week_plan() do
+      selections =
+        for day <- payload.days, slot_type <- slot_types(payload.slot_types) do
+          {Week.date_for(week_plan.week_start_date, day), slot_type, actor.id}
+        end
+
+      case WeekPlans.add_slots(week_plan, selections) do
+        {:ok, added} ->
+          {:ok,
+           %Result{
+             kind: :availability_set,
+             data: %{
+               week_plan_id: week_plan.id,
+               week_start: week_plan.week_start_date,
+               days: day_rows(week_plan, payload.days),
+               meals: meal_labels(payload.slot_types),
+               added: added,
+               mode: payload[:mode] || "eat"
+             }
+           }}
+
+        {:error, :stale_reference} ->
+          {:clarify, :stale_slot_reference}
+      end
+    end
+  end
+
+  defp availability_override(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         :ok <- require_source(payload.source),
+         {:ok, week_plan} <- live_plan_by_start(payload.week_start),
+         {:ok, slots} <- matching_slots(week_plan, payload, actor) do
+      case skip_slots(slots) do
+        {:ok, changed, already} ->
+          {:ok,
+           %Result{
+             kind: :availability_overridden,
+             data: %{
+               week_plan_id: week_plan.id,
+               week_start: week_plan.week_start_date,
+               days: day_rows(week_plan, payload.days),
+               meals: meal_labels(payload.slot_types),
+               changed: changed,
+               already: already
+             }
+           }}
+
+        {:error, _reason} ->
+          {:clarify, :availability_failed}
+      end
+    end
+  end
+
+  defp current_week_plan do
+    case WeekPlans.get_week_plan_by_week_start(Week.start(Date.utc_today())) do
+      %WeekPlans.WeekPlan{} = week_plan -> {:ok, week_plan}
+      nil -> {:clarify, :week_plan_not_found}
+    end
+  end
+
+  defp live_plan_by_start(%Date{} = week_start) do
+    case WeekPlans.get_week_plan_by_week_start(week_start) do
+      %WeekPlans.WeekPlan{} = week_plan -> {:ok, week_plan}
+      nil -> {:clarify, :week_plan_not_found}
+    end
+  end
+
+  defp live_plan_by_start(_week_start), do: {:clarify, :week_plan_not_found}
+
+  # Only skipping is a chat-safe override: planned and leftover sources need a
+  # recipe or producer that the text does not carry. Refusing is honest.
+  defp require_source("skip"), do: :ok
+  defp require_source(_source), do: {:clarify, :unsupported_availability_source}
+
+  defp matching_slots(week_plan, payload, actor) do
+    dates = MapSet.new(payload.days, &Week.date_for(week_plan.week_start_date, &1))
+    types = MapSet.new(slot_types(payload.slot_types))
+
+    slots =
+      week_plan
+      |> WeekPlans.list_slots()
+      |> Enum.filter(fn slot ->
+        slot.user_id == actor.id and MapSet.member?(dates, slot.date) and
+          MapSet.member?(types, slot.slot_type)
+      end)
+
+    case slots do
+      [] -> {:clarify, :no_matching_slots}
+      slots -> {:ok, slots}
+    end
+  end
+
+  defp skip_slots(slots) do
+    slots
+    |> Enum.reduce_while({:ok, 0, 0}, fn
+      %Slot{source: :skip}, {:ok, changed, already} ->
+        {:cont, {:ok, changed, already + 1}}
+
+      slot, {:ok, changed, already} ->
+        case WeekPlans.update_slot(slot, %{source: :skip}) do
+          {:ok, _updated} -> {:cont, {:ok, changed + 1, already}}
+          {:error, _reason} -> {:halt, {:error, :write_failed}}
+        end
+    end)
+  end
+
+  # Validated slot-type strings are mapped through the known vocabulary; never
+  # through String.to_atom/1 on user input.
+  defp slot_types(values) when is_list(values) do
+    Enum.flat_map(values, fn value ->
+      case Enum.find(Week.slot_types(), &(Atom.to_string(&1) == value)) do
+        nil -> []
+        slot_type -> [slot_type]
+      end
+    end)
+  end
+
+  defp day_rows(week_plan, days) do
+    Enum.map(days, fn day ->
+      %{
+        date: Week.date_for(week_plan.week_start_date, day),
+        label: Week.day_long_label(day)
+      }
+    end)
+  end
+
+  defp meal_labels(slot_types) do
+    Enum.map(slot_types, fn
+      "breakfast" -> "Breakfast"
+      "lunch" -> "Lunch"
+      "dinner" -> "Dinner"
+      "snack" -> "Snacks"
+      other -> other
     end)
   end
 

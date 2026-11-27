@@ -10,6 +10,7 @@ defmodule MiseWeb.ChatLiveTest do
   alias Mise.Repo
   alias Mise.ShoppingList
   alias Mise.ShoppingList.Item
+  alias Mise.Week
   alias Mise.WeekPlans
 
   setup do
@@ -100,6 +101,67 @@ defmodule MiseWeb.ChatLiveTest do
 
       assert html =~ "couldn&#39;t find a recipe" or html =~ "couldn't find a recipe"
       assert Repo.aggregate(Mise.Recipes.Recipe, :count, :id) == before
+    end
+  end
+
+  describe "availability turns" do
+    test "adds this week's slot and shows a typed card", %{conn: conn} do
+      user = user_fixture()
+      plan = week_plan_fixture(%{week_start_date: Week.start(Date.utc_today())})
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+      html = send_message(view, "I'm cooking dinner Tuesday")
+
+      assert html =~ "Added 1 slot(s)"
+      assert html =~ "Dinner on Tuesday"
+      assert html =~ "/plans/#{Date.to_iso8601(plan.week_start_date)}"
+
+      assert [slot] = WeekPlans.list_slots(plan)
+      assert slot.slot_type == :dinner
+      assert slot.user_id == user.id
+    end
+
+    test "skips a planned meal and clears approval", %{conn: conn} do
+      user = user_fixture()
+      plan = week_plan_fixture(%{week_start_date: Week.start(Date.utc_today())})
+
+      slot =
+        slot_fixture(plan, user, %{
+          date: Week.date_for(plan.week_start_date, "fri"),
+          slot_type: :breakfast
+        })
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "skip breakfast Friday")
+
+      assert html =~ "Skipped Breakfast on Friday"
+      assert html =~ "marked as skipped"
+      assert WeekPlans.get_slot(slot.id).source == :skip
+    end
+
+    test "an unknown day clarifies without writing", %{conn: conn} do
+      user = user_fixture()
+      plan = week_plan_fixture(%{week_start_date: Week.start(Date.utc_today())})
+      slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :breakfast})
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+      html = send_message(view, "skip breakfast Funday")
+
+      assert html =~ "Which day and meal?"
+      assert length(WeekPlans.list_slots(plan)) == 1
+    end
+
+    test "a deleted plan clarifies instead of opening a new week", %{conn: conn} do
+      user = user_fixture()
+      plan = week_plan_fixture(%{week_start_date: Week.start(Date.utc_today())})
+      {:ok, _deleted} = WeekPlans.delete_week_plan(plan)
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+      html = send_message(view, "I'm cooking dinner Tuesday")
+
+      assert html =~ "Start it from the planner page"
+      assert WeekPlans.list_week_plans() == []
     end
   end
 

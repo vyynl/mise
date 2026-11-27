@@ -210,6 +210,46 @@ defmodule Mise.WeekPlans do
     Ecto.ConstraintError -> {:error, :stale_reference}
   end
 
+  @doc """
+  Adds missing slots for explicit `{date, slot_type, user_id}` selections.
+
+  Unlike `ensure_slots/2`, it never prunes or edits existing slots, so it can
+  express "I am available for these meals this week" without deleting the rest.
+  Any inserted slot revokes an existing approval. Returns `{:ok, inserted}`.
+  """
+  def add_slots(%WeekPlan{} = week_plan, selections) when is_list(selections) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    rows =
+      selections
+      |> Enum.uniq()
+      |> Enum.filter(fn {date, slot_type, user_id} ->
+        Week.within_week?(week_plan.week_start_date, date) and
+          slot_type in Slot.slot_types() and is_integer(user_id)
+      end)
+      |> Enum.map(fn {date, slot_type, user_id} ->
+        %{
+          week_plan_id: week_plan.id,
+          date: date,
+          slot_type: slot_type,
+          user_id: user_id,
+          source: :planned,
+          batch_size: 1,
+          inserted_at: now,
+          updated_at: now
+        }
+      end)
+
+    case Repo.insert_all(Slot, rows, on_conflict: :nothing) do
+      {count, _} ->
+        revoke_approval_after_generation(week_plan, count)
+        {:ok, count}
+    end
+  rescue
+    # A member can be deleted between the panel building and this write.
+    Ecto.ConstraintError -> {:error, :stale_reference}
+  end
+
   defp prune_unselected_empty_slots(week_plan, selected) do
     ids =
       Slot

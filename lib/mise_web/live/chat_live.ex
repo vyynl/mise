@@ -574,6 +574,15 @@ defmodule MiseWeb.ChatLive do
     })
   end
 
+  defp next_state(state, intent, %Result{data: %{week_plan_id: id, week_start: week_start}})
+       when intent in ["availability.set", "availability.override_week"] do
+    Map.merge(state, %{
+      last_intent: intent,
+      week_plan_id: id,
+      week_start: week_start
+    })
+  end
+
   defp next_state(state, intent, _result), do: Map.put(state, :last_intent, intent)
 
   # ---------------------------------------------------------------------------
@@ -640,6 +649,47 @@ defmodule MiseWeb.ChatLive do
     message(result, text, show_nutrition, data.week_start)
   end
 
+  defp card_message(%Result{kind: :availability_set, data: data} = result, show_nutrition) do
+    scope = when_text(data.days, data.meals)
+
+    text =
+      if data.added == 0 do
+        "#{scope} already had slots this week, so nothing changed."
+      else
+        "Added #{data.added} slot(s) for the week of " <>
+          "#{Calendar.strftime(data.week_start, "%d %b")}: #{scope}. " <>
+          "Assign recipes and cooks on the planner page."
+      end
+
+    message(result, text, show_nutrition, data.week_start)
+  end
+
+  defp card_message(%Result{kind: :availability_overridden, data: data} = result, show_nutrition) do
+    scope = when_text(data.days, data.meals)
+
+    changed =
+      if data.changed == 0 do
+        "Nothing changed."
+      else
+        "#{data.changed} slot(s) marked as skipped; any approval was cleared."
+      end
+
+    already =
+      if data.already > 0 do
+        " #{data.already} slot(s) were already skipped."
+      else
+        ""
+      end
+
+    message(
+      result,
+      "Skipped #{scope} for the week of #{Calendar.strftime(data.week_start, "%d %b")}. " <>
+        changed <> already,
+      show_nutrition,
+      data.week_start
+    )
+  end
+
   defp card_message(%Result{kind: :waste_resolved, data: data} = result, show_nutrition) do
     text =
       "Accepted #{data.accepted} waste row(s). " <>
@@ -694,6 +744,20 @@ defmodule MiseWeb.ChatLive do
     |> Enum.reject(&(&1 in [nil, ""]))
     |> Enum.join(" ")
   end
+
+  defp when_text(days, meals) do
+    day_text =
+      days
+      |> Enum.map(fn day -> "#{day.label} #{Calendar.strftime(day.date, "%d %b")}" end)
+      |> join_with_and()
+
+    "#{Enum.join(meals, ", ")} on #{day_text}"
+  end
+
+  defp join_with_and([]), do: ""
+  defp join_with_and([one]), do: one
+  defp join_with_and([first, second]), do: "#{first} and #{second}"
+  defp join_with_and(many), do: Enum.join(many, ", ")
 
   defp portion_label(1), do: "1 portion"
   defp portion_label(count), do: "#{count} portions"
@@ -836,6 +900,25 @@ defmodule MiseWeb.ChatLive do
     safe("I couldn't find that slot.", show_nutrition)
   end
 
+  defp clarify_text(:no_matching_slots, show_nutrition) do
+    safe(
+      "Those meals are not on this week's plan yet. Add the slots on the planner page first.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:unsupported_availability_source, show_nutrition) do
+    safe(
+      "Only skipping a meal is supported from chat. Edit the slot on the planner page " <>
+        "for other changes.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:availability_failed, show_nutrition) do
+    safe("I couldn't update this week's plan. Nothing further was changed.", show_nutrition)
+  end
+
   defp clarify_text(:stale_slot_reference, show_nutrition) do
     safe("A member or recipe was removed. Reload the planner and retry.", show_nutrition)
   end
@@ -929,6 +1012,10 @@ defmodule MiseWeb.ChatLive do
 
       Map.has_key?(errors, :slot_id) ->
         "Which slot should I change? Open the planner page to edit it."
+
+      Map.has_key?(errors, :days) or Map.has_key?(errors, :slot_types) ->
+        "Which day and meal? For example, “I'm cooking dinner on Tuesday” or " <>
+          "“skip breakfast on Friday”."
 
       Map.has_key?(errors, :item_id) or Map.has_key?(errors, :name) ->
         "Which item? Say the action and the item, for example “check off milk”."

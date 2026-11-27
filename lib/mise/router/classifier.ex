@@ -177,7 +177,7 @@ defmodule Mise.Router.Classifier do
 
   defp entities(:override, _captures, text, _state) do
     %{
-      week_start: extract_week_start(text),
+      week_start: extract_week_start(text) || Week.start(Date.utc_today()),
       days: extract_days(text),
       slot_types: extract_meals(text),
       source: "skip"
