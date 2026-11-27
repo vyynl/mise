@@ -240,14 +240,19 @@ defmodule Mise.WeekPlans do
         }
       end)
 
-    case Repo.insert_all(Slot, rows, on_conflict: :nothing) do
-      {count, _} ->
-        revoke_approval_after_generation(week_plan, count)
-        {:ok, count}
+    case Repo.transaction(fn -> insert_slots(week_plan, rows) end) do
+      {:ok, count} -> {:ok, count}
+      {:error, _reason} -> {:error, :write_failed}
     end
   rescue
     # A member can be deleted between the panel building and this write.
     Ecto.ConstraintError -> {:error, :stale_reference}
+  end
+
+  defp insert_slots(week_plan, rows) do
+    {count, _} = Repo.insert_all(Slot, rows, on_conflict: :nothing)
+    revoke_approval_after_generation(week_plan, count)
+    count
   end
 
   defp prune_unselected_empty_slots(week_plan, selected) do

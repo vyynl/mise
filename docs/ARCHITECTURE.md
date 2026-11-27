@@ -25,7 +25,7 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.ShoppingList` | `shopping_lists`, `shopping_items` | Plan-derived and manual items; offline replay through `replay_operation/2`/`replay_batch/2`; reads slots/approval through `WeekPlans.InternalApi` |
 | `Mise.Llm` (+ `Mise.Llm.Cache`) | `llm_cache` | The only provider caller; returns proposals, never writes domain tables |
 | `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
-| `Mise.Router.Handlers` | — | Production commit handlers for `plan.*` and `shopping.*`; no tables, no SQL |
+| `Mise.Router.Handlers` | — | Production commit handlers for `plan.*`, `availability.*` and `shopping.*`, plus read-only recipe cards; no tables, no SQL |
 | `Mise.Nutrition` | — | Cross-cutting nutrition filter; no tables |
 | `Mise.Backup` | — | WAL-safe snapshots, retention and offline restore (SQLite file) |
 | `Mise.PublicUrl` | — | Validates `PUBLIC_URL`; derives endpoint, WebAuthn, OAuth and cookie settings |
