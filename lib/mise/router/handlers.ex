@@ -40,11 +40,13 @@ defmodule Mise.Router.Handlers do
 
   alias Mise.Accounts
   alias Mise.Accounts.User
+  alias Mise.Llm
   alias Mise.Nutrition
   alias Mise.Planner
   alias Mise.Planner.Waste
   alias Mise.Recipes.InternalApi, as: RecipesApi
   alias Mise.Recipes.Recipe
+  alias Mise.Recipes.UrlGuard
   alias Mise.Router.Action
   alias Mise.Router.Handlers.Result
   alias Mise.ShoppingList
@@ -54,7 +56,7 @@ defmodule Mise.Router.Handlers do
   alias Mise.WeekPlans.Slot
 
   @handled ~w(
-    recipe.discover
+    recipe.discover recipe.adapt
     plan.propose plan.approve plan.edit_slot plan.waste_resolve
     availability.set availability.override_week
     shopping.add shopping.check shopping.remove shopping.move_category
@@ -69,7 +71,8 @@ defmodule Mise.Router.Handlers do
   def map, do: Map.new(@handled, &{&1, __MODULE__})
 
   @doc "Dispatches one validated action. Unknown intents clarify."
-  def commit(%Action{intent: "recipe.discover"} = action, _ctx), do: recipe_discover(action)
+  def commit(%Action{intent: "recipe.discover"} = action, ctx), do: recipe_discover(action, ctx)
+  def commit(%Action{intent: "recipe.adapt"} = action, ctx), do: recipe_adapt(action, ctx)
   def commit(%Action{intent: "plan.propose"} = action, ctx), do: plan_propose(action, ctx)
   def commit(%Action{intent: "plan.approve"} = action, ctx), do: plan_approve(action, ctx)
   def commit(%Action{intent: "plan.edit_slot"} = action, ctx), do: plan_edit_slot(action, ctx)
@@ -140,7 +143,14 @@ defmodule Mise.Router.Handlers do
     quick fast easy
   )
 
-  defp recipe_discover(%Action{payload: payload}) do
+  defp recipe_discover(%Action{payload: payload} = action, ctx) do
+    case payload[:source] do
+      "web" -> web_recipe_discover(payload, action, ctx)
+      _local -> local_recipe_discover(payload)
+    end
+  end
+
+  defp local_recipe_discover(payload) do
     query = recipe_query(payload.query)
     recipes = discover_recipes(query)
 
@@ -154,6 +164,59 @@ defmodule Mise.Router.Handlers do
        }}
     end
   end
+
+  # Web discovery is a read-only suggestion. The model proposes URLs; the
+  # handler validates them as public http(s) links and writes nothing. Fetching
+  # and parsing happen only after the user opens the import review page.
+  defp web_recipe_discover(payload, action, ctx) do
+    with {:ok, actor} <- authorize(ctx) do
+      context = %{
+        show_nutrition: actor.show_nutrition,
+        input: payload.query,
+        trace_id: action.trace_id
+      }
+
+      case Llm.propose("recipe.web_discover", context) do
+        {:ok, %{payload: %{candidates: candidates}}} ->
+          web_result(payload.query, candidates)
+
+        {:blocked, _reason} ->
+          {:clarify, :nutrition_blocked}
+
+        {:clarify, _reason} ->
+          {:clarify, :no_web_matches}
+
+        {:error, _reason} ->
+          {:clarify, :web_discovery_unavailable}
+      end
+    end
+  end
+
+  defp web_result(query, candidates) do
+    candidates =
+      candidates
+      |> Enum.filter(&valid_web_candidate?/1)
+      |> Enum.take(3)
+
+    case candidates do
+      [] ->
+        {:clarify, :no_web_matches}
+
+      candidates ->
+        {:ok,
+         %Result{
+           kind: :web_recipe_matches,
+           data: %{query: query, candidates: candidates}
+         }}
+    end
+  end
+
+  defp valid_web_candidate?(%{url: url, title: title})
+       when is_binary(url) and is_binary(title) and title != "" do
+    match?({:ok, _uri}, UrlGuard.validate(url))
+  end
+
+  defp valid_web_candidate?(_candidate), do: false
 
   defp discover_recipes(""), do: RecipesApi.list_recipes() |> Enum.take(5)
   defp discover_recipes(query), do: RecipesApi.search_recipes(query, limit: 5)
@@ -182,6 +245,101 @@ defmodule Mise.Router.Handlers do
       minutes: Recipe.elapsed_minutes(recipe),
       servings: recipe.servings
     }
+  end
+
+  # ---------------------------------------------------------------------------
+  # recipe.adapt
+  #
+  # Read-only scaling. The card shows scaled amounts and writes nothing; the
+  # recipe page stays the place to save a different serving count.
+  # ---------------------------------------------------------------------------
+
+  @adapt_stopwords ~w(
+    please scale adapt resize the a an this that recipe recipes to for servings
+    serving portions portion people eaters make
+  )
+
+  defp recipe_adapt(%Action{payload: payload}, ctx) do
+    with {:ok, _actor} <- authorize(ctx),
+         {:ok, recipe} <- resolve_adapt_recipe(payload),
+         {:ok, base} <- base_servings(recipe) do
+      scaled_recipe(recipe, base, payload.servings)
+    end
+  end
+
+  defp resolve_adapt_recipe(%{recipe_id: id}) when is_integer(id) do
+    case RecipesApi.get_recipe(id) do
+      %Recipe{} = recipe -> {:ok, recipe}
+      nil -> {:clarify, :no_recipe_matches}
+    end
+  end
+
+  defp resolve_adapt_recipe(%{query: query}) when is_binary(query) do
+    query = adapt_query(query)
+
+    case RecipesApi.search_recipes(query, limit: 2) do
+      [] -> {:clarify, :no_recipe_matches}
+      [recipe] -> {:ok, recipe}
+      recipes -> {:clarify, {:ambiguous_recipe, Enum.map(recipes, & &1.title)}}
+    end
+  end
+
+  defp resolve_adapt_recipe(_payload), do: {:clarify, :recipe_required}
+
+  defp adapt_query(text) do
+    text
+    |> String.downcase()
+    |> String.replace(~r/\b(?:to|for)\s+\d+\b/u, " ")
+    |> String.replace(~r/[^\p{L}\p{N}\s-]/u, " ")
+    |> String.split()
+    |> Enum.reject(&(&1 in @adapt_stopwords))
+    |> Enum.join(" ")
+  end
+
+  defp base_servings(%Recipe{servings: base}) when is_integer(base) and base > 0, do: {:ok, base}
+  defp base_servings(_recipe), do: {:clarify, :recipe_servings_unknown}
+
+  defp scaled_recipe(recipe, base, target) do
+    factor = Decimal.div(Decimal.new(target), Decimal.new(base))
+
+    rows =
+      recipe
+      |> RecipesApi.core_ingredients()
+      |> Enum.map(&scaled_row(&1, factor))
+
+    {:ok,
+     %Result{
+       kind: :recipe_adapted,
+       data: %{
+         recipe_id: recipe.id,
+         title: recipe.title,
+         base_servings: base,
+         target_servings: target,
+         rows: rows
+       }
+     }}
+  end
+
+  defp scaled_row(line, factor) do
+    %{
+      name: scaled_name(line),
+      quantity: scaled_quantity(line.quantity, factor),
+      unit: line.unit,
+      notes: line.notes
+    }
+  end
+
+  defp scaled_name(%{ingredient: %{canonical_name: name}}), do: name
+  defp scaled_name(%{raw_text: raw_text}), do: raw_text
+
+  defp scaled_quantity(nil, _factor), do: nil
+
+  defp scaled_quantity(quantity, factor) do
+    quantity
+    |> Decimal.mult(factor)
+    |> Decimal.round(2)
+    |> Decimal.normalize()
+    |> Decimal.to_string(:normal)
   end
 
   # ---------------------------------------------------------------------------

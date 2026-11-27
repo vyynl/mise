@@ -54,6 +54,7 @@ defmodule Mise.Router.Classifier do
     {"recipe.split", ~r/^(?:please\s+)?split\b.*\brecipe\b/iu, :empty},
     {"recipe.pair", ~r/^(?:please\s+)?pair\b/iu, :empty},
     {"recipe.edit", ~r/^(?:please\s+)?(?:edit|change|update)\b.*\brecipe\b/iu, :empty},
+    {"recipe.adapt", ~r/^(?:please\s+)?(?:scale|adapt|resize)\b|\bscale\b.*\brecipe\b/iu, :adapt},
     {"recipe.discover",
      ~r/^(?:please\s+)?(?:find|suggest|recommend|give\s+me)\b|\bsomething\s+(?:for|on)\b/iu,
      :query}
@@ -160,7 +161,10 @@ defmodule Mise.Router.Classifier do
 
   defp entities(:item, captures, _text, _state), do: %{name: clean_item(captures["item"])}
   defp entities(:add_item, captures, _text, _state), do: parse_item(captures["item"])
-  defp entities(:query, _captures, text, _state), do: %{query: text}
+
+  defp entities(:query, _captures, text, _state) do
+    %{query: text, source: discovery_source(text)}
+  end
 
   defp entities(:move_category, captures, _text, _state) do
     %{name: clean_item(captures["item"]), category: String.trim(captures["category"])}
@@ -195,6 +199,15 @@ defmodule Mise.Router.Classifier do
 
   defp entities(:goals, _captures, text, _state), do: maybe_put(%{}, :goal, extract_goal(text))
   defp entities(:prefs, _captures, text, _state), do: %{message: text}
+
+  defp entities(:adapt, _captures, text, _state) do
+    %{query: text}
+    |> maybe_put(:servings, extract_servings(text))
+  end
+
+  defp discovery_source(text) do
+    if String.downcase(text) =~ ~r/\b(?:online|web|internet)\b/u, do: "web", else: "local"
+  end
 
   defp pending_or_miss(text, state, trace_id) do
     case state[:pending] do
@@ -281,6 +294,22 @@ defmodule Mise.Router.Classifier do
       down =~ ~r/\bthis\s+week\b/u -> Week.start(Date.utc_today())
       true -> nil
     end
+  end
+
+  defp extract_servings(text) do
+    down = String.downcase(text)
+
+    regexes = [
+      ~r/\b(?:to|for)\s+(?<n>\d+)\s*(?:servings?|portions?|people|eaters?)\b/u,
+      ~r/\b(?<n>\d+)\s*(?:servings?|portions?)\b/u
+    ]
+
+    Enum.find_value(regexes, fn regex ->
+      case Regex.named_captures(regex, down) do
+        %{"n" => number} -> String.to_integer(number)
+        nil -> nil
+      end
+    end)
   end
 
   defp extract_days(text) do

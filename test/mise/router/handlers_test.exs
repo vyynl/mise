@@ -7,14 +7,15 @@ defmodule Mise.Router.HandlersTest do
 
   alias Mise.Llm.Fixture
   alias Mise.Planner
+  alias Mise.Recipes.Recipe
   alias Mise.Repo
   alias Mise.Router
   alias Mise.Router.{Action, Handlers, Validator}
   alias Mise.Router.Handlers.Result
   alias Mise.ShoppingList
   alias Mise.ShoppingList.Item
-  alias Mise.WeekPlans
   alias Mise.Week
+  alias Mise.WeekPlans
 
   setup do
     Fixture.reset()
@@ -416,6 +417,109 @@ defmodule Mise.Router.HandlersTest do
                Router.handle("skip breakfast Funday", context(user))
 
       assert Map.has_key?(errors, :days)
+    end
+  end
+
+  describe "recipe.discover" do
+    test "web discovery returns validated links and writes nothing" do
+      user = user_fixture()
+
+      Application.put_env(:mise, :llm_fixture, %{
+        "recipe.web_discover" => %{
+          "candidates" => [
+            %{
+              "url" => "https://example.com/curry",
+              "title" => "Weeknight Curry",
+              "why" => "quick and warming"
+            },
+            %{
+              "url" => "javascript:alert(1)",
+              "title" => "Bad link",
+              "why" => "not a real page"
+            },
+            %{
+              "url" => "http://127.0.0.1/recipe",
+              "title" => "Private page",
+              "why" => "loopback"
+            }
+          ],
+          "confidence" => 0.9
+        }
+      })
+
+      before = Repo.aggregate(Recipe, :count, :id)
+
+      assert {:commit, %Action{result: %Result{} = result}} =
+               Router.handle("find me a curry recipe online", context(user))
+
+      assert result.kind == :web_recipe_matches
+
+      assert [%{url: "https://example.com/curry", title: "Weeknight Curry"}] =
+               result.data.candidates
+
+      assert Repo.aggregate(Recipe, :count, :id) == before
+    end
+
+    test "a missing model clarifies without writing" do
+      user = user_fixture()
+
+      Application.put_env(:mise, :llm_fixture, %{
+        "recipe.web_discover" => {:error, :offline}
+      })
+
+      assert {:clarify, :web_discovery_unavailable} =
+               Router.handle("find me a curry recipe online", context(user))
+
+      assert Repo.all(Recipe) == []
+    end
+  end
+
+  describe "recipe.adapt" do
+    test "scales ingredient amounts and writes nothing" do
+      user = user_fixture()
+
+      recipe =
+        recipe_fixture(user, %{title: "Onion Soup", servings: 2}, [
+          "400 g onion",
+          "2 each garlic"
+        ])
+
+      before = Repo.aggregate(Mise.Recipes.RecipeIngredient, :count, :id)
+
+      assert {:commit, %Action{result: %Result{} = result}} =
+               Router.handle("scale the onion soup to 4 servings", context(user))
+
+      assert result.kind == :recipe_adapted
+      assert result.data.recipe_id == recipe.id
+      assert result.data.base_servings == 2
+      assert result.data.target_servings == 4
+
+      rows = Map.new(result.data.rows, &{&1.name, &1})
+      assert rows["onion"].quantity == "800"
+      assert rows["onion"].unit == "g"
+      assert rows["garlic"].quantity == "4"
+
+      assert Repo.aggregate(Mise.Recipes.RecipeIngredient, :count, :id) == before
+      assert Repo.get!(Mise.Recipes.Recipe, recipe.id).servings == 2
+    end
+
+    test "an ambiguous recipe name clarifies instead of guessing" do
+      user = user_fixture()
+      recipe_fixture(user, %{title: "Onion Soup", servings: 2}, ["200 g onion"])
+      recipe_fixture(user, %{title: "Tomato Soup", servings: 2}, ["200 g tomato"])
+
+      assert {:clarify, {:ambiguous_recipe, titles}} =
+               Router.handle("scale soup to 4 servings", context(user))
+
+      assert Enum.sort(titles) == ["Onion Soup", "Tomato Soup"]
+    end
+
+    test "an unknown recipe clarifies" do
+      user = user_fixture()
+      recipe_fixture(user, %{title: "Onion Soup", servings: 2}, ["200 g onion"])
+
+      assert {:clarify, :no_recipe_matches} =
+               Router.handle("scale dragon fruit stew to 4 servings", context(user))
     end
   end
 

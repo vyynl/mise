@@ -196,11 +196,12 @@ Exposed in UI as sliders/toggles, and to the LLM as structured fields: `non_repe
 
 ## 6. Router & Action Contract
 
-**Intent taxonomy (stable IDs):** `shopping.add`, `shopping.check`, `shopping.remove`, `shopping.move_category`, `recipe.import_url`, `recipe.import_photo`, `recipe.discover`, `recipe.edit`, `recipe.split`, `recipe.pair`, `plan.propose`, `plan.approve`, `plan.edit_slot`, `plan.waste_resolve`, `availability.set`, `availability.override_week`, `profile.prefs_capture`, `profile.goals_set`, `qa.general`, `admin.*`.
+**Intent taxonomy (stable IDs):** `shopping.add`, `shopping.check`, `shopping.remove`, `shopping.move_category`, `recipe.import_url`, `recipe.import_photo`, `recipe.discover`, `recipe.adapt`, `recipe.edit`, `recipe.split`, `recipe.pair`, `plan.propose`, `plan.approve`, `plan.edit_slot`, `plan.waste_resolve`, `availability.set`, `availability.override_week`, `profile.prefs_capture`, `profile.goals_set`, `qa.general`, `admin.*`.
 
 **Action schema (excerpt).** Every action is a `%{intent, payload, confidence, source (rule|llm), trace_id}`. Examples:
 - `shopping.add`: `%{name, category?, quantity?, unit?, week_plan_id?}`.
 - `plan.propose`: `%{week_start, slot_overrides[]}`.
+- `recipe.adapt`: `%{recipe_id? | query, servings}`. Read-only: returns scaled amounts and writes nothing.
 - `recipe.split`: `%{parent_recipe_id, components: [%{title, role, instructions, raw_ingredients[]}]}`.
 
 **Validation pipeline.** `parse → classify → propose action → validate (schema + business rules) → either commit or emit a clarifying turn`. Any action with `confidence < threshold` short-circuits to clarification.

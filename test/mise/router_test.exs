@@ -82,6 +82,36 @@ defmodule Mise.RouterTest do
       assert Week.start?(override.week_start)
     end
 
+    test "classifies web discovery separately from local search" do
+      assert {:ok, %{kind: "recipe.discover", entities: %{source: "web"}}} =
+               Router.classify("find me a curry recipe online")
+
+      assert {:ok, %{entities: %{source: "local"}}} =
+               Router.classify("find me a curry recipe")
+
+      assert {:ok, %{source: "web"}} =
+               Validator.validate("recipe.discover", %{"query" => "curry", "source" => "web"})
+
+      assert {:error, %Ecto.Changeset{}} =
+               Validator.validate("recipe.discover", %{"query" => "curry", "source" => "bogus"})
+    end
+
+    test "classifies recipe adaptation and validates a serving count" do
+      assert {:ok, %{kind: "recipe.adapt", entities: entities}} =
+               Router.classify("scale the onion soup to 4 servings")
+
+      assert entities.servings == 4
+
+      assert {:ok, %{servings: 4, query: "onion soup"}} =
+               Validator.validate("recipe.adapt", %{"query" => "onion soup", "servings" => 4})
+
+      assert {:error, %Ecto.Changeset{}} =
+               Validator.validate("recipe.adapt", %{"query" => "onion soup", "servings" => 0})
+
+      assert {:error, %Ecto.Changeset{}} =
+               Validator.validate("recipe.adapt", %{"query" => "onion soup"})
+    end
+
     test "classifies discovery, preference capture and goals" do
       assert {:ok, %{kind: "recipe.discover"}} =
                Router.classify("find me something for Tuesday")

@@ -246,11 +246,12 @@ text ──▶ Classifier (ordered rules + conversation state)
                     router_turns (bounded, no message text)
 ```
 
-- **Deterministic first.** Rules cover shopping, URL import, discovery, plans,
-  availability, preference capture and goals. The model is consulted only on a
-  miss; it never overrides a confident rule. Stable IDs live in the neutral
-  `Mise.Intents` vocabulary; `Mise.Router.Taxonomy` adds action/prose/admin
-  rules.
+- **Deterministic first.** Rules cover shopping, URL import, discovery, recipe
+  adaptation, plans, availability, preference capture and goals. The model is
+  consulted on a miss, for prose, for the planner pool, and for web discovery
+  after an explicit "online" request; it never overrides a confident rule.
+  Stable IDs live in the neutral `Mise.Intents` vocabulary;
+  `Mise.Router.Taxonomy` adds action/prose/admin rules.
 - **Validators are changesets, not writes.** They normalize and shape-check the
   payload; existence, ownership and authorization belong to the typed handler.
 - **Production handlers are typed modules.** `Mise.Router.Handlers` maps the

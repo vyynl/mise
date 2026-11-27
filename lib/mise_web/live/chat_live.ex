@@ -223,6 +223,20 @@ defmodule MiseWeb.ChatLive do
               </li>
             </ul>
 
+            <ul :if={message[:web_candidates] not in [nil, []]} class="space-y-1 pl-1 text-sm">
+              <li :for={candidate <- message[:web_candidates]}>
+                <.link
+                  navigate={~p"/recipes/import?#{[url: candidate.url]}"}
+                  class="link"
+                >
+                  {candidate.title}
+                </.link>
+                <span :if={candidate.why not in [nil, ""]} class="text-xs muted">
+                  · {candidate.why}
+                </span>
+              </li>
+            </ul>
+
             <p :if={message.role == :system} class="text-center text-xs italic muted">
               {message.text}
             </p>
@@ -600,6 +614,34 @@ defmodule MiseWeb.ChatLive do
     |> Map.put(:recipes, data.recipes)
   end
 
+  defp card_message(%Result{kind: :recipe_adapted, data: data} = result, show_nutrition) do
+    lines =
+      case data.rows do
+        [] -> "No ingredient amounts to scale."
+        rows -> Enum.map_join(rows, "\n", &("• " <> adapt_row_text(&1)))
+      end
+
+    text =
+      "Scaled #{data.title} to #{data.target_servings} portions " <>
+        "(from #{data.base_servings}). Nothing was saved.\n" <> lines
+
+    result
+    |> message(text, show_nutrition, nil)
+    |> Map.put(:recipes, [
+      %{id: data.recipe_id, title: data.title, cuisine: nil, minutes: 0}
+    ])
+  end
+
+  defp card_message(%Result{kind: :web_recipe_matches, data: data} = result, show_nutrition) do
+    text =
+      "Web suggestions for “#{data.query}”. Open one to review the import before saving. " <>
+        "Nothing has been fetched yet."
+
+    result
+    |> message(text, show_nutrition, nil)
+    |> Map.put(:web_candidates, data.candidates)
+  end
+
   defp card_message(%Result{kind: :plan_proposal, data: data} = result, show_nutrition) do
     lines =
       Enum.map(data.meals, fn meal ->
@@ -727,6 +769,17 @@ defmodule MiseWeb.ChatLive do
     message(result, "Done.", show_nutrition, nil)
   end
 
+  defp adapt_row_text(row) do
+    amount =
+      [row.quantity, row.unit]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" ")
+
+    text = if amount == "", do: row.name, else: "#{amount} #{row.name}"
+
+    if row.notes, do: "#{text} (#{row.notes})", else: text
+  end
+
   defp message(%Result{kind: kind}, text, show_nutrition, week_start) do
     %{
       role: :assistant,
@@ -834,6 +887,41 @@ defmodule MiseWeb.ChatLive do
   defp clarify_text(:no_recipe_matches, show_nutrition) do
     safe(
       "I couldn't find a recipe for that. Try a shorter search, or browse the recipes page.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text({:ambiguous_recipe, titles}, show_nutrition) do
+    safe(
+      "I found more than one recipe for that: #{Enum.join(titles, ", ")}. " <>
+        "Say the full recipe title.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:recipe_required, show_nutrition) do
+    safe("Which recipe should I scale? Say its name.", show_nutrition)
+  end
+
+  defp clarify_text(:recipe_servings_unknown, show_nutrition) do
+    safe(
+      "That recipe has no serving count, so I can't scale it. Set servings on the recipe page.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:no_web_matches, show_nutrition) do
+    safe(
+      "I couldn't find web recipe suggestions for that. Try a different dish, or browse " <>
+        "the recipes page.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:web_discovery_unavailable, show_nutrition) do
+    safe(
+      "Web recipe discovery needs the language model, which isn't available right now. " <>
+        "Local search still works without it.",
       show_nutrition
     )
   end
@@ -1003,25 +1091,28 @@ defmodule MiseWeb.ChatLive do
   end
 
   defp invalid_action_text(errors) do
-    cond do
-      Map.has_key?(errors, :week_start) ->
-        "Which week should I plan? Say “plan this week” or “plan next week”."
+    day_meal =
+      "Which day and meal? For example, “I'm cooking dinner on Tuesday” or " <>
+        "“skip breakfast on Friday”."
 
-      Map.has_key?(errors, :week_plan_id) ->
-        "Which plan? Say “plan next week” first, then “approve the plan”."
-
-      Map.has_key?(errors, :slot_id) ->
-        "Which slot should I change? Open the planner page to edit it."
-
-      Map.has_key?(errors, :days) or Map.has_key?(errors, :slot_types) ->
-        "Which day and meal? For example, “I'm cooking dinner on Tuesday” or " <>
-          "“skip breakfast on Friday”."
-
-      Map.has_key?(errors, :item_id) or Map.has_key?(errors, :name) ->
-        "Which item? Say the action and the item, for example “check off milk”."
-
-      true ->
+    [
+      {:week_start, "Which week should I plan? Say “plan this week” or “plan next week”."},
+      {:week_plan_id, "Which plan? Say “plan next week” first, then “approve the plan”."},
+      {:slot_id, "Which slot should I change? Open the planner page to edit it."},
+      {:days, day_meal},
+      {:slot_types, day_meal},
+      {:servings,
+       "How many servings should it make? For example, “scale onion soup to 4 servings”."},
+      {:item_id, "Which item? Say the action and the item, for example “check off milk”."},
+      {:name, "Which item? Say the action and the item, for example “check off milk”."}
+    ]
+    |> Enum.find_value(fn {key, text} -> if Map.has_key?(errors, key), do: text end)
+    |> case do
+      nil ->
         "I need a bit more detail to do that. Try a full phrase, for example “add milk”."
+
+      text ->
+        text
     end
   end
 
@@ -1050,6 +1141,7 @@ defmodule MiseWeb.ChatLive do
       |> Map.put_new(:week_start, nil)
       |> Map.put_new(:proposal_live, false)
       |> Map.put_new(:recipes, [])
+      |> Map.put_new(:web_candidates, [])
 
     assign(socket, :messages, Enum.take([message | socket.assigns.messages], @message_cap))
   end
@@ -1074,6 +1166,7 @@ defmodule MiseWeb.ChatLive do
     |> Map.put_new(:week_start, nil)
     |> Map.put_new(:proposal_live, false)
     |> Map.put_new(:recipes, [])
+    |> Map.put_new(:web_candidates, [])
   end
 
   # Card and clarify text is deterministic or user-supplied, but a user or a

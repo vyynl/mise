@@ -172,6 +172,39 @@ integer token cost, cache flag and outcome. Card-button actions (apply/discard)
 are LiveView events rather than routed turns, like the planner page's buttons;
 they re-authorize and call the same context functions.
 
+## Addendum (2026-11-26): availability, adaptation, and web discovery
+
+Three read/write boundaries were added without changing the validate → commit
+rule.
+
+- **`availability.set`** adds the named meals to the **current week's** plan for
+  the signed-in eater through `WeekPlans.add_slots/2`. It never edits the
+  profile defaults and never prunes existing slots. A missing plan clarifies;
+  the handler does not open a new week behind the user's back.
+- **`availability.override_week`** supports `source: "skip"` only. It re-reads
+  the live plan, matches the actor's own slots by date and meal, and writes
+  through `WeekPlans.update_slot/2`, which clears approval. A missing plan or no
+  matching slot clarifies. Other sources would need recipe or producer data the
+  text does not carry, so they are refused rather than approximated.
+- **`recipe.adapt`** is a new §6 intent. It resolves one recipe by title or
+  ingredient text and scales the ingredient amounts to the requested serving
+  count. It writes nothing and shows no macro fields, so it is safe for a
+  `show_nutrition: false` viewer. An ambiguous match lists the titles and
+  clarifies.
+- **Web discovery** reuses `recipe.discover` with `source: "web"`, set only by a
+  deterministic "online"/"web"/"internet" rule. The handler asks
+  `Llm.propose("recipe.web_discover", ...)`, validates every URL through
+  `Mise.Recipes.UrlGuard`, and renders links to `/recipes/import?url=...`. The
+  import page previews the URL after navigation; fetching, parsing and committing
+  stay on that page and behind the existing confirmation screen. The model
+  therefore cannot write, and a hallucinated or private URL is dropped before
+  the user sees it.
+
+The handler map now covers twelve intents: ten write paths and two read-only cards
+(`recipe.discover`, `recipe.adapt`). Profile defaults, recipe edits/splits/pairs,
+photo import, preference capture and goals still clarify with
+`:handler_unavailable`.
+
 ## Consequences
 
 - New intents need a handler entry, a card kind (or an explicit clarify) and a

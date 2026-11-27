@@ -19,12 +19,14 @@ defmodule Mise.Llm.Prompts do
   @doc "Fetch a template by intent ID, or `{:error, :unknown_action}`."
   def fetch("router.classify"), do: {:ok, router_classify()}
   def fetch("qa.general"), do: {:ok, qa_general()}
+  def fetch("recipe.web_discover"), do: {:ok, recipe_web_discover()}
   def fetch("plan.pool"), do: {:ok, plan_pool()}
   def fetch("plan.narrative"), do: {:ok, plan_narrative()}
   def fetch(_intent), do: {:error, :unknown_action}
 
   @doc "Every registered template."
-  def all, do: [router_classify(), qa_general(), plan_pool(), plan_narrative()]
+  def all,
+    do: [router_classify(), qa_general(), recipe_web_discover(), plan_pool(), plan_narrative()]
 
   defp router_classify do
     %PromptTemplate{
@@ -89,6 +91,46 @@ defmodule Mise.Llm.Prompts do
         confidence: [type: {:custom, Schema, :confidence, []}, required: true]
       ],
       required_assigns: [:context, :input]
+    }
+  end
+
+  defp recipe_web_discover do
+    %PromptTemplate{
+      name: :recipe_web_discover,
+      version: "1",
+      intent: "recipe.web_discover",
+      system: """
+      You suggest public recipe pages for a small household cooking app.
+
+      Return at most three http(s) URLs to real, existing recipe pages that fit
+      the request. Prefer well-known recipe sites. Never invent a URL, never
+      link to a search results page, and never repeat a URL.
+
+      For each page give its title and one short reason it fits. Do not mention
+      nutrition, calories, macros, diet targets, or health judgments.
+
+      Return JSON only. Do not explain. Do not include any key outside the
+      schema.
+      """,
+      template: """
+      Request:
+      {{input}}
+      """,
+      schema: [
+        candidates: [
+          type:
+            {:list,
+             {:keyword_list,
+              [
+                url: [type: :string, required: true],
+                title: [type: :string, required: true],
+                why: [type: :string, default: ""]
+              ]}},
+          required: true
+        ],
+        confidence: [type: {:custom, Schema, :confidence, []}, required: true]
+      ],
+      required_assigns: [:input]
     }
   end
 

@@ -12,7 +12,7 @@ defmodule Mise.Intents do
 
   @ids ~w(
     shopping.add shopping.check shopping.remove shopping.move_category
-    recipe.import_url recipe.import_photo recipe.discover recipe.edit
+    recipe.import_url recipe.import_photo recipe.discover recipe.adapt recipe.edit
     recipe.split recipe.pair
     plan.propose plan.approve plan.edit_slot plan.waste_resolve
     availability.set availability.override_week

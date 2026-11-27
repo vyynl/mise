@@ -29,6 +29,20 @@ defmodule MiseWeb.RecipeImportLive do
   end
 
   @impl true
+  def handle_params(params, _uri, socket) do
+    url = params["url"]
+
+    if is_binary(url) and url != "" and connected?(socket) and socket.assigns.url != url do
+      case MiseWeb.LiveAuth.authorize(socket) do
+        {:ok, _user} -> preview(socket, url)
+        {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
   def handle_event("preview", %{"url" => url}, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, _user} -> preview(socket, url)

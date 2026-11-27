@@ -71,9 +71,14 @@ defmodule Mise.Router.Validator do
       extras: [:validate_upload_id]
     },
     "recipe.discover" => %{
-      types: %{query: :string, slot_date: :date, meal_type: :string},
+      types: %{query: :string, slot_date: :date, meal_type: :string, source: :string},
       required: [:query],
-      extras: [:validate_meal_type]
+      extras: [:validate_meal_type, :validate_discovery_source]
+    },
+    "recipe.adapt" => %{
+      types: %{recipe_id: :integer, query: :string, servings: :integer},
+      required: [:servings],
+      extras: [:validate_id_bounds, :require_recipe_selector, :validate_servings]
     },
     "recipe.edit" => %{
       types: %{recipe_id: :integer, changes: :map},
@@ -231,6 +236,22 @@ defmodule Mise.Router.Validator do
     end
   end
 
+  defp apply_extra(changeset, :require_recipe_selector) do
+    if present?(Ecto.Changeset.get_field(changeset, :recipe_id)) or
+         present?(Ecto.Changeset.get_field(changeset, :query)) do
+      changeset
+    else
+      Ecto.Changeset.add_error(changeset, :query, "or recipe_id is required")
+    end
+  end
+
+  defp apply_extra(changeset, :validate_servings) do
+    Ecto.Changeset.validate_number(changeset, :servings,
+      greater_than: 0,
+      less_than_or_equal_to: 50
+    )
+  end
+
   defp apply_extra(changeset, :validate_url) do
     Ecto.Changeset.validate_change(changeset, :url, fn :url, url ->
       case URI.new(url) do
@@ -300,6 +321,10 @@ defmodule Mise.Router.Validator do
 
   defp apply_extra(changeset, :validate_meal_type) do
     Ecto.Changeset.validate_inclusion(changeset, :meal_type, Week.slot_type_strings())
+  end
+
+  defp apply_extra(changeset, :validate_discovery_source) do
+    Ecto.Changeset.validate_inclusion(changeset, :source, ["local", "web"])
   end
 
   defp apply_extra(changeset, :validate_target_type) do

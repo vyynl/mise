@@ -247,6 +247,17 @@ defmodule MiseWeb.RecipesLiveTest do
     assert line.notes == "large"
   end
 
+  test "a chat-supplied URL previews on the import page", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, view, _html} =
+      live(conn, ~p"/recipes/import?#{[url: "http://127.0.0.1/recipe"]}")
+
+    html = render(view)
+    assert html =~ "Private and loopback hosts are not importable"
+    assert has_element?(view, ~s(input[name="url"][value="http://127.0.0.1/recipe"]))
+  end
+
   test "reorders and removes ingredients in the import review", %{conn: conn} do
     Req.Test.stub(:recipe_import, fn conn -> Req.Test.html(conn, @two_ingredient_import_html) end)
 

@@ -165,6 +165,71 @@ defmodule MiseWeb.ChatLiveTest do
     end
   end
 
+  describe "recipe web discovery" do
+    test "shows validated import links and fetches nothing", %{conn: conn} do
+      Application.put_env(:mise, :llm_fixture, %{
+        "recipe.web_discover" => %{
+          "candidates" => [
+            %{
+              "url" => "https://example.com/curry",
+              "title" => "Weeknight Curry",
+              "why" => "quick and warming"
+            },
+            %{
+              "url" => "javascript:alert(1)",
+              "title" => "Bad link",
+              "why" => "not a real page"
+            }
+          ],
+          "confidence" => 0.9
+        }
+      })
+
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+      html = send_message(view, "find me a curry recipe online")
+
+      assert html =~ "Web suggestions for"
+      assert html =~ "Weeknight Curry"
+      assert html =~ "/recipes/import?url="
+      refute html =~ "javascript:"
+
+      assert Repo.aggregate(Mise.Recipes.Recipe, :count, :id) == 0
+    end
+  end
+
+  describe "recipe adaptation" do
+    test "scales a recipe card and writes nothing", %{conn: conn} do
+      user = user_fixture()
+      recipe = recipe_fixture(user, %{title: "Onion Soup", servings: 2}, ["400 g onion"])
+      before = Repo.aggregate(Mise.Recipes.RecipeIngredient, :count, :id)
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+      html = send_message(view, "scale onion soup to 4 servings")
+
+      assert html =~ "Scaled Onion Soup to 4 portions"
+      assert html =~ "Nothing was saved"
+      assert html =~ "800 g onion"
+      assert html =~ "/recipes/#{recipe.id}"
+
+      assert Repo.aggregate(Mise.Recipes.RecipeIngredient, :count, :id) == before
+      assert Mise.Recipes.get_recipe(recipe.id).servings == 2
+    end
+
+    test "an ambiguous name asks for the full title", %{conn: conn} do
+      user = user_fixture()
+      recipe_fixture(user, %{title: "Onion Soup", servings: 2}, ["200 g onion"])
+      recipe_fixture(user, %{title: "Tomato Soup", servings: 2}, ["200 g tomato"])
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+      html = send_message(view, "scale soup to 4 servings")
+
+      assert html =~ "more than one recipe"
+      assert html =~ "Onion Soup"
+      assert html =~ "Tomato Soup"
+    end
+  end
+
   describe "plan turns" do
     test "a proposal is applied explicitly and approval still waits on the waste panel", %{
       conn: conn
