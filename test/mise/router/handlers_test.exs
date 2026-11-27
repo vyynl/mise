@@ -420,6 +420,33 @@ defmodule Mise.Router.HandlersTest do
     end
   end
 
+  describe "recipe import" do
+    test "a valid URL returns an import link and fetches nothing" do
+      user = user_fixture()
+
+      assert {:commit, %Action{result: %Result{} = result}} =
+               Router.handle("import https://example.com/curry", context(user))
+
+      assert result.kind == :import_url_ready
+      assert result.data.url == "https://example.com/curry"
+      assert Repo.all(Recipe) == []
+    end
+
+    test "a private URL clarifies instead of linking to an internal host" do
+      user = user_fixture()
+
+      assert {:clarify, {:recipe_url_rejected, :private_host}} =
+               Router.handle("import http://127.0.0.1/recipe", context(user))
+    end
+
+    test "a photo request points at the import page with no upload required" do
+      user = user_fixture()
+
+      assert {:commit, %Action{result: %Result{kind: :import_photo_ready}}} =
+               Router.handle("import a photo of a cookbook page", context(user))
+    end
+  end
+
   describe "recipe.discover" do
     test "web discovery returns validated links and writes nothing" do
       user = user_fixture()
@@ -523,6 +550,105 @@ defmodule Mise.Router.HandlersTest do
     end
   end
 
+  describe "recipe edits" do
+    test "renames a recipe through a typed card" do
+      user = user_fixture()
+      recipe = recipe_fixture(user, %{title: "Onion Soup"}, ["200 g onion"])
+
+      assert {:commit, %Action{result: %Result{} = result}} =
+               Router.handle("rename onion soup to Onion Stew", context(user))
+
+      assert result.kind == :recipe_updated
+      assert result.data.fields == ["title"]
+      assert Mise.Recipes.get_recipe(recipe.id).title == "Onion Stew"
+    end
+
+    test "changes servings" do
+      user = user_fixture()
+      recipe = recipe_fixture(user, %{title: "Onion Soup", servings: 2}, ["200 g onion"])
+
+      assert {:commit, %Action{result: %Result{kind: :recipe_updated}}} =
+               Router.handle("change onion soup servings to 6", context(user))
+
+      assert Mise.Recipes.get_recipe(recipe.id).servings == 6
+    end
+
+    test "pairs two recipes" do
+      user = user_fixture()
+      soup = recipe_fixture(user, %{title: "Onion Soup"}, ["200 g onion"])
+      bread = recipe_fixture(user, %{title: "Garlic Bread"}, ["1 each garlic"])
+
+      assert {:commit, %Action{result: %Result{kind: :recipe_paired}}} =
+               Router.handle("pair onion soup with garlic bread", context(user))
+
+      assert [%{target: %{id: bread_id}}] = Mise.Recipes.recommendations(soup)
+      assert bread_id == bread.id
+    end
+
+    test "splits a recipe into component recipes" do
+      user = user_fixture()
+      parent = recipe_fixture(user, %{title: "Lasagna", servings: 4}, ["200 g pasta"])
+
+      assert {:commit, %Action{result: %Result{kind: :recipe_split, data: data}}} =
+               Router.handle("split lasagna into pasta and sauce", context(user))
+
+      assert data.components == ["pasta", "sauce"]
+
+      components = Mise.Recipes.components(parent)
+      assert Enum.map(components, & &1.recipe.title) == ["pasta", "sauce"]
+      assert Enum.all?(components, &(&1.recipe.role == :component))
+      assert Enum.all?(components, &(&1.recipe.servings == 4))
+    end
+
+    test "an ambiguous source name clarifies" do
+      user = user_fixture()
+      recipe_fixture(user, %{title: "Onion Soup"}, ["200 g onion"])
+      recipe_fixture(user, %{title: "Tomato Soup"}, ["200 g tomato"])
+
+      assert {:clarify, {:ambiguous_recipe, titles}} =
+               Router.handle("rename soup to soup deluxe", context(user))
+
+      assert Enum.sort(titles) == ["Onion Soup", "Tomato Soup"]
+    end
+  end
+
+  describe "profile.prefs_capture" do
+    test "drafts a statement and writes nothing until approval" do
+      user = user_fixture()
+
+      Application.put_env(:mise, :llm_fixture, %{
+        "profile.prefs_draft" => %{
+          "body" => "I like quick vegetarian dinners.",
+          "confidence" => 0.9
+        }
+      })
+
+      assert {:commit, %Action{result: %Result{} = result}} =
+               Router.handle("set my dinner preferences to quick vegetarian", context(user))
+
+      assert result.kind == :preference_draft
+      assert result.data.body == "I like quick vegetarian dinners."
+
+      profile = Mise.Planning.get_profile_by_user(user.id)
+      assert Mise.Planning.current_statement(profile) == nil
+
+      assert {:ok, _statement} = Handlers.approve_preference(result.data.body, user)
+
+      profile = Mise.Planning.get_profile_by_user(user.id)
+      assert Mise.Planning.current_statement(profile).body == "I like quick vegetarian dinners."
+    end
+
+    test "falls back to the structured statement when the model is unavailable" do
+      user = user_fixture()
+
+      assert {:commit, %Action{result: %Result{data: %{body: body}}}} =
+               Router.handle("set my dinner style", context(user))
+
+      assert body =~ "I'm comfortable cooking"
+      assert Mise.Planning.current_statement(Mise.Planning.get_profile_by_user(user.id)) == nil
+    end
+  end
+
   describe "authorization and the empty-handler guarantee" do
     test "a deleted actor never writes" do
       user = user_fixture()
@@ -533,10 +659,10 @@ defmodule Mise.Router.HandlersTest do
     end
 
     test "an intent without a handler still clarifies" do
-      user = user_fixture()
+      user = user_fixture(%{show_nutrition: true})
 
       assert {:clarify, :handler_unavailable} =
-               Router.handle("import https://example.com/curry", context(user))
+               Router.handle("my goal is to lose fat", context(user))
     end
   end
 

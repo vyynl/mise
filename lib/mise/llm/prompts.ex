@@ -20,13 +20,21 @@ defmodule Mise.Llm.Prompts do
   def fetch("router.classify"), do: {:ok, router_classify()}
   def fetch("qa.general"), do: {:ok, qa_general()}
   def fetch("recipe.web_discover"), do: {:ok, recipe_web_discover()}
+  def fetch("profile.prefs_draft"), do: {:ok, profile_prefs_draft()}
   def fetch("plan.pool"), do: {:ok, plan_pool()}
   def fetch("plan.narrative"), do: {:ok, plan_narrative()}
   def fetch(_intent), do: {:error, :unknown_action}
 
   @doc "Every registered template."
   def all,
-    do: [router_classify(), qa_general(), recipe_web_discover(), plan_pool(), plan_narrative()]
+    do: [
+      router_classify(),
+      qa_general(),
+      recipe_web_discover(),
+      profile_prefs_draft(),
+      plan_pool(),
+      plan_narrative()
+    ]
 
   defp router_classify do
     %PromptTemplate{
@@ -131,6 +139,37 @@ defmodule Mise.Llm.Prompts do
         confidence: [type: {:custom, Schema, :confidence, []}, required: true]
       ],
       required_assigns: [:input]
+    }
+  end
+
+  defp profile_prefs_draft do
+    %PromptTemplate{
+      name: :profile_prefs_draft,
+      version: "1",
+      intent: "profile.prefs_draft",
+      system: """
+      You rewrite a household member's food preferences as a short first-person
+      statement for a cooking app.
+
+      Use only the preferences they stated and the supplied profile summary.
+      Write two to four plain sentences. Keep it about food, cooking, timing and
+      repeat variety. Never mention calories, macros, protein targets, weight,
+      diets, deficits, or health judgments. Never add a goal or a target.
+
+      Return JSON only with a "body" string and a "confidence" number.
+      """,
+      template: """
+      Profile and current statement:
+      {{context}}
+
+      What they said:
+      {{input}}
+      """,
+      schema: [
+        body: [type: :string, required: true],
+        confidence: [type: {:custom, Schema, :confidence, []}, required: true]
+      ],
+      required_assigns: [:input, :context]
     }
   end
 

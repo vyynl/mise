@@ -40,13 +40,16 @@ defmodule Mise.Router.Handlers do
 
   alias Mise.Accounts
   alias Mise.Accounts.User
+  alias Mise.Ingredients
+  alias Mise.Ingredients.Ingredient
   alias Mise.Llm
   alias Mise.Nutrition
   alias Mise.Planner
   alias Mise.Planner.Waste
+  alias Mise.Planning
+  alias Mise.Planning.PreferenceCapture
   alias Mise.Recipes.InternalApi, as: RecipesApi
-  alias Mise.Recipes.Recipe
-  alias Mise.Recipes.UrlGuard
+  alias Mise.Recipes.{Recipe, RecipeLink, UrlGuard}
   alias Mise.Router.Action
   alias Mise.Router.Handlers.Result
   alias Mise.ShoppingList
@@ -56,9 +59,11 @@ defmodule Mise.Router.Handlers do
   alias Mise.WeekPlans.Slot
 
   @handled ~w(
-    recipe.discover recipe.adapt
+    recipe.discover recipe.adapt recipe.import_url recipe.import_photo
+    recipe.edit recipe.split recipe.pair
     plan.propose plan.approve plan.edit_slot plan.waste_resolve
     availability.set availability.override_week
+    profile.prefs_capture
     shopping.add shopping.check shopping.remove shopping.move_category
   )
 
@@ -73,6 +78,17 @@ defmodule Mise.Router.Handlers do
   @doc "Dispatches one validated action. Unknown intents clarify."
   def commit(%Action{intent: "recipe.discover"} = action, ctx), do: recipe_discover(action, ctx)
   def commit(%Action{intent: "recipe.adapt"} = action, ctx), do: recipe_adapt(action, ctx)
+
+  def commit(%Action{intent: "recipe.import_url"} = action, _ctx),
+    do: recipe_import_url(action)
+
+  def commit(%Action{intent: "recipe.import_photo"} = action, _ctx),
+    do: recipe_import_photo(action)
+
+  def commit(%Action{intent: "recipe.edit"} = action, ctx), do: recipe_edit(action, ctx)
+  def commit(%Action{intent: "recipe.split"} = action, ctx), do: recipe_split(action, ctx)
+  def commit(%Action{intent: "recipe.pair"} = action, ctx), do: recipe_pair(action, ctx)
+
   def commit(%Action{intent: "plan.propose"} = action, ctx), do: plan_propose(action, ctx)
   def commit(%Action{intent: "plan.approve"} = action, ctx), do: plan_approve(action, ctx)
   def commit(%Action{intent: "plan.edit_slot"} = action, ctx), do: plan_edit_slot(action, ctx)
@@ -84,6 +100,9 @@ defmodule Mise.Router.Handlers do
 
   def commit(%Action{intent: "availability.override_week"} = action, ctx),
     do: availability_override(action, ctx)
+
+  def commit(%Action{intent: "profile.prefs_capture"} = action, ctx),
+    do: profile_prefs_capture(action, ctx)
 
   def commit(%Action{intent: "shopping.add"} = action, ctx), do: shopping_add(action, ctx)
   def commit(%Action{intent: "shopping.check"} = action, ctx), do: shopping_check(action, ctx)
@@ -341,6 +360,248 @@ defmodule Mise.Router.Handlers do
     |> Decimal.normalize()
     |> Decimal.to_string(:normal)
   end
+
+  # ---------------------------------------------------------------------------
+  # recipe.import_url / recipe.import_photo
+  #
+  # Chat cannot attach a file or fetch a page. These handlers validate the
+  # request and hand the user a link into the import review, where the existing
+  # fetch, parse, review and commit steps run.
+  # ---------------------------------------------------------------------------
+
+  defp recipe_import_url(%Action{payload: payload}) do
+    case UrlGuard.validate(payload.url) do
+      {:ok, _uri} ->
+        {:ok, %Result{kind: :import_url_ready, data: %{url: payload.url}}}
+
+      {:error, reason} ->
+        {:clarify, {:recipe_url_rejected, reason}}
+    end
+  end
+
+  defp recipe_import_photo(_action), do: {:ok, %Result{kind: :import_photo_ready, data: %{}}}
+
+  # ---------------------------------------------------------------------------
+  # recipe.edit / recipe.split / recipe.pair
+  #
+  # Edits, splits and links are typed writes through the Recipes context. Chat
+  # resolves a name to exactly one live recipe; an ambiguous or missing name
+  # clarifies instead of picking one.
+  # ---------------------------------------------------------------------------
+
+  defp recipe_edit(%Action{payload: payload}, ctx) do
+    with {:ok, _actor} <- authorize(ctx),
+         {:ok, recipe} <- resolve_live_recipe(payload) do
+      changes = normalize_recipe_changes(payload.changes)
+
+      case RecipesApi.update_recipe(recipe, changes) do
+        {:ok, updated} ->
+          {:ok,
+           %Result{
+             kind: :recipe_updated,
+             data: %{
+               recipe_id: updated.id,
+               title: updated.title,
+               fields: Enum.map(Map.keys(changes), &to_string/1)
+             }
+           }}
+
+        {:error, %Ecto.Changeset{}} ->
+          {:clarify, :recipe_edit_invalid}
+
+        {:error, _reason} ->
+          {:clarify, :recipe_edit_failed}
+      end
+    end
+  end
+
+  defp recipe_pair(%Action{payload: payload}, ctx) do
+    with {:ok, _actor} <- authorize(ctx),
+         {:ok, recipe} <- resolve_live_recipe(payload),
+         {:ok, to_type} <- link_to_type(payload.target_type),
+         {:ok, link_type} <- recommendation_link_type(payload.link_type),
+         {:ok, target} <- resolve_link_target(payload, to_type) do
+      attrs = %{to_type: to_type, to_id: target.id, link_type: link_type}
+
+      case RecipesApi.add_link(recipe, attrs) do
+        {:ok, _link} ->
+          {:ok,
+           %Result{
+             kind: :recipe_paired,
+             data: %{
+               recipe_id: recipe.id,
+               recipe_title: recipe.title,
+               target_title: link_target_name(target),
+               link_label: link_label(link_type)
+             }
+           }}
+
+        {:error, :self_link} ->
+          {:clarify, :recipe_pair_self}
+
+        {:error, %Ecto.Changeset{}} ->
+          {:clarify, :recipe_pair_invalid}
+
+        {:error, _reason} ->
+          {:clarify, :recipe_pair_failed}
+      end
+    end
+  end
+
+  defp recipe_split(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         {:ok, parent} <- resolve_live_recipe(payload),
+         {:ok, components} <- normalize_components(payload.components) do
+      case RecipesApi.split_recipe(parent, components, actor) do
+        {:ok, children} ->
+          {:ok,
+           %Result{
+             kind: :recipe_split,
+             data: %{
+               recipe_id: parent.id,
+               parent_title: parent.title,
+               components: Enum.map(children, & &1.title)
+             }
+           }}
+
+        {:error, %Ecto.Changeset{}} ->
+          {:clarify, :recipe_split_invalid}
+
+        {:error, _reason} ->
+          {:clarify, :recipe_split_failed}
+      end
+    end
+  end
+
+  defp resolve_live_recipe(%{recipe_id: id}) when is_integer(id) do
+    case RecipesApi.get_recipe(id) do
+      %Recipe{} = recipe -> {:ok, recipe}
+      nil -> {:clarify, :no_recipe_matches}
+    end
+  end
+
+  defp resolve_live_recipe(%{query: query}) when is_binary(query), do: resolve_recipe_query(query)
+  defp resolve_live_recipe(_payload), do: {:clarify, :recipe_required}
+
+  defp resolve_recipe_query(query) do
+    case RecipesApi.search_recipes(recipe_lookup_query(query), limit: 2) do
+      [] -> {:clarify, :no_recipe_matches}
+      [recipe] -> {:ok, recipe}
+      recipes -> {:clarify, {:ambiguous_recipe, Enum.map(recipes, & &1.title)}}
+    end
+  end
+
+  @recipe_lookup_stopwords ~w(the a an recipe recipes please)
+
+  defp recipe_lookup_query(text) do
+    text
+    |> String.downcase()
+    |> String.replace(~r/[^\p{L}\p{N}\s-]/u, " ")
+    |> String.split()
+    |> Enum.reject(&(&1 in @recipe_lookup_stopwords))
+    |> Enum.join(" ")
+  end
+
+  defp normalize_recipe_changes(changes) when is_map(changes) do
+    Map.new(changes, fn
+      {key, value} when is_binary(key) -> {String.to_existing_atom(key), value}
+      {key, value} -> {key, value}
+    end)
+  end
+
+  defp link_to_type(value) do
+    case Enum.find(RecipeLink.to_types(), &(Atom.to_string(&1) == value)) do
+      nil -> {:clarify, :unsupported_link_target}
+      type -> {:ok, type}
+    end
+  end
+
+  defp recommendation_link_type(value) do
+    case Enum.find(RecipeLink.recommendation_types(), &(Atom.to_string(&1) == value)) do
+      nil -> {:clarify, :unsupported_link_type}
+      type -> {:ok, type}
+    end
+  end
+
+  defp resolve_link_target(%{target_id: id}, :recipe) when is_integer(id) do
+    case RecipesApi.get_recipe(id) do
+      %Recipe{} = recipe -> {:ok, recipe}
+      nil -> {:clarify, :no_recipe_matches}
+    end
+  end
+
+  defp resolve_link_target(%{target_query: query}, :recipe) when is_binary(query),
+    do: resolve_recipe_query(query)
+
+  defp resolve_link_target(%{target_id: id}, :ingredient) when is_integer(id) do
+    case Ingredients.get_ingredient(id) do
+      %Ingredient{} = ingredient -> {:ok, ingredient}
+      nil -> {:clarify, :no_ingredient_matches}
+    end
+  end
+
+  defp resolve_link_target(%{target_query: query}, :ingredient) when is_binary(query) do
+    case Ingredients.get_by_name(query) do
+      %Ingredient{} = ingredient -> {:ok, ingredient}
+      nil -> {:clarify, :no_ingredient_matches}
+    end
+  end
+
+  defp resolve_link_target(_payload, _to_type), do: {:clarify, :link_target_required}
+
+  defp link_target_name(%Recipe{title: title}), do: title
+  defp link_target_name(%Ingredient{canonical_name: name}), do: name
+
+  defp link_label(:pairing), do: "paired with"
+  defp link_label(:served_with), do: "served with"
+  defp link_label(:substitute), do: "a substitute for"
+
+  defp normalize_components(components) when is_list(components) and components != [] do
+    components
+    |> Enum.reduce_while({:ok, []}, fn component, {:ok, acc} ->
+      case normalize_component(component) do
+        {:ok, attrs} -> {:cont, {:ok, [attrs | acc]}}
+        {:error, _reason} -> {:halt, {:clarify, :invalid_split_components}}
+      end
+    end)
+    |> case do
+      {:ok, attrs} -> {:ok, Enum.reverse(attrs)}
+      other -> other
+    end
+  end
+
+  defp normalize_components(_components), do: {:clarify, :invalid_split_components}
+
+  defp normalize_component(component) do
+    title = field(component, :title)
+    role = field(component, :role) || "component"
+
+    with title when is_binary(title) <- title,
+         true <- String.trim(title) != "",
+         {:ok, role} <- component_role(role) do
+      attrs = %{title: String.trim(title), role: role}
+      {:ok, put_component_content(attrs, component)}
+    else
+      _other -> {:error, :invalid_component}
+    end
+  end
+
+  defp component_role(value) do
+    case Enum.find(Recipe.roles(), &(Atom.to_string(&1) == value)) do
+      nil -> {:error, :invalid_role}
+      role -> {:ok, role}
+    end
+  end
+
+  defp put_component_content(attrs, component) do
+    attrs
+    |> maybe_put_component(:servings, field(component, :servings))
+    |> maybe_put_component(:instructions, field(component, :instructions))
+    |> maybe_put_component(:raw_ingredients, field(component, :raw_ingredients))
+  end
+
+  defp maybe_put_component(attrs, _key, nil), do: attrs
+  defp maybe_put_component(attrs, key, value), do: Map.put(attrs, key, value)
 
   # ---------------------------------------------------------------------------
   # plan.propose
@@ -838,6 +1099,63 @@ defmodule Mise.Router.Handlers do
       other -> other
     end)
   end
+
+  # ---------------------------------------------------------------------------
+  # profile.prefs_capture
+  #
+  # A capture only drafts a statement. Freezing it needs an explicit approval
+  # from the surface, which calls `approve_preference/2`. The model may help
+  # rewrite the wording, but it never writes.
+  # ---------------------------------------------------------------------------
+
+  defp profile_prefs_capture(%Action{payload: payload} = action, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         {:ok, profile} <- Planning.ensure_profile(actor) do
+      body = preference_body(payload.message, profile, actor, action.trace_id)
+
+      {:ok,
+       %Result{
+         kind: :preference_draft,
+         data: %{profile_id: profile.id, body: body},
+         value: body
+       }}
+    end
+  end
+
+  defp preference_body(message, profile, actor, trace_id) do
+    context = %{
+      show_nutrition: actor.show_nutrition,
+      input: message,
+      profile: profile,
+      trace_id: trace_id
+    }
+
+    case Llm.propose("profile.prefs_draft", context) do
+      {:ok, %{payload: %{body: body}}} when is_binary(body) and body != "" ->
+        PreferenceCapture.strip_goal_language(body)
+
+      _unavailable ->
+        Planning.draft_statement(profile)
+    end
+  end
+
+  @doc """
+  Freezes a chat-drafted preference statement for the actor's profile.
+
+  Used by the draft card after the user presses *Approve statement*. The body
+  comes from this process, never from the client, and the actor is re-read here.
+  """
+  def approve_preference(body, %User{} = actor) when is_binary(body) do
+    with {:ok, actor} <- reauthorize(actor),
+         {:ok, profile} <- Planning.ensure_profile(actor) do
+      case Planning.approve_preference_statement(profile, actor, body) do
+        {:ok, statement} -> {:ok, statement}
+        {:error, _reason} -> {:error, :preference_not_saved}
+      end
+    end
+  end
+
+  def approve_preference(_body, _actor), do: {:error, :forbidden}
 
   # ---------------------------------------------------------------------------
   # shopping.add

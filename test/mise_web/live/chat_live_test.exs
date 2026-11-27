@@ -165,6 +165,29 @@ defmodule MiseWeb.ChatLiveTest do
     end
   end
 
+  describe "recipe import turns" do
+    test "a URL returns a review link without fetching", %{conn: conn} do
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "import https://example.com/curry")
+
+      assert html =~ "Review this import"
+      assert html =~ "/recipes/import?url=https%3A%2F%2Fexample.com%2Fcurry"
+      assert Repo.aggregate(Mise.Recipes.Recipe, :count, :id) == 0
+    end
+
+    test "a photo request points at the upload section", %{conn: conn} do
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "import a photo of a cookbook page")
+
+      assert html =~ "Upload a photo"
+      assert html =~ "/recipes/import#photo"
+    end
+  end
+
   describe "recipe web discovery" do
     test "shows validated import links and fetches nothing", %{conn: conn} do
       Application.put_env(:mise, :llm_fixture, %{
@@ -230,6 +253,59 @@ defmodule MiseWeb.ChatLiveTest do
     end
   end
 
+  describe "preference capture" do
+    test "drafts, requires approval, then freezes", %{conn: conn} do
+      Application.put_env(:mise, :llm_fixture, %{
+        "profile.prefs_draft" => %{
+          "body" => "I like quick vegetarian dinners.",
+          "confidence" => 0.9
+        }
+      })
+
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+      html = send_message(view, "set my dinner preferences to quick vegetarian")
+
+      assert html =~ "Draft preference statement"
+      assert html =~ "I like quick vegetarian dinners."
+      assert html =~ "Approve statement"
+
+      profile = Mise.Planning.get_profile_by_user(user.id)
+      assert Mise.Planning.current_statement(profile) == nil
+
+      html = render_click(view, "approve_preference")
+      assert html =~ "approved and frozen"
+      refute html =~ "Approve statement"
+
+      profile = Mise.Planning.get_profile_by_user(user.id)
+      assert Mise.Planning.current_statement(profile).body =~ "quick vegetarian"
+    end
+  end
+
+  describe "recipe edits in chat" do
+    test "renames, pairs and splits with typed cards", %{conn: conn} do
+      user = user_fixture()
+      recipe = recipe_fixture(user, %{title: "Onion Soup"}, ["200 g onion"])
+      recipe_fixture(user, %{title: "Garlic Bread"}, ["1 each garlic"])
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "rename onion soup to Onion Stew")
+      assert html =~ "Updated Onion Stew"
+      assert html =~ "Changed: title"
+      assert Mise.Recipes.get_recipe(recipe.id).title == "Onion Stew"
+
+      html = send_message(view, "pair onion stew with garlic bread")
+      assert html =~ "Linked Onion Stew served with Garlic Bread"
+
+      html = send_message(view, "split onion stew into base and garnish")
+      assert html =~ "Split Onion Stew into base, garnish"
+
+      components = Mise.Recipes.components(Mise.Recipes.get_recipe(recipe.id))
+      assert Enum.map(components, & &1.recipe.title) == ["base", "garnish"]
+    end
+  end
+
   describe "plan turns" do
     test "a proposal is applied explicitly and approval still waits on the waste panel", %{
       conn: conn
@@ -265,10 +341,10 @@ defmodule MiseWeb.ChatLiveTest do
     end
 
     test "an unimplemented intent clarifies instead of writing", %{conn: conn} do
-      user = user_fixture()
+      user = user_fixture(%{show_nutrition: true})
       {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
 
-      html = send_message(view, "import https://example.com/curry")
+      html = send_message(view, "my goal is to lose fat")
       assert html =~ "can&#39;t do that from chat yet" or html =~ "can't do that from chat yet"
     end
 

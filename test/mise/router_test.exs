@@ -82,6 +82,29 @@ defmodule Mise.RouterTest do
       assert Week.start?(override.week_start)
     end
 
+    test "classifies recipe edits, splits and pairings" do
+      assert {:ok,
+              %{
+                kind: "recipe.edit",
+                entities: %{query: "onion soup", changes: %{"title" => "Onion Stew"}}
+              }} = Router.classify("rename onion soup to Onion Stew")
+
+      assert {:ok, %{kind: "recipe.edit", entities: %{changes: %{"servings" => 6}}}} =
+               Router.classify("change onion soup servings to 6")
+
+      assert {:ok, %{kind: "recipe.split", entities: %{components: components}}} =
+               Router.classify("split lasagna into pasta and sauce")
+
+      assert Enum.map(components, & &1["title"]) == ["pasta", "sauce"]
+
+      assert {:ok, %{kind: "recipe.pair", entities: entities}} =
+               Router.classify("pair curry with rice")
+
+      assert entities.target_query == "rice"
+      assert entities.target_type == "recipe"
+      assert entities.link_type == "served_with"
+    end
+
     test "classifies web discovery separately from local search" do
       assert {:ok, %{kind: "recipe.discover", entities: %{source: "web"}}} =
                Router.classify("find me a curry recipe online")

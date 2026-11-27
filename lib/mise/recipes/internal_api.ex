@@ -17,6 +17,15 @@ defmodule Mise.Recipes.InternalApi do
   @doc "Recipe search by title, cuisine, or ingredient text."
   def search_recipes(term, opts \\ []), do: Recipes.search_recipes(term, opts)
 
+  @doc "Updates a recipe through its changeset and structured ingredient rows."
+  def update_recipe(recipe, attrs), do: Recipes.update_recipe(recipe, attrs)
+
+  @doc "Adds a composition or recommendation link from a recipe."
+  def add_link(recipe, attrs), do: Recipes.add_link(recipe, attrs)
+
+  @doc "Creates component recipes and links each one to its parent."
+  def split_recipe(parent, components, user), do: Recipes.split_recipe(parent, components, user)
+
   @doc "Bulk id → recipe lookup for rendering lists without N+1 queries."
   def get_recipes(ids), do: Recipes.list_recipes_by_ids(ids)
 

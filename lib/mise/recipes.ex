@@ -199,6 +199,37 @@ defmodule Mise.Recipes do
     end
   end
 
+  @doc """
+  Splits a recipe into component recipes.
+
+  Each component is created as a normal recipe, linked `component_of` the
+  parent, and inserted in one transaction. A component inherits the parent's
+  serving count unless it supplies one. Returns `{:ok, components}` or an error
+  that rolls the whole split back.
+  """
+  def split_recipe(_parent, [], _user), do: {:error, :no_components}
+
+  def split_recipe(%Recipe{} = parent, components, %Mise.Accounts.User{} = user)
+      when is_list(components) do
+    Repo.transaction(fn ->
+      Enum.map(components, &split_component(parent, &1, user))
+    end)
+  end
+
+  defp split_component(parent, attrs, user) do
+    attrs =
+      %{role: :component, servings: parent.servings, parent_recipe_id: parent.id}
+      |> Map.merge(Map.new(attrs))
+
+    with {:ok, child} <- do_create_recipe(attrs, user),
+         {:ok, _link} <-
+           add_link(child, %{to_type: :recipe, to_id: parent.id, link_type: :component_of}) do
+      child
+    else
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
   def delete_link(%Recipe{id: recipe_id}, link_id) do
     Repo.delete_all(
       from l in RecipeLink,

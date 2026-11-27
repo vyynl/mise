@@ -67,7 +67,7 @@ defmodule Mise.Router.Validator do
     },
     "recipe.import_photo" => %{
       types: %{upload_id: :string},
-      required: [:upload_id],
+      required: [],
       extras: [:validate_upload_id]
     },
     "recipe.discover" => %{
@@ -81,24 +81,32 @@ defmodule Mise.Router.Validator do
       extras: [:validate_id_bounds, :require_recipe_selector, :validate_servings]
     },
     "recipe.edit" => %{
-      types: %{recipe_id: :integer, changes: :map},
-      required: [:recipe_id, :changes],
-      extras: [:validate_id_bounds, :validate_recipe_changes]
+      types: %{recipe_id: :integer, query: :string, changes: :map},
+      required: [:changes],
+      extras: [:validate_id_bounds, :require_recipe_selector, :validate_recipe_changes]
     },
     "recipe.split" => %{
-      types: %{parent_recipe_id: :integer, components: {:array, :map}},
-      required: [:parent_recipe_id, :components],
-      extras: [:validate_id_bounds, :validate_components]
+      types: %{parent_recipe_id: :integer, query: :string, components: {:array, :map}},
+      required: [:components],
+      extras: [:validate_id_bounds, :require_parent_selector, :validate_components]
     },
     "recipe.pair" => %{
       types: %{
         recipe_id: :integer,
+        query: :string,
         target_type: :string,
         target_id: :integer,
+        target_query: :string,
         link_type: :string
       },
-      required: [:recipe_id, :target_type, :target_id, :link_type],
-      extras: [:validate_id_bounds, :validate_target_type, :validate_link_type]
+      required: [:target_type, :link_type],
+      extras: [
+        :validate_id_bounds,
+        :require_recipe_selector,
+        :require_target_selector,
+        :validate_target_type,
+        :validate_link_type
+      ]
     },
     "plan.propose" => %{
       types: %{week_start: :date, slot_overrides: {:array, :map}, apply: :boolean},
@@ -242,6 +250,24 @@ defmodule Mise.Router.Validator do
       changeset
     else
       Ecto.Changeset.add_error(changeset, :query, "or recipe_id is required")
+    end
+  end
+
+  defp apply_extra(changeset, :require_parent_selector) do
+    if present?(Ecto.Changeset.get_field(changeset, :parent_recipe_id)) or
+         present?(Ecto.Changeset.get_field(changeset, :query)) do
+      changeset
+    else
+      Ecto.Changeset.add_error(changeset, :query, "or parent_recipe_id is required")
+    end
+  end
+
+  defp apply_extra(changeset, :require_target_selector) do
+    if present?(Ecto.Changeset.get_field(changeset, :target_id)) or
+         present?(Ecto.Changeset.get_field(changeset, :target_query)) do
+      changeset
+    else
+      Ecto.Changeset.add_error(changeset, :target_query, "or target_id is required")
     end
   end
 

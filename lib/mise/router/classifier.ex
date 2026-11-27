@@ -51,8 +51,12 @@ defmodule Mise.Router.Classifier do
      ~r/\b(?:set|edit|update)\b.*\b(?:preferences?|style)\b|\bpreference\s+capture\b/iu, :prefs},
     {"recipe.import_photo",
      ~r/\b(?:import|scan|read)\b.*\b(?:photo|picture|image|cookbook\s+page)\b/iu, :empty},
-    {"recipe.split", ~r/^(?:please\s+)?split\b.*\brecipe\b/iu, :empty},
-    {"recipe.pair", ~r/^(?:please\s+)?pair\b/iu, :empty},
+    {"recipe.edit", ~r/^(?:please\s+)?rename\s+(?<from>.+?)\s+to\s+(?<to>.+)$/iu, :rename},
+    {"recipe.edit",
+     ~r/^(?:please\s+)?(?:change|set)\s+(?<from>.+?)\s+(?:servings|portions)\s+to\s+(?<value>\d+)$/iu,
+     :servings_edit},
+    {"recipe.split", ~r/^(?:please\s+)?split\s+(?<from>.+?)\s+into\s+(?<parts>.+)$/iu, :split},
+    {"recipe.pair", ~r/^(?:please\s+)?pair\s+(?<from>.+?)\s+with\s+(?<to>.+)$/iu, :pair},
     {"recipe.edit", ~r/^(?:please\s+)?(?:edit|change|update)\b.*\brecipe\b/iu, :empty},
     {"recipe.adapt", ~r/^(?:please\s+)?(?:scale|adapt|resize)\b|\bscale\b.*\brecipe\b/iu, :adapt},
     {"recipe.discover",
@@ -203,6 +207,47 @@ defmodule Mise.Router.Classifier do
   defp entities(:adapt, _captures, text, _state) do
     %{query: text}
     |> maybe_put(:servings, extract_servings(text))
+  end
+
+  defp entities(:rename, captures, _text, _state) do
+    %{query: recipe_name(captures["from"]), changes: %{"title" => String.trim(captures["to"])}}
+  end
+
+  defp entities(:servings_edit, captures, _text, _state) do
+    %{
+      query: recipe_name(captures["from"]),
+      changes: %{"servings" => String.to_integer(captures["value"])}
+    }
+  end
+
+  defp entities(:pair, captures, _text, _state) do
+    %{
+      query: recipe_name(captures["from"]),
+      target_query: recipe_name(captures["to"]),
+      target_type: "recipe",
+      link_type: "served_with"
+    }
+  end
+
+  defp entities(:split, captures, _text, _state) do
+    parts =
+      captures["parts"]
+      |> String.split(~r/\s*(?:,|\band\b)\s*/iu, trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    %{
+      query: recipe_name(captures["from"]),
+      components: Enum.map(parts, &%{"title" => &1, "role" => "component"})
+    }
+  end
+
+  defp recipe_name(text) do
+    text
+    |> String.trim()
+    |> String.replace(~r/^the\s+/iu, "")
+    |> String.replace(~r/\s+recipe$/iu, "")
+    |> String.trim()
   end
 
   defp discovery_source(text) do

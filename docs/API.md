@@ -194,6 +194,12 @@ against the database; every write also re-reads the live row.
 |---|---|
 | `recipe.discover` | Local search by default over titles, cuisines, and raw ingredient text. When the message says "online", "web" or "internet", it asks the model for up to three recipe URLs, validates them as public http(s) links, and links each to the import review. Read-only: nothing is fetched or saved from chat. |
 | `recipe.adapt` | Scales a recipe's ingredient amounts to a requested serving count. Read-only: returns a card and writes nothing. |
+| `recipe.import_url` | Validates the URL and returns a link into the import review. Nothing is fetched from chat. |
+| `recipe.import_photo` | Returns a link to the import page's photo section. The file is chosen and reviewed there. |
+| `recipe.edit` | Renames or changes servings for one resolved recipe through `Recipes.update_recipe/2`. Ambiguous names clarify. |
+| `recipe.split` | Creates component recipes and `component_of` links in one transaction. |
+| `recipe.pair` | Adds a pairing, served-with, or substitute link to a recipe or catalog ingredient. |
+| `profile.prefs_capture` | Drafts a frozen-statement candidate from the message and current settings. Freezing needs the card's explicit approval. |
 | `plan.propose` | Loads or starts the week, returns a `Planner.propose/2` preview. **Assigns no slots** (opening a new week creates the plan row and its slots). |
 | `plan.propose` (`apply: true`) | Applies the server-held proposal through `Planner.apply/3`. Only a rule-classified confirmation may set the flag; a model-classified turn clarifies. |
 | `plan.approve` | `Planner.approve/2` only; blocked plans clarify with the readiness/waste rows, then `ShoppingList.sync_for_plan/1`. |
@@ -205,8 +211,8 @@ against the database; every write also re-reads the live row.
 | `shopping.check` | Idempotent check through the `toggle_item/3` compare-and-set. |
 | `shopping.remove` / `shopping.move_category` | Manual rows only; plan-generated rows clarify. |
 
-Other intents have no production handler and clarify with
-`:handler_unavailable`; their pages are linked from the header. See
+`profile.goals_set` and `admin.*` have no production chat handler and clarify
+with `:handler_unavailable`; goals remain on the planning page. See
 [`ADRs/0009-chat-surface.md`](ADRs/0009-chat-surface.md).
 
 The transcript lives in socket assigns only, newest first, capped at 40 messages,

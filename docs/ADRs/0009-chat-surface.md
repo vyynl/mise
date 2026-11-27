@@ -200,10 +200,14 @@ rule.
   therefore cannot write, and a hallucinated or private URL is dropped before
   the user sees it.
 
-The handler map now covers twelve intents: ten write paths and two read-only cards
-(`recipe.discover`, `recipe.adapt`). Profile defaults, recipe edits/splits/pairs,
-photo import, preference capture and goals still clarify with
-`:handler_unavailable`.
+The handler map now covers every chat intent except `profile.goals_set` and
+`admin.*`. Recipe editing, splitting and pairing are typed writes through the
+`Recipes` context; chat resolves a name to exactly one live recipe and clarifies
+on an ambiguous or missing match. `recipe.import_url` and `recipe.import_photo`
+only return links into the import page; fetching, photo choosing, review and
+commit stay there. `profile.prefs_capture` drafts a statement, and freezing it
+requires the card's explicit approve button, which re-authorizes the actor
+before `Planning.approve_preference_statement/4`.
 
 ## Consequences
 

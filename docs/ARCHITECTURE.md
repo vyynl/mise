@@ -255,10 +255,11 @@ text ──▶ Classifier (ordered rules + conversation state)
 - **Validators are changesets, not writes.** They normalize and shape-check the
   payload; existence, ownership and authorization belong to the typed handler.
 - **Production handlers are typed modules.** `Mise.Router.Handlers` maps the
-  `plan.*`, `availability.*` and `shopping.*` intents to functions that
-  re-authorize the actor, re-read live state, call the owning context and return
-  a typed result. There is no `:default` handler: an unmapped intent still
-  clarifies with `:handler_unavailable`, so no unvalidated path can write. See
+  `recipe.*`, `plan.*`, `availability.*`, `profile.prefs_capture` and
+  `shopping.*` intents to functions that re-authorize the actor, re-read live
+  state, call the owning context and return a typed result. There is no
+  `:default` handler: an unmapped intent still clarifies with
+  `:handler_unavailable`, so no unvalidated path can write. See
   [`ADRs/0009-chat-surface.md`](ADRs/0009-chat-surface.md).
 - **Observability.** Every turn records intent, path (`rule|llm|fallback`),
   latency, integer token cost, cache flag and outcome; the log is pruned to a

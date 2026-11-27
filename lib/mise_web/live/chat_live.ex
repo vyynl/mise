@@ -62,6 +62,7 @@ defmodule MiseWeb.ChatLive do
       |> assign(:messages, [])
       |> assign(:state, %{})
       |> assign(:pending_proposal, nil)
+      |> assign(:preference_draft, nil)
       |> assign(:pending_turn, nil)
       |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
 
@@ -116,6 +117,13 @@ defmodule MiseWeb.ChatLive do
   def handle_event("discard_proposal", _params, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, _user} -> discard_pending(socket)
+      {:error, _reason} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("approve_preference", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> approve_preference_draft(socket, user)
       {:error, _reason} -> unauthenticated(socket)
     end
   end
@@ -236,6 +244,33 @@ defmodule MiseWeb.ChatLive do
                 </span>
               </li>
             </ul>
+
+            <p :if={message[:import_url]} class="pl-1">
+              <.link
+                navigate={~p"/recipes/import?#{[url: message.import_url]}"}
+                class="btn btn-outline btn-sm"
+              >
+                Review this import
+              </.link>
+            </p>
+
+            <p :if={message[:import_photo]} class="pl-1">
+              <.link navigate={~p"/recipes/import#photo"} class="btn btn-outline btn-sm">
+                Upload a photo
+              </.link>
+            </p>
+
+            <div
+              :if={message.card_kind == :preference_draft and message[:preference_live]}
+              class="flex flex-wrap gap-2 pl-1"
+            >
+              <button type="button" phx-click="approve_preference" class="btn btn-primary btn-sm">
+                Approve statement
+              </button>
+              <.link navigate={~p"/settings/planning"} class="btn btn-ghost btn-sm">
+                Edit settings
+              </.link>
+            </div>
 
             <p :if={message.role == :system} class="text-center text-xs italic muted">
               {message.text}
@@ -407,6 +442,7 @@ defmodule MiseWeb.ChatLive do
       |> assign(:state, next_state(socket.assigns.state, intent, result))
       |> append(card_message(result, user.show_nutrition))
       |> hold_proposal(intent, result)
+      |> hold_preference(result)
 
     {:noreply, socket}
   end
@@ -453,6 +489,30 @@ defmodule MiseWeb.ChatLive do
       socket,
       :messages,
       Enum.map(socket.assigns.messages, &Map.put(&1, :proposal_live, false))
+    )
+  end
+
+  defp hold_preference(socket, %Result{kind: :preference_draft, value: body})
+       when is_binary(body) do
+    messages =
+      socket.assigns.messages
+      |> Enum.with_index()
+      |> Enum.map(fn {message, index} ->
+        Map.put(message, :preference_live, index == 0 and message.card_kind == :preference_draft)
+      end)
+
+    socket
+    |> assign(:messages, messages)
+    |> assign(:preference_draft, %{body: body})
+  end
+
+  defp hold_preference(socket, _result), do: socket
+
+  defp mark_preference_stale(socket) do
+    assign(
+      socket,
+      :messages,
+      Enum.map(socket.assigns.messages, &Map.put(&1, :preference_live, false))
     )
   end
 
@@ -544,6 +604,26 @@ defmodule MiseWeb.ChatLive do
       |> append(%{role: :system, text: "Proposal discarded. Nothing was written."})
 
     {:noreply, socket}
+  end
+
+  defp approve_preference_draft(socket, user) do
+    case socket.assigns.preference_draft do
+      %{body: body} ->
+        case Handlers.approve_preference(body, user) do
+          {:ok, _statement} ->
+            {:noreply,
+             socket
+             |> assign(:preference_draft, nil)
+             |> mark_preference_stale()
+             |> append(%{role: :system, text: "Preference statement approved and frozen."})}
+
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "Could not freeze that statement.")}
+        end
+
+      _none ->
+        {:noreply, put_flash(socket, :error, "There is no statement waiting.")}
+    end
   end
 
   defp unauthenticated(socket) do
@@ -640,6 +720,60 @@ defmodule MiseWeb.ChatLive do
     result
     |> message(text, show_nutrition, nil)
     |> Map.put(:web_candidates, data.candidates)
+  end
+
+  defp card_message(%Result{kind: :import_url_ready, data: data} = result, show_nutrition) do
+    text =
+      "Open the import review to fetch and check this page. Nothing has been fetched or saved yet."
+
+    result
+    |> message(text, show_nutrition, nil)
+    |> Map.put(:import_url, data.url)
+  end
+
+  defp card_message(%Result{kind: :import_photo_ready} = result, show_nutrition) do
+    text =
+      "Open the import page and choose a cookbook photo. Parsing and confirmation happen there."
+
+    result
+    |> message(text, show_nutrition, nil)
+    |> Map.put(:import_photo, true)
+  end
+
+  defp card_message(%Result{kind: :preference_draft, data: data} = result, show_nutrition) do
+    text =
+      "Draft preference statement. Approve it to freeze it, or edit your settings first.\n\n" <>
+        data.body
+
+    result
+    |> message(text, show_nutrition, nil)
+    |> Map.put(:preference_live, true)
+  end
+
+  defp card_message(%Result{kind: :recipe_updated, data: data} = result, show_nutrition) do
+    text = "Updated #{data.title}. Changed: #{Enum.join(data.fields, ", ")}."
+
+    result
+    |> message(text, show_nutrition, nil)
+    |> Map.put(:recipes, [recipe_link(data.recipe_id, data.title)])
+  end
+
+  defp card_message(%Result{kind: :recipe_paired, data: data} = result, show_nutrition) do
+    text = "Linked #{data.recipe_title} #{data.link_label} #{data.target_title}."
+
+    result
+    |> message(text, show_nutrition, nil)
+    |> Map.put(:recipes, [recipe_link(data.recipe_id, data.recipe_title)])
+  end
+
+  defp card_message(%Result{kind: :recipe_split, data: data} = result, show_nutrition) do
+    text =
+      "Split #{data.parent_title} into #{Enum.join(data.components, ", ")}. " <>
+        "Each component is a separate recipe; add its ingredients and instructions."
+
+    result
+    |> message(text, show_nutrition, nil)
+    |> Map.put(:recipes, [recipe_link(data.recipe_id, data.parent_title)])
   end
 
   defp card_message(%Result{kind: :plan_proposal, data: data} = result, show_nutrition) do
@@ -780,6 +914,8 @@ defmodule MiseWeb.ChatLive do
     if row.notes, do: "#{text} (#{row.notes})", else: text
   end
 
+  defp recipe_link(id, title), do: %{id: id, title: title, cuisine: nil, minutes: 0}
+
   defp message(%Result{kind: kind}, text, show_nutrition, week_start) do
     %{
       role: :assistant,
@@ -910,6 +1046,63 @@ defmodule MiseWeb.ChatLive do
     )
   end
 
+  defp clarify_text(:recipe_edit_invalid, show_nutrition) do
+    safe(
+      "I couldn't save that recipe change. Check the title, role and servings.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:recipe_edit_failed, show_nutrition) do
+    safe("I couldn't update that recipe. Nothing was changed.", show_nutrition)
+  end
+
+  defp clarify_text(:recipe_pair_self, show_nutrition) do
+    safe("A recipe can't be paired with itself.", show_nutrition)
+  end
+
+  defp clarify_text(:recipe_pair_invalid, show_nutrition) do
+    safe("That link already exists or the link type is not valid.", show_nutrition)
+  end
+
+  defp clarify_text(:recipe_pair_failed, show_nutrition) do
+    safe("I couldn't link those recipes. Nothing was changed.", show_nutrition)
+  end
+
+  defp clarify_text(:recipe_split_invalid, show_nutrition) do
+    safe(
+      "I couldn't split that recipe. Each component needs a title and a valid role.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:recipe_split_failed, show_nutrition) do
+    safe("I couldn't split that recipe. Nothing was changed.", show_nutrition)
+  end
+
+  defp clarify_text(:invalid_split_components, show_nutrition) do
+    safe(
+      "Say the recipe and its parts, for example “split lasagna into pasta and sauce”.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:no_ingredient_matches, show_nutrition) do
+    safe("I couldn't find that ingredient in the catalog.", show_nutrition)
+  end
+
+  defp clarify_text(:unsupported_link_type, show_nutrition) do
+    safe("Use a pairing, served with, or substitute link.", show_nutrition)
+  end
+
+  defp clarify_text(:unsupported_link_target, show_nutrition) do
+    safe("Links can point at a recipe or a catalog ingredient.", show_nutrition)
+  end
+
+  defp clarify_text(:link_target_required, show_nutrition) do
+    safe("What should I link that recipe to?", show_nutrition)
+  end
+
   defp clarify_text(:no_web_matches, show_nutrition) do
     safe(
       "I couldn't find web recipe suggestions for that. Try a different dish, or browse " <>
@@ -924,6 +1117,17 @@ defmodule MiseWeb.ChatLive do
         "Local search still works without it.",
       show_nutrition
     )
+  end
+
+  defp clarify_text({:recipe_url_rejected, :private_host}, show_nutrition) do
+    safe(
+      "Private and loopback addresses can't be imported. Use a public recipe page.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text({:recipe_url_rejected, _reason}, show_nutrition) do
+    safe("That import URL is not valid. Use a public http(s) recipe page.", show_nutrition)
   end
 
   defp clarify_text(:no_recipes_to_plan, show_nutrition) do
@@ -1142,6 +1346,9 @@ defmodule MiseWeb.ChatLive do
       |> Map.put_new(:proposal_live, false)
       |> Map.put_new(:recipes, [])
       |> Map.put_new(:web_candidates, [])
+      |> Map.put_new(:import_url, nil)
+      |> Map.put_new(:import_photo, false)
+      |> Map.put_new(:preference_live, false)
 
     assign(socket, :messages, Enum.take([message | socket.assigns.messages], @message_cap))
   end
@@ -1167,6 +1374,9 @@ defmodule MiseWeb.ChatLive do
     |> Map.put_new(:proposal_live, false)
     |> Map.put_new(:recipes, [])
     |> Map.put_new(:web_candidates, [])
+    |> Map.put_new(:import_url, nil)
+    |> Map.put_new(:import_photo, false)
+    |> Map.put_new(:preference_live, false)
   end
 
   # Card and clarify text is deterministic or user-supplied, but a user or a
