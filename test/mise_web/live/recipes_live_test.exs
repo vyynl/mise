@@ -261,6 +261,10 @@ defmodule MiseWeb.RecipesLiveTest do
     assert has_element?(view, ~s(input[name="import[ingredients][0][name]"][value="onion"]))
     assert has_element?(view, ~s(input[name="import[ingredients][1][name]"][value="garlic"]))
 
+    # The same handle drives native drag on desktop and pointer drag on touch.
+    assert has_element?(view, "#ingredient-rows[phx-hook='IngredientReorder']")
+    assert has_element?(view, "button[data-drag-handle][draggable='true']")
+
     view
     |> render_hook("reorder_ingredient", %{"from" => 0, "to" => 1})
 

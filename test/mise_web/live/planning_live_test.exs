@@ -13,6 +13,23 @@ defmodule MiseWeb.PlanningLiveTest do
     assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/settings/planning")
   end
 
+  test "planning tabs wrap and switch sections on narrow screens", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, view, html} = live(conn, ~p"/settings/planning")
+
+    assert html =~ "flex flex-wrap"
+    refute html =~ "overflow-x-auto"
+
+    for label <- ["Cooking", "Availability", "Variety", "Goals", "Assumed meals", "Preferences"] do
+      assert html =~ label
+    end
+
+    html = view |> render_click("section", %{"section" => "availability"})
+    active = view |> element("button.btn-active[phx-value-section='availability']") |> render()
+    assert active =~ "Availability"
+    assert html =~ "Which meals do you normally eat"
+  end
+
   test "saves profile fields, availability, budgets and tunables", %{conn: conn} do
     user = user_fixture()
     conn = log_in(conn, user)

@@ -581,8 +581,8 @@ defmodule MiseWeb.PlanningLive do
 
   defp section_tabs(assigns) do
     ~H"""
-    <div class="mt-6 overflow-x-auto">
-      <div class="join" role="tablist" aria-label="Planning sections">
+    <div class="mt-6" role="tablist" aria-label="Planning sections">
+      <div class="flex flex-wrap gap-1">
         <button
           :for={{key, label} <- section_tabs()}
           type="button"
@@ -590,7 +590,7 @@ defmodule MiseWeb.PlanningLive do
           aria-selected={@section == key}
           phx-click="section"
           phx-value-section={key}
-          class={["btn join-item btn-sm", @section == key && "btn-active"]}
+          class={["btn btn-sm", @section == key && "btn-active"]}
         >
           {label}
         </button>
