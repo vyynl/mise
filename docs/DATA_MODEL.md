@@ -30,7 +30,7 @@ text). See `priv/repo/migrations/` for the authoritative definitions.
 | `default_unit`, `default_grams_per_unit` | **Purchase** unit for waste math (`each`/`head`/`bunch`/…). The ingredient editor and barcode confirmation derive purchase weight from label serving size times servings per container; a blank serving size keeps the ingredient count-style. |
 | `display_unit` | Preferred recipe display unit (`tsp`, `cup`, `g`, `each`). Optional. |
 | `grams_per_count_unit` | Optional cross-dimension factor for a count unit. Absent means macros and waste stay unknown for count amounts; the importer never invents a clove or breast weight. |
-| `count_per_purchase_unit` | Count units per purchase unit (`each` → 1). This is count-unit packaging, not a nutrition serving. Enables count-aware waste (`0.5 each` onion → buy 1, waste 0.5). |
+| `count_per_purchase_unit` | Count units per purchase unit (`each` → 1). This is count-unit packaging, not a nutrition serving. Enables count-aware waste (`0.5 each` onion → buy 1, waste 0.5). The ingredient editor offers it when the purchase unit is countable packaging (a count noun such as `carton` or `each`) and always when a value is already stored. |
 | `barcode` | Unique when present (8–14 digit GTIN/EAN). |
 
 `ingredient_unit_conversions` stores per-ingredient grams-per-unit factors for

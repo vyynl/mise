@@ -30,6 +30,7 @@ defmodule MiseWeb.IngredientsLive do
       |> assign(:editor_open, false)
       |> assign(:editor_nonce, 0)
       |> assign(:form_category, "produce")
+      |> assign(:form_unit, "")
       |> assign(:show_spice_nutrition, false)
       |> assign(:merge_source, nil)
       |> assign(:merge_targets, [])
@@ -110,6 +111,7 @@ defmodule MiseWeb.IngredientsLive do
              socket
              |> assign(:filter_source, "pending")
              |> assign(:editing, first)
+             |> assign(:form_unit, first.default_unit || "")
              |> assign(:editor_open, true)
              |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
              |> assign(:form_errors, [])
@@ -135,6 +137,7 @@ defmodule MiseWeb.IngredientsLive do
      |> assign(:editor_open, true)
      |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
      |> assign(:form_category, "produce")
+     |> assign(:form_unit, "")
      |> assign(:show_spice_nutrition, false)
      |> assign(:form_errors, [])}
   end
@@ -144,6 +147,10 @@ defmodule MiseWeb.IngredientsLive do
      socket
      |> assign(:form_category, category)
      |> assign(:show_spice_nutrition, false)}
+  end
+
+  def handle_event("unit_changed", %{"ingredient" => %{"default_unit" => unit}}, socket) do
+    {:noreply, assign(socket, :form_unit, unit || "")}
   end
 
   def handle_event("toggle_spice_nutrition", _params, socket) do
@@ -159,6 +166,7 @@ defmodule MiseWeb.IngredientsLive do
          |> assign(:editor_open, true)
          |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
          |> assign(:form_category, Atom.to_string(ingredient.category))
+         |> assign(:form_unit, ingredient.default_unit || "")
          |> assign(:show_spice_nutrition, false)}
 
       {{:ok, _user}, nil} ->
@@ -667,6 +675,7 @@ defmodule MiseWeb.IngredientsLive do
             ingredient={@editing}
             show_nutrition={@show_nutrition}
             form_category={@form_category}
+            form_unit={@form_unit}
             show_spice_nutrition={@show_spice_nutrition}
           />
         </form>
@@ -806,6 +815,7 @@ defmodule MiseWeb.IngredientsLive do
   attr :ingredient, :any, default: nil
   attr :show_nutrition, :boolean, default: false
   attr :form_category, :string, required: true
+  attr :form_unit, :string, default: ""
   attr :show_spice_nutrition, :boolean, default: false
 
   defp ingredient_fields(assigns) do
@@ -844,9 +854,31 @@ defmodule MiseWeb.IngredientsLive do
         type="text"
         name="ingredient[default_unit]"
         value={@ingredient && @ingredient.default_unit}
+        phx-change="unit_changed"
         placeholder="each, head, bunch…"
         class="input input-bordered"
       />
+    </label>
+    <label
+      :if={
+        Ingredient.count_packaging?(@form_unit, @ingredient && @ingredient.count_per_purchase_unit)
+      }
+      class="form-control"
+    >
+      <span class="label-text">Count units per package</span>
+      <input
+        type="number"
+        step="1"
+        min="0"
+        inputmode="numeric"
+        name="ingredient[count_per_purchase_unit]"
+        value={count_per_package(@ingredient)}
+        placeholder="12"
+        class="input input-bordered"
+      />
+      <span class="label-text-alt">
+        Physical items in one package, for example 12 eggs per carton. Leave blank for one.
+      </span>
     </label>
     <div class="flex flex-wrap items-center gap-x-5 gap-y-1 sm:col-span-2">
       <label class="label min-w-0 cursor-pointer justify-start gap-2 py-1">
@@ -1002,12 +1034,22 @@ defmodule MiseWeb.IngredientsLive do
       default_unit: blank_to_nil(params["default_unit"])
     }
 
+    base = maybe_put_count_packaging(base, params)
+
     if show_nutrition and NutritionLabel.params?(params) do
       base
       |> Map.merge(NutritionLabel.attrs(params))
       |> NutritionLabel.with_purchase_weight()
     else
       base
+    end
+  end
+
+  defp maybe_put_count_packaging(attrs, params) do
+    if Map.has_key?(params, "count_per_purchase_unit") do
+      Map.put(attrs, :count_per_purchase_unit, blank_to_nil(params["count_per_purchase_unit"]))
+    else
+      attrs
     end
   end
 
@@ -1022,6 +1064,13 @@ defmodule MiseWeb.IngredientsLive do
   defp servings_per_container(%{servings_per_container: nil}), do: "—"
 
   defp servings_per_container(%{servings_per_container: value}),
+    do: value |> Decimal.normalize() |> Decimal.to_string(:normal)
+
+  defp count_per_package(nil), do: nil
+
+  defp count_per_package(%{count_per_purchase_unit: nil}), do: nil
+
+  defp count_per_package(%{count_per_purchase_unit: value}),
     do: value |> Decimal.normalize() |> Decimal.to_string(:normal)
 
   defp source_label(:generic_pending_review), do: "needs review"

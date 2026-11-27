@@ -74,6 +74,11 @@ defmodule MiseWeb.BarcodeLive do
      |> assign(:show_spice_nutrition, false)}
   end
 
+  def handle_event("unit_changed", %{"ingredient" => %{"default_unit" => unit}}, socket) do
+    {:noreply,
+     assign(socket, :form_params, Map.put(socket.assigns.form_params, "default_unit", unit || ""))}
+  end
+
   def handle_event("toggle_spice_nutrition", _params, socket) do
     {:noreply, assign(socket, :show_spice_nutrition, not socket.assigns.show_spice_nutrition)}
   end
@@ -181,8 +186,33 @@ defmodule MiseWeb.BarcodeLive do
                 type="text"
                 name="ingredient[default_unit]"
                 value={@form_params["default_unit"]}
+                phx-change="unit_changed"
                 class="input input-bordered"
               />
+            </label>
+            <label
+              :if={
+                Mise.Ingredients.Ingredient.count_packaging?(
+                  @form_params["default_unit"],
+                  @form_params["count_per_purchase_unit"]
+                )
+              }
+              class="form-control"
+            >
+              <span class="label-text">Count units per package</span>
+              <input
+                type="number"
+                step="1"
+                min="0"
+                inputmode="numeric"
+                name="ingredient[count_per_purchase_unit]"
+                value={@form_params["count_per_purchase_unit"]}
+                placeholder="12"
+                class="input input-bordered"
+              />
+              <span class="label-text-alt">
+                Physical items in one package, for example 12 eggs per carton. Leave blank for one.
+              </span>
             </label>
             <label class="label cursor-pointer justify-start gap-2 self-end pb-3">
               <input
@@ -266,6 +296,8 @@ defmodule MiseWeb.BarcodeLive do
       default_unit: blank_to_nil(params["default_unit"])
     }
 
+    base = maybe_put_count_packaging(base, params)
+
     cond do
       show_nutrition and NutritionLabel.params?(params) ->
         base
@@ -299,6 +331,14 @@ defmodule MiseWeb.BarcodeLive do
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(value), do: value
+
+  defp maybe_put_count_packaging(attrs, params) do
+    if Map.has_key?(params, "count_per_purchase_unit") do
+      Map.put(attrs, :count_per_purchase_unit, blank_to_nil(params["count_per_purchase_unit"]))
+    else
+      attrs
+    end
+  end
 
   defp source_label(:off), do: "Open Food Facts"
   defp source_label(:usda), do: "USDA FDC"

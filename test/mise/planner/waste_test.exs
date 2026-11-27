@@ -46,6 +46,31 @@ defmodule Mise.Planner.WasteTest do
       assert audit.waste_g == 0
     end
 
+    test "a carton with more units than the recipe needs wastes the remainder", %{
+      user: user,
+      plan: plan
+    } do
+      _eggs =
+        ingredient_fixture(%{
+          canonical_name: "egg",
+          category: :cold,
+          default_unit: "carton",
+          count_per_purchase_unit: Decimal.new(12)
+        })
+
+      recipe = recipe_fixture(user, %{servings: 1}, ["6 each egg"])
+      slot = producer_slot(plan, user, recipe)
+      %{recipes: recipes, ingredients: ingredients} = audit_context(recipe)
+
+      audit = Waste.audit([slot], recipes: recipes, ingredients: ingredients)
+
+      entry = find(audit.entries, :perishable_partial)
+      assert entry.dimension == :count
+      assert entry.units == 1
+      assert Decimal.equal?(entry.purchased_count, Decimal.new(12))
+      assert Decimal.equal?(entry.waste_count, Decimal.new(6))
+    end
+
     test "a count amount on an untracked staple stays suppressed", %{user: user, plan: plan} do
       ingredient = PlannerFixtures.catalog_ingredient("onion")
       {:ok, _ingredient} = Mise.Ingredients.update_ingredient(ingredient, %{waste_tracked: false})

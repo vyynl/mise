@@ -24,6 +24,7 @@ defmodule Mise.Ingredients.Ingredient do
   import Ecto.Changeset
 
   alias Mise.Ingredients.{AliasList, IngredientUnitConversion}
+  alias Mise.Recipes.Measurement
 
   @count_units ~w(clove breast thigh head bunch slice can pack piece sprig stalk stick
                   fillet leaf leaves chop rib ear sheet skewer knob)
@@ -176,6 +177,33 @@ defmodule Mise.Ingredients.Ingredient do
   @doc "True when `unit` is a count noun (clove, breast, head, …)."
   def count_unit?(unit) when is_binary(unit), do: unit in @count_units
   def count_unit?(_unit), do: false
+
+  @doc """
+  True when a purchase unit is countable packaging, so
+  `count_per_purchase_unit` is meaningful for it.
+
+  A blank unit, `"container"` and the mass and volume units are not countable
+  packaging. Unknown words such as `"carton"`, `"dozen"` or `"tub"` are, which
+  is how package labels name count packaging.
+  """
+  def countable_packaging?(unit) when is_binary(unit) do
+    unit = unit |> String.trim() |> String.downcase()
+
+    unit != "" and unit != "container" and
+      Measurement.dimension(unit) not in [:mass, :volume]
+  end
+
+  def countable_packaging?(_unit), do: false
+
+  @doc """
+  True when the ingredient editor should offer count-unit packaging.
+
+  It depends on the purchase unit being typed, so pass the live form value and
+  the stored count (`nil` when creating or when no packaging is configured).
+  """
+  def count_packaging?(unit, count) do
+    countable_packaging?(unit) or not is_nil(count)
+  end
 
   def normalize_name(name) when is_binary(name) do
     name |> String.trim() |> String.replace(~r/\s+/, " ") |> String.downcase()

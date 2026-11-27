@@ -41,6 +41,74 @@ defmodule MiseWeb.IngredientsLiveTest do
     assert ingredient.source == :manual
   end
 
+  test "shows count packaging for countable units and persists it", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    refute render(view) =~ "Count units per package"
+
+    html =
+      view
+      |> element("input[name='ingredient[default_unit]']")
+      |> render_change(%{"ingredient" => %{"default_unit" => "carton"}})
+
+    assert html =~ "Count units per package"
+
+    html =
+      view
+      |> element("input[name='ingredient[default_unit]']")
+      |> render_change(%{"ingredient" => %{"default_unit" => "g"}})
+
+    refute html =~ "Count units per package"
+
+    view
+    |> element("input[name='ingredient[default_unit]']")
+    |> render_change(%{"ingredient" => %{"default_unit" => "carton"}})
+
+    view
+    |> form("form[phx-submit=create]", %{
+      "ingredient[canonical_name]" => "Carton Eggs",
+      "ingredient[category]" => "cold",
+      "ingredient[default_unit]" => "carton",
+      "ingredient[count_per_purchase_unit]" => "12",
+      "ingredient[is_perishable]" => "true"
+    })
+    |> render_submit()
+
+    ingredient = Ingredients.get_by_name("Carton Eggs")
+    assert Decimal.equal?(ingredient.count_per_purchase_unit, Decimal.new(12))
+  end
+
+  test "editing a count ingredient shows and can clear the package count", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, ingredient} =
+      Ingredients.create_ingredient(%{
+        canonical_name: "Dozen Eggs",
+        category: :cold,
+        default_unit: "carton",
+        count_per_purchase_unit: Decimal.new(12)
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+    view |> render_click("edit", %{"id" => ingredient.id})
+
+    html = render(view)
+    assert html =~ "Count units per package"
+    assert html =~ ~s(name="ingredient[count_per_purchase_unit]" value="12")
+
+    render_submit(view, "update", %{
+      "ingredient" => %{
+        "canonical_name" => "Dozen Eggs",
+        "category" => "cold",
+        "default_unit" => "carton",
+        "count_per_purchase_unit" => ""
+      }
+    })
+
+    assert Ingredients.get_ingredient!(ingredient.id).count_per_purchase_unit == nil
+  end
+
   test "perishable controls whether leftovers count as waste", %{conn: conn} do
     conn = log_in(conn, user_fixture())
 

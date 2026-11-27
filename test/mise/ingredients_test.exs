@@ -10,6 +10,25 @@ defmodule Mise.IngredientsTest do
   alias Mise.Repo
   alias Mise.ShoppingList
 
+  describe "count packaging" do
+    test "a countable purchase unit makes count_per_purchase_unit meaningful" do
+      assert Ingredient.countable_packaging?("carton")
+      assert Ingredient.countable_packaging?("each")
+      assert Ingredient.countable_packaging?("dozen")
+      refute Ingredient.countable_packaging?("g")
+      refute Ingredient.countable_packaging?("cup")
+      refute Ingredient.countable_packaging?("container")
+      refute Ingredient.countable_packaging?("")
+      refute Ingredient.countable_packaging?(nil)
+    end
+
+    test "the editor offers packaging for a count unit or a stored count" do
+      assert Ingredient.count_packaging?("carton", nil)
+      refute Ingredient.count_packaging?("kg", nil)
+      assert Ingredient.count_packaging?("kg", Decimal.new(12))
+    end
+  end
+
   describe "conversion" do
     test "converts a volume unit through a per-ingredient table" do
       {:ok, flour} =

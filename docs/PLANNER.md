@@ -175,6 +175,12 @@ unit (for example a chicken breast when only a pack is known) is an
 `:unknown_quantity` warning, never a guessed weight. Volume converts to grams
 only through an ingredient density or a per-ingredient conversion row.
 
+`count_per_purchase_unit` describes the package, not the recipe line. One carton
+of eggs holds 12 eggs, so `6 each egg` buys one carton and wastes six eggs. Set
+it in the ingredient editor when the purchase unit is countable packaging; the
+field stays hidden for mass and volume units and for `container`. Servings per
+container is a separate label value and never substitutes for count packaging.
+
 ## Waste audit (`Mise.Planner.Waste`)
 
 `Waste.audit/2` reads slots and produces entries:
