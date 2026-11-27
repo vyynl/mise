@@ -214,12 +214,12 @@ caller ──▶ Mise.Llm.propose(action, ctx)
 
 - **Only `Mise.Llm` calls the text LLM.** Other contexts request work through
   `propose/2`; they never build an HTTP call or hold an API key.
-- **Photo import is a narrow second provider boundary.** `Mise.Recipes.PhotoImport`
+- **Photo import is a narrow second call path.** `Mise.Recipes.PhotoImport`
   owns one read-only vision call because the text prompt/cache shape does not
-  carry images. It reads its key from `:photo_import`, validates the returned
-  JSON against an allowlisted schema, filters it with `Nutrition.filter/2`, and
-  writes nothing. It never calls the text LLM and the text LLM never reads the
-  photo key.
+  carry images. By default it reuses the text LLM key and base URL and the
+  multimodal `deepseek-flash` model, so one key covers both. `PHOTO_IMPORT_*`
+  can point it at another provider. It validates the returned JSON against an
+  allowlisted schema, filters it with `Nutrition.filter/2`, and writes nothing.
 - **A proposal is a value.** It carries the validated payload, confidence,
   trace id, prompt version, cache flag, token counts and integer micro-USD cost.
   There is no domain write path in `Llm`.
@@ -571,8 +571,9 @@ service worker ── static shell + /assets/* (stale-while-revalidate)
   text into the same review proposal as a URL import. The adapter output is
   schema-validated and nutrition-filtered before review; the upload itself is
   not stored. No key means a clear "vision not configured" message, not a crash.
-  `PHOTO_IMPORT_*` is independent of `DEEPSEEK_*`: a text-only DeepSeek key
-  never enables the image path.
+  The photo path reuses `DEEPSEEK_API_KEY` and `DEEPSEEK_BASE_URL` by default and
+  runs `deepseek-flash`, so one key covers text and images. `PHOTO_IMPORT_*` are
+  optional overrides for a different vision provider.
 - `plan.edit_slot` is implemented for a validated payload, but the deterministic
   classifier cannot extract a changes map from free text, so a text turn asks
   which slot to change and points at the planner page. Proposal slot overrides,
@@ -645,6 +646,7 @@ notifications, smart-scale integration, full CRDT offline sync, multi-household
 or friend sharing beyond public recipe pages, and an MIP-based planner solver.
 Camera barcode scanning works when the browser supports `BarcodeDetector` and
 the page is served over HTTPS or localhost; manual entry remains the fallback.
-Cookbook-photo import works when a vision provider is configured through
-`PHOTO_IMPORT_*`; without a key the page says so and manual entry remains.
-`profile.goals_set` still clarifies in chat until its owning handler exists.
+Cookbook-photo import uses `DEEPSEEK_API_KEY` and `deepseek-flash` by default,
+so one key covers text and images. `PHOTO_IMPORT_*` overrides remain available
+for another vision provider. `profile.goals_set` still clarifies in chat until
+its owning handler exists.

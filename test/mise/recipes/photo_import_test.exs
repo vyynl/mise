@@ -2,7 +2,7 @@ defmodule Mise.Recipes.PhotoImportTest do
   use Mise.DataCase, async: false
 
   alias Mise.Recipes.PhotoImport
-  alias Mise.Recipes.PhotoImport.OpenAi
+  alias Mise.Recipes.PhotoImport.OpenAiCompatible
 
   setup do
     previous = Application.get_env(:mise, :photo_import_fixture)
@@ -77,7 +77,7 @@ defmodule Mise.Recipes.PhotoImportTest do
     assert {:error, :vision_unavailable} = PhotoImport.propose(<<0xFF>>, "image/jpeg")
   end
 
-  test "the image path never falls back to the text LLM key" do
+  test "uses one DeepSeek key and base URL when photo settings are empty" do
     previous_photo = Application.get_env(:mise, :photo_import)
     previous_llm = Application.get_env(:mise, :llm)
 
@@ -87,24 +87,57 @@ defmodule Mise.Recipes.PhotoImportTest do
     end)
 
     Application.put_env(:mise, :photo_import,
-      adapter: OpenAi,
+      adapter: OpenAiCompatible,
       api_key: nil,
-      base_url: "http://vision.test/v1",
-      model: "vision-model"
+      base_url: nil,
+      model: nil,
+      req_options: [plug: {Req.Test, :photo_import}]
     )
 
-    Application.put_env(:mise, :llm, Keyword.put(previous_llm || [], :api_key, "deepseek-key"))
+    Application.put_env(
+      :mise,
+      :llm,
+      Keyword.merge(previous_llm || [],
+        api_key: "deepseek-key",
+        base_url: "https://api.deepseek.com",
+        model: "deepseek-chat"
+      )
+    )
 
-    assert {:error, :vision_unavailable} = OpenAi.complete(<<1>>, "image/jpeg")
+    Req.Test.stub(:photo_import, fn conn ->
+      assert Plug.Conn.get_req_header(conn, "authorization") == ["Bearer deepseek-key"]
+      assert conn.host == "api.deepseek.com"
+
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      send(self(), {:vision_request, Jason.decode!(body)})
+
+      Req.Test.json(conn, %{
+        "choices" => [
+          %{
+            "message" => %{
+              "content" =>
+                Jason.encode!(%{
+                  "title" => "Soup",
+                  "raw_ingredients" => ["1 onion"],
+                  "confidence" => 0.9
+                })
+            }
+          }
+        ]
+      })
+    end)
+
+    assert {:ok, %{title: "Soup"}} = PhotoImport.propose(<<1>>, "image/jpeg")
+    assert_received {:vision_request, %{"model" => "deepseek-flash"}}
   end
 
-  test "the OpenAI adapter posts the image and parses JSON" do
+  test "the OpenAI-compatible adapter sends photo overrides and parses JSON" do
     previous = Application.get_env(:mise, :photo_import)
 
     on_exit(fn -> Application.put_env(:mise, :photo_import, previous) end)
 
     Application.put_env(:mise, :photo_import,
-      adapter: OpenAi,
+      adapter: OpenAiCompatible,
       api_key: "test-key",
       base_url: "http://vision.test/v1",
       model: "vision-model",

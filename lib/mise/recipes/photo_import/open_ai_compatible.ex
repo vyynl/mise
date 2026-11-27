@@ -1,15 +1,20 @@
-defmodule Mise.Recipes.PhotoImport.OpenAi do
+defmodule Mise.Recipes.PhotoImport.OpenAiCompatible do
   @moduledoc """
   OpenAI-compatible vision adapter for cookbook-photo import.
 
-  The request is a normal `/chat/completions` call with the image inline as a
-  data URL. The endpoint, model and key are configuration, so this works with
-  OpenAI or any compatible self-hosted gateway. It returns the decoded JSON map;
-  `Mise.Recipes.PhotoImport` owns schema validation and nutrition filtering.
+  DeepSeek's `deepseek-flash` model accepts images through the same
+  `/chat/completions` shape and the same API key as the text LLM. This adapter
+  therefore reuses the text LLM key and base URL by default, and only falls back
+  to a separate photo provider when `PHOTO_IMPORT_*` overrides are set.
+
+  The photo model defaults to `deepseek-flash`, which is multimodal. A different
+  compatible provider can set `PHOTO_IMPORT_BASE_URL` and `PHOTO_IMPORT_MODEL`.
+  The adapter returns the decoded JSON map; `Mise.Recipes.PhotoImport` owns
+  schema validation and nutrition filtering.
   """
 
-  @default_base_url "https://api.openai.com/v1"
-  @default_model "gpt-4o-mini"
+  @default_base_url "https://api.deepseek.com"
+  @default_model "deepseek-flash"
   @default_timeout 60_000
 
   def complete(image, content_type, opts \\ []) when is_binary(image) do
@@ -24,18 +29,20 @@ defmodule Mise.Recipes.PhotoImport.OpenAi do
     end
   end
 
+  # The text LLM key is enough for DeepSeek vision. A photo-specific key still
+  # wins so a deployment can point photos at another provider with its own key.
   defp api_key do
-    case config(:api_key) do
+    photo_config(:api_key)
+    |> first_present(llm_config(:api_key))
+    |> case do
       key when is_binary(key) and key != "" -> {:ok, key}
       _other -> {:error, :vision_unavailable}
     end
   end
 
   defp request_body(image, content_type, opts) do
-    model = Keyword.get(opts, :model) || config(:model, @default_model)
-
     %{
-      model: model,
+      model: model(opts),
       temperature: 0.1,
       response_format: %{type: "json_object"},
       messages: [
@@ -55,6 +62,11 @@ defmodule Mise.Recipes.PhotoImport.OpenAi do
         }
       ]
     }
+  end
+
+  defp model(opts) do
+    Keyword.get(opts, :model) ||
+      first_present(photo_config(:model), @default_model)
   end
 
   defp system_prompt do
@@ -95,19 +107,35 @@ defmodule Mise.Recipes.PhotoImport.OpenAi do
     [
       json: request,
       headers: [{"authorization", "Bearer #{api_key}"}],
-      receive_timeout: Keyword.get(opts, :timeout_ms) || config(:timeout_ms, @default_timeout)
-    ] ++ (Keyword.get(opts, :req_options) || config(:req_options, []))
+      receive_timeout:
+        Keyword.get(opts, :timeout_ms) || photo_config(:timeout_ms, @default_timeout)
+    ] ++ (Keyword.get(opts, :req_options) || photo_config(:req_options, []))
   end
 
   defp url do
-    config(:base_url, @default_base_url)
+    base_url =
+      first_present(
+        photo_config(:base_url),
+        first_present(llm_config(:base_url), @default_base_url)
+      )
+
+    base_url
     |> String.trim_trailing("/")
     |> Kernel.<>("/chat/completions")
   end
 
-  defp config(key, default \\ nil) do
+  defp first_present(value, fallback) when value in [nil, ""], do: fallback
+  defp first_present(value, _fallback), do: value
+
+  defp photo_config(key, default \\ nil) do
     :mise
     |> Application.get_env(:photo_import, [])
     |> Keyword.get(key, default)
+  end
+
+  defp llm_config(key) do
+    :mise
+    |> Application.get_env(:llm, [])
+    |> Keyword.get(key)
   end
 end

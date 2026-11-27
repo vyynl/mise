@@ -73,8 +73,8 @@ if config_env() != :test do
          :photo_import,
          Keyword.merge(Application.get_env(:mise, :photo_import, []),
            api_key: System.get_env("PHOTO_IMPORT_API_KEY") || System.get_env("OPENAI_API_KEY"),
-           base_url: System.get_env("PHOTO_IMPORT_BASE_URL") || "https://api.openai.com/v1",
-           model: System.get_env("PHOTO_IMPORT_MODEL") || "gpt-4o-mini"
+           base_url: System.get_env("PHOTO_IMPORT_BASE_URL"),
+           model: System.get_env("PHOTO_IMPORT_MODEL")
          )
 end
 

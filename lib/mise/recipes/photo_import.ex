@@ -8,9 +8,10 @@ defmodule Mise.Recipes.PhotoImport do
   `Mise.Recipes.Importer.from_text/1` turns into the normal import proposal, and
   the user still reviews and confirms on `/recipes/import`.
 
-  The default adapter is `OpenAi`, which speaks the OpenAI-compatible
-  `/chat/completions` vision shape. A self-hosted deployment can point it at any
-  compatible endpoint, or swap the adapter entirely.
+  The default adapter is `OpenAiCompatible`, which speaks the OpenAI-compatible
+  chat-completions shape used by both DeepSeek and OpenAI. It reuses the text
+  LLM key and base URL unless `PHOTO_IMPORT_*` overrides are set, so one
+  DeepSeek key covers text and photos.
 
   Without a configured key the adapter returns `{:error, :vision_unavailable}`.
   The import page reports that clearly and manual entry remains available.
@@ -86,6 +87,6 @@ defmodule Mise.Recipes.PhotoImport do
   defp adapter do
     :mise
     |> Application.get_env(:photo_import, [])
-    |> Keyword.get(:adapter, Mise.Recipes.PhotoImport.OpenAi)
+    |> Keyword.get(:adapter, Mise.Recipes.PhotoImport.OpenAiCompatible)
   end
 end

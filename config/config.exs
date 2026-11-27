@@ -81,14 +81,16 @@ config :mise, :llm,
     }
   }
 
-# Cookbook-photo import. A pluggable vision adapter; the core never invents a
-# provider. Without an API key the import page reports that vision is not
+# Cookbook-photo import. DeepSeek's `deepseek-flash` reads images with the same
+# key and base URL as the text LLM, so the defaults below are intentionally
+# empty. `PHOTO_IMPORT_*` are optional overrides for a different vision
+# provider. Without a key the import page reports that photo reading is not
 # configured and leaves manual entry available.
 config :mise, :photo_import,
-  adapter: Mise.Recipes.PhotoImport.OpenAi,
+  adapter: Mise.Recipes.PhotoImport.OpenAiCompatible,
   api_key: nil,
-  base_url: "https://api.openai.com/v1",
-  model: "gpt-4o-mini",
+  base_url: nil,
+  model: nil,
   timeout_ms: 60_000
 
 # Configure esbuild (the version is required)
