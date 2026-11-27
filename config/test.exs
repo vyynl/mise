@@ -61,7 +61,7 @@ config :mise, :photo_import,
   req_options: [plug: {Req.Test, :photo_import}]
 
 # The LLM boundary never reaches the network in tests. The fixture adapter is
-# the default; DeepSeek adapter tests opt into `Req.Test` explicitly through the
+# the default; OpenAI-compatible adapter tests opt into `Req.Test` explicitly through the
 # same `:llm` config.
 config :mise, :llm,
   adapter: Mise.Llm.Fixture,

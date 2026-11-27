@@ -5,10 +5,10 @@ defmodule Mise.Recipes.PhotoImport.OpenAiCompatible do
   DeepSeek's `deepseek-flash` model accepts images through the same
   `/chat/completions` shape and the same API key as the text LLM. This adapter
   therefore reuses the text LLM key and base URL by default, and only falls back
-  to a separate photo provider when `PHOTO_IMPORT_*` overrides are set.
+  to a separate photo provider when `LLM_VISION_*` overrides are set.
 
   The photo model defaults to `deepseek-flash`, which is multimodal. A different
-  compatible provider can set `PHOTO_IMPORT_BASE_URL` and `PHOTO_IMPORT_MODEL`.
+  compatible provider can set `LLM_VISION_BASE_URL` and `LLM_VISION_MODEL`.
   The adapter returns the decoded JSON map; `Mise.Recipes.PhotoImport` owns
   schema validation and nutrition filtering.
   """
@@ -66,7 +66,10 @@ defmodule Mise.Recipes.PhotoImport.OpenAiCompatible do
 
   defp model(opts) do
     Keyword.get(opts, :model) ||
-      first_present(photo_config(:model), @default_model)
+      first_present(
+        photo_config(:model),
+        first_present(llm_config(:vision_model), @default_model)
+      )
   end
 
   defp system_prompt do

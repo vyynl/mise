@@ -184,7 +184,7 @@ defmodule MiseWeb.RecipeImportLive do
   end
 
   defp photo_error(:vision_unavailable) do
-    "Photo reading needs a vision model. Set PHOTO_IMPORT_API_KEY, or enter the recipe manually."
+    "Photo reading needs a vision model. Set LLM_API_KEY or LLM_VISION_API_KEY, or enter the recipe manually."
   end
 
   defp photo_error(:unsupported_image_type), do: "Use a JPEG, PNG or WebP photo."

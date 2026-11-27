@@ -55,12 +55,17 @@ passkey. Accounts are admin-provisioned; there is no self-registration.
 | `BACKUP_PATH` | no | Snapshot directory (default `dirname(DATABASE_PATH)/backups`). |
 | `BACKUP_RETENTION_DAYS` | no | Delete snapshots older than this after a successful nightly run (default `14`). |
 | `DNS_CLUSTER_QUERY` | no | Erlang clustering; leave unset for one container. |
-| `DEEPSEEK_API_KEY` | no | Enables the LLM arm; without it, chat/planner fall back to typed errors. |
+| `LLM_API_KEY` | no | Enables the LLM arm and cookbook-photo import. Any OpenAI-compatible provider. |
+| `LLM_BASE_URL` | no | Provider base URL (default `https://api.deepseek.com`). |
+| `LLM_MODEL` | no | Text model (default `deepseek-chat`). |
+| `LLM_VISION_MODEL` | no | Image model (default `deepseek-flash`). |
+| `LLM_TIMEOUT_MS` | no | Per-call transport timeout (default `30000`). |
+| `LLM_CACHE_TTL_DAYS` | no | LLM cache retention in days (default `14`). |
 | `GITHUB_*` / `GOOGLE_*` | no | Optional linked OAuth identities. |
 | `USDA_FDC_API_KEY` | no | Barcode fallback after Open Food Facts. |
-| `PHOTO_IMPORT_API_KEY` | no | Optional override for cookbook-photo reading. By default the photo path uses `DEEPSEEK_API_KEY`; `OPENAI_API_KEY` is tried after it. |
-| `PHOTO_IMPORT_BASE_URL` | no | Optional override. By default the photo path uses `DEEPSEEK_BASE_URL`. |
-| `PHOTO_IMPORT_MODEL` | no | Optional override. By default `deepseek-flash`, which accepts images with the same key. |
+
+Existing `DEEPSEEK_*` and `PHOTO_IMPORT_*` names are still read as fallbacks so
+older `.env` files keep working; `LLM_*` is the supported set.
 
 ### `PUBLIC_URL`
 

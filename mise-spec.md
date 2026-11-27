@@ -132,7 +132,7 @@ Flow: scan (PWA `@zxing/browser` or `html5-qrcode`, no native deps) → OFF look
 ### LLM cache & prompt registry
 `LlmCache {cache_key, model, prompt_hash, response_json, created_at, ttl}`, keyed by intent + input fingerprint.
 
-`PromptTemplate {name, version, template, schema}`, versioned so spec changes are traceable. All DeepSeek calls route through this.
+`PromptTemplate {name, version, template, schema}`, versioned so spec changes are traceable. All LLM calls route through this.
 
 ---
 
@@ -220,7 +220,7 @@ Exposed in UI as sliders/toggles, and to the LLM as structured fields: `non_repe
 5. Meal planner (LLM pool + deterministic solver + waste audit + narrative).
 6. Shopping list (rolling + plan-generated + categories + live co-edit + optimistic UI).
 7. Offline: service worker + IndexedDB outbox + replay on reconnect.
-8. Chat router + action operator + LLM arm (DeepSeek, cached).
+8. Chat router + action operator + LLM arm (OpenAI-compatible, DeepSeek default, cached).
 9. Nutrition safety filter (denylist + prompt constraint) tested against a suite.
 10. Deployment: single Docker image, Portainer template, nightly backup job.
 11. Documentation set (§9) complete and readable end-to-end.
@@ -254,7 +254,7 @@ Exposed in UI as sliders/toggles, and to the LLM as structured fields: `non_repe
 | **Week plan & slots** | `WeekPlan` context, household schedule UI, per-week overrides | Cook assignment + time budgets correct per slot; overrides do not mutate defaults. |
 | **Meal planner** | Pool generator (LLM adapter), solver, waste audit, narrative renderer | Half-onion case fails test suite; waste panel blocks approval until resolved; macro targets met for opt-in users; nutrition never shown for `show_nutrition: false`. |
 | **Shopping list** | `ShoppingList` context, LiveView live co-edit, optimistic UI hooks, offline outbox + replay | Two-client co-edit under 100ms; checkbox paints <16.7ms; offline check → reconnect → state preserved; idempotent replays. |
-| **Router & LLM arm** | Intent classifier, action validators, DeepSeek adapter, prompt registry, cache | Every action validated before commit; LLM output schema-constrained; ambiguous inputs produce clarification, not silent commits; `$5/mo` burn rate validated under simulated load. |
+| **Router & LLM arm** | Intent classifier, action validators, OpenAI-compatible adapter (DeepSeek default), prompt registry, cache | Every action validated before commit; LLM output schema-constrained; ambiguous inputs produce clarification, not silent commits; `$5/mo` burn rate validated under simulated load. |
 | **Nutrition safety** | Prompt constraints, output filter, test suite | Denylist + prompt test suite green; partner-facing chat never emits nutrition commentary in golden path tests. |
 | **PWA shell** | Manifest, service worker, add-to-home-screen, offline indicator, cache strategy | Installs cleanly on iOS and Android; offline shell renders; sync indicator accurate. |
 | **Deployment** | Dockerfile, Portainer template, `.env.example`, backup job, health checks, `.gitignore` (§10) | One `docker run` under Portainer works end-to-end against a fresh volume; nightly backup restored in test; `.gitignore` audit passes. |
@@ -262,7 +262,7 @@ Exposed in UI as sliders/toggles, and to the LLM as structured fields: `non_repe
 
 ### Cross-cutting contracts
 - **Action boundary.** No sub-agent writes to the DB outside its context. Cross-context writes go through `InternalApi` modules with typed functions.
-- **LLM boundary.** Only the Router & LLM arm sub-agent calls DeepSeek. All other contexts request LLM work via `Llm.propose(action, ctx)`.
+- **LLM boundary.** Only the Router & LLM arm sub-agent calls the configured provider. All other contexts request LLM work via `Llm.propose(action, ctx)`.
 - **Nutrition boundary.** Any context that would emit nutrition passes through `Nutrition.filter/2`. Tests are mandatory.
 - **Offline boundary.** Any new write path must register an outbox handler; the PWA sub-agent owns replay.
 - **Documentation boundary.** Any new public module, endpoint, or subsystem must ship with a corresponding doc update in the same PR (§9). Undocumented public surfaces fail review.

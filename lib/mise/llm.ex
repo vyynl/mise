@@ -19,7 +19,7 @@ defmodule Mise.Llm do
      users and `Planning.InternalApi.current_statement_text/1` for planner
      context (never the raw statement struct).
   3. Look up the cache (intent + prompt hash + model + nutrition mode).
-  4. Call the configured adapter (`DeepSeek` in production, `Fixture` in tests).
+  4. Call the configured adapter (`OpenAiCompatible` in production, `Fixture` in tests).
   5. Decode JSON, validate with `Mise.Llm.Schema`, filter with
      `Mise.Nutrition.filter/2`.
   6. Cache only the validated, filtered payload and emit cost telemetry.
@@ -366,7 +366,7 @@ defmodule Mise.Llm do
 
   defp decode(_json), do: {:error, :invalid_json}
 
-  defp adapter, do: config(:adapter, Mise.Llm.DeepSeek)
+  defp adapter, do: config(:adapter, Mise.Llm.OpenAiCompatible)
 
   defp cache_key(intent, prompt_hash, model, show_nutrition, audience) do
     mode =

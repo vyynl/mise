@@ -1,5 +1,22 @@
 import Config
 
+first_env = fn names ->
+  Enum.find_value(names, fn name ->
+    case System.get_env(name) do
+      nil -> nil
+      "" -> nil
+      value -> value
+    end
+  end)
+end
+
+integer_env = fn names, default ->
+  case first_env.(names) do
+    nil -> default
+    value -> String.to_integer(value)
+  end
+end
+
 # config/runtime.exs is executed for all environments, including
 # during releases. It is executed after compilation and before the
 # system starts, so it is typically used to load production configuration
@@ -62,19 +79,21 @@ if config_env() != :test do
   config :mise,
          :llm,
          Keyword.merge(Application.get_env(:mise, :llm, []),
-           api_key: System.get_env("DEEPSEEK_API_KEY"),
-           base_url: System.get_env("DEEPSEEK_BASE_URL") || "https://api.deepseek.com",
-           model: System.get_env("DEEPSEEK_MODEL") || "deepseek-chat",
-           timeout_ms: String.to_integer(System.get_env("DEEPSEEK_TIMEOUT_MS") || "30000"),
-           cache_ttl_days: String.to_integer(System.get_env("LLM_CACHE_TTL_DAYS") || "14")
+           api_key: first_env.(["LLM_API_KEY", "DEEPSEEK_API_KEY"]),
+           base_url:
+             first_env.(["LLM_BASE_URL", "DEEPSEEK_BASE_URL"]) || "https://api.deepseek.com",
+           model: first_env.(["LLM_MODEL", "DEEPSEEK_MODEL"]) || "deepseek-chat",
+           vision_model:
+             first_env.(["LLM_VISION_MODEL", "PHOTO_IMPORT_MODEL"]) || "deepseek-flash",
+           timeout_ms: integer_env.(["LLM_TIMEOUT_MS", "DEEPSEEK_TIMEOUT_MS"], 30_000),
+           cache_ttl_days: integer_env.(["LLM_CACHE_TTL_DAYS"], 14)
          )
 
   config :mise,
          :photo_import,
          Keyword.merge(Application.get_env(:mise, :photo_import, []),
-           api_key: System.get_env("PHOTO_IMPORT_API_KEY") || System.get_env("OPENAI_API_KEY"),
-           base_url: System.get_env("PHOTO_IMPORT_BASE_URL"),
-           model: System.get_env("PHOTO_IMPORT_MODEL")
+           api_key: first_env.(["LLM_VISION_API_KEY", "PHOTO_IMPORT_API_KEY", "OPENAI_API_KEY"]),
+           base_url: first_env.(["LLM_VISION_BASE_URL", "PHOTO_IMPORT_BASE_URL"])
          )
 end
 

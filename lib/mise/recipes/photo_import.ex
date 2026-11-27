@@ -10,8 +10,8 @@ defmodule Mise.Recipes.PhotoImport do
 
   The default adapter is `OpenAiCompatible`, which speaks the OpenAI-compatible
   chat-completions shape used by both DeepSeek and OpenAI. It reuses the text
-  LLM key and base URL unless `PHOTO_IMPORT_*` overrides are set, so one
-  DeepSeek key covers text and photos.
+  LLM key and base URL unless `LLM_VISION_*` overrides are set, so one key
+  covers text and photos.
 
   Without a configured key the adapter returns `{:error, :vision_unavailable}`.
   The import page reports that clearly and manual entry remains available.

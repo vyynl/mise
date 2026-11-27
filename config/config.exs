@@ -62,14 +62,18 @@ config :mise, :barcode,
 
 # LLM boundary (see docs/ADRs/0003-llm-boundary.md).
 #
-# Only `Mise.Llm` calls this configuration. The adapter is swapped by config:
-# DeepSeek in dev/prod, the offline Fixture adapter in tests. Pricing is per
-# million tokens in integer micro-USD, so cost telemetry never uses float money.
+# Only `Mise.Llm` calls this configuration. The adapter is OpenAI-compatible;
+# DeepSeek is the default endpoint, and any compatible provider can be used via
+# `LLM_BASE_URL` / `LLM_MODEL`. Tests use the offline Fixture adapter. Pricing
+# is per million tokens in integer micro-USD, so cost telemetry never uses float
+# money. `vision_model` is used by cookbook-photo import, which shares the same
+# key and base URL but needs a model that accepts images.
 config :mise, :llm,
-  adapter: Mise.Llm.DeepSeek,
+  adapter: Mise.Llm.OpenAiCompatible,
   api_key: nil,
   base_url: "https://api.deepseek.com",
   model: "deepseek-chat",
+  vision_model: "deepseek-flash",
   timeout_ms: 30_000,
   temperature: 0.2,
   max_tokens: 900,
@@ -83,9 +87,9 @@ config :mise, :llm,
 
 # Cookbook-photo import. DeepSeek's `deepseek-flash` reads images with the same
 # key and base URL as the text LLM, so the defaults below are intentionally
-# empty. `PHOTO_IMPORT_*` are optional overrides for a different vision
-# provider. Without a key the import page reports that photo reading is not
-# configured and leaves manual entry available.
+# empty. `LLM_VISION_*` are optional overrides for a different vision provider.
+# Without a key the import page reports that photo reading is not configured and
+# leaves manual entry available.
 config :mise, :photo_import,
   adapter: Mise.Recipes.PhotoImport.OpenAiCompatible,
   api_key: nil,

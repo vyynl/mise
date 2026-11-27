@@ -3,7 +3,7 @@
 **Status:** Accepted (2026-11-18)
 **Context:** `mise-spec.md` §2 defines a hybrid decision model: LLMs propose,
 deterministic validators commit. §8 makes the boundary explicit: only the
-Router & LLM arm may call DeepSeek, and every other context asks through
+Router & LLM arm may call the configured provider (DeepSeek by default), and every other context asks through
 `Llm.propose(action, ctx)`. §3 requires a versioned prompt registry and an
 `LlmCache` keyed by intent + input fingerprint. §4 requires a nutrition
 constraint on every prompt for hidden-nutrition users and a post-generation
@@ -30,7 +30,8 @@ more surface, more ways to bypass the pipeline.
 ### 2. Adapter behaviour selected by configuration
 
 `Mise.Llm.Adapter.complete/1` receives a rendered `Request` and returns a
-`Response`. Dev/prod use `Mise.Llm.DeepSeek`; tests use `Mise.Llm.Fixture`.
+`Response`. Dev/prod use `Mise.Llm.OpenAiCompatible` (DeepSeek by default,
+any compatible endpoint by configuration); tests use `Mise.Llm.Fixture`.
 
 **Why:** provider swaps are a config change, and the test suite is offline by
 construction. The fixture adapter also supports `{:raw, string}` for malformed

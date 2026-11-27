@@ -1,14 +1,17 @@
-defmodule Mise.Llm.DeepSeek do
+defmodule Mise.Llm.OpenAiCompatible do
   @moduledoc """
-  DeepSeek chat-completions adapter.
+  OpenAI-compatible chat-completions adapter.
 
+  DeepSeek is the default endpoint, but the wire shape is the standard OpenAI
+  one, so `LLM_BASE_URL` and `LLM_MODEL` can point at any compatible provider.
   JSON output is requested (`response_format: json_object`) and the raw content
   is returned for the boundary to decode and validate. The adapter owns transport
   only: bearer auth, timeouts, no retries (a household turn should fail fast and
   the router can clarify), and token-usage extraction.
 
   Provider selection is configuration, not code: swap `config :mise, :llm,
-  adapter:` to change providers. The boundary and every caller stay the same.
+  adapter:` or the `LLM_*` environment to change providers. The boundary and
+  every caller stay the same.
   """
 
   @behaviour Mise.Llm.Adapter

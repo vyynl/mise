@@ -386,7 +386,7 @@ defmodule Mise.LlmTest do
     end
   end
 
-  describe "DeepSeek adapter" do
+  describe "OpenAI-compatible adapter" do
     test "parses a JSON completion and usage" do
       Req.Test.stub(:llm, fn conn ->
         assert conn.request_path == "/chat/completions"
@@ -506,7 +506,7 @@ defmodule Mise.LlmTest do
       :mise,
       :llm,
       previous
-      |> Keyword.put(:adapter, Mise.Llm.DeepSeek)
+      |> Keyword.put(:adapter, Mise.Llm.OpenAiCompatible)
       |> Keyword.put(:api_key, api_key)
     )
 
