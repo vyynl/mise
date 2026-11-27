@@ -2,6 +2,7 @@ defmodule Mise.Recipes.PhotoImportTest do
   use Mise.DataCase, async: false
 
   alias Mise.Recipes.PhotoImport
+  alias Mise.Recipes.PhotoImport.OpenAi
 
   setup do
     previous = Application.get_env(:mise, :photo_import_fixture)
@@ -76,13 +77,34 @@ defmodule Mise.Recipes.PhotoImportTest do
     assert {:error, :vision_unavailable} = PhotoImport.propose(<<0xFF>>, "image/jpeg")
   end
 
+  test "the image path never falls back to the text LLM key" do
+    previous_photo = Application.get_env(:mise, :photo_import)
+    previous_llm = Application.get_env(:mise, :llm)
+
+    on_exit(fn ->
+      Application.put_env(:mise, :photo_import, previous_photo)
+      Application.put_env(:mise, :llm, previous_llm)
+    end)
+
+    Application.put_env(:mise, :photo_import,
+      adapter: OpenAi,
+      api_key: nil,
+      base_url: "http://vision.test/v1",
+      model: "vision-model"
+    )
+
+    Application.put_env(:mise, :llm, Keyword.put(previous_llm || [], :api_key, "deepseek-key"))
+
+    assert {:error, :vision_unavailable} = OpenAi.complete(<<1>>, "image/jpeg")
+  end
+
   test "the OpenAI adapter posts the image and parses JSON" do
     previous = Application.get_env(:mise, :photo_import)
 
     on_exit(fn -> Application.put_env(:mise, :photo_import, previous) end)
 
     Application.put_env(:mise, :photo_import,
-      adapter: Mise.Recipes.PhotoImport.OpenAi,
+      adapter: OpenAi,
       api_key: "test-key",
       base_url: "http://vision.test/v1",
       model: "vision-model",

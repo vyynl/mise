@@ -571,6 +571,8 @@ service worker ── static shell + /assets/* (stale-while-revalidate)
   text into the same review proposal as a URL import. The adapter output is
   schema-validated and nutrition-filtered before review; the upload itself is
   not stored. No key means a clear "vision not configured" message, not a crash.
+  `PHOTO_IMPORT_*` is independent of `DEEPSEEK_*`: a text-only DeepSeek key
+  never enables the image path.
 - `plan.edit_slot` is implemented for a validated payload, but the deterministic
   classifier cannot extract a changes map from free text, so a text turn asks
   which slot to change and points at the planner page. Proposal slot overrides,
