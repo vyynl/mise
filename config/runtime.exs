@@ -68,6 +68,14 @@ if config_env() != :test do
            timeout_ms: String.to_integer(System.get_env("DEEPSEEK_TIMEOUT_MS") || "30000"),
            cache_ttl_days: String.to_integer(System.get_env("LLM_CACHE_TTL_DAYS") || "14")
          )
+
+  config :mise,
+         :photo_import,
+         Keyword.merge(Application.get_env(:mise, :photo_import, []),
+           api_key: System.get_env("PHOTO_IMPORT_API_KEY") || System.get_env("OPENAI_API_KEY"),
+           base_url: System.get_env("PHOTO_IMPORT_BASE_URL") || "https://api.openai.com/v1",
+           model: System.get_env("PHOTO_IMPORT_MODEL") || "gpt-4o-mini"
+         )
 end
 
 if config_env() != :prod do

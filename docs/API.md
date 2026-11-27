@@ -254,8 +254,8 @@ exists.
 | Route | Purpose |
 |---|---|
 | `/` | Signed-in landing page. |
-| `/ingredients`, `/ingredients/scan` | Catalog curation and barcode confirmation. |
-| `/recipes`, `/recipes/import` | Recipe catalog, manual creation, URL import review. |
+| `/ingredients`, `/ingredients/scan` | Catalog curation and barcode confirmation. The scan page offers optional camera scanning when the browser supports it; manual entry is the fallback. |
+| `/recipes`, `/recipes/import` | Recipe catalog, manual creation, URL import and cookbook-photo import. Every import is reviewed before saving. |
 | `/plans` | Week-plan list and "start a week". |
 | `/plans/:week_start` | Slot grid, prep sessions, planner propose/apply, waste panel, approval, week summary (any date resolves to its Sunday). |
 | `/shopping` | Rolling + plan-generated shopping list with live co-edit. |

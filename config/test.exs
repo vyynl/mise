@@ -50,6 +50,16 @@ config :mise, :barcode,
 # Recipe imports run against `Req.Test` stubs in tests.
 config :mise, recipe_importer_req_options: [plug: {Req.Test, :recipe_import}]
 
+# Photo import uses the offline fixture adapter unless a test opts into the
+# OpenAI-compatible adapter through `Req.Test`.
+config :mise, :photo_import,
+  adapter: Mise.Recipes.PhotoImport.Fixture,
+  api_key: "test-key",
+  base_url: "http://127.0.0.1:9",
+  model: "fixture",
+  timeout_ms: 1_000,
+  req_options: [plug: {Req.Test, :photo_import}]
+
 # The LLM boundary never reaches the network in tests. The fixture adapter is
 # the default; DeepSeek adapter tests opt into `Req.Test` explicitly through the
 # same `:llm` config.

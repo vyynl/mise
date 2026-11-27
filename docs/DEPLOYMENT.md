@@ -58,6 +58,9 @@ passkey. Accounts are admin-provisioned; there is no self-registration.
 | `DEEPSEEK_API_KEY` | no | Enables the LLM arm; without it, chat/planner fall back to typed errors. |
 | `GITHUB_*` / `GOOGLE_*` | no | Optional linked OAuth identities. |
 | `USDA_FDC_API_KEY` | no | Barcode fallback after Open Food Facts. |
+| `PHOTO_IMPORT_API_KEY` | no | Enables cookbook-photo reading through an OpenAI-compatible vision endpoint. `OPENAI_API_KEY` is used as a fallback. |
+| `PHOTO_IMPORT_BASE_URL` | no | Vision API base URL (default `https://api.openai.com/v1`). Point it at any compatible endpoint. |
+| `PHOTO_IMPORT_MODEL` | no | Vision model name (default `gpt-4o-mini`). |
 
 ### `PUBLIC_URL`
 

@@ -212,8 +212,14 @@ caller ──▶ Mise.Llm.propose(action, ctx)
            Schema.validate ──▶ Nutrition.filter ──▶ %Proposal{}
 ```
 
-- **Only `Mise.Llm` calls a provider.** Other contexts request work through
+- **Only `Mise.Llm` calls the text LLM.** Other contexts request work through
   `propose/2`; they never build an HTTP call or hold an API key.
+- **Photo import is a narrow second provider boundary.** `Mise.Recipes.PhotoImport`
+  owns one read-only vision call because the text prompt/cache shape does not
+  carry images. It reads its key from `:photo_import`, validates the returned
+  JSON against an allowlisted schema, filters it with `Nutrition.filter/2`, and
+  writes nothing. It never calls the text LLM and the text LLM never reads the
+  photo key.
 - **A proposal is a value.** It carries the validated payload, confidence,
   trace id, prompt version, cache flag, token counts and integer micro-USD cost.
   There is no domain write path in `Llm`.
@@ -556,9 +562,15 @@ service worker ── static shell + /assets/* (stale-while-revalidate)
   DNS rebinding after name resolution; network egress policy is the backstop.
 - Recipe fetching is synchronous in the import LiveView. Move it to the
   `recipes` queue once imports or OCR become slow.
-- Camera barcode scanning and recipe photo import are not built yet; the PWA
-  shell added in this wave handles installation, caching and offline shopping
-  writes only.
+- Camera barcode scanning is browser-optional. `/ingredients/scan` uses
+  `BarcodeDetector` and `getUserMedia` when the browser supports them, requires
+  HTTPS or localhost, and falls back to manual entry on unsupported browsers or
+  denied permission.
+- Cookbook-photo import is read-only. `/recipes/import` accepts a JPEG, PNG or
+  WebP upload, sends it to the configured vision adapter, and turns the returned
+  text into the same review proposal as a URL import. The adapter output is
+  schema-validated and nutrition-filtered before review; the upload itself is
+  not stored. No key means a clear "vision not configured" message, not a crash.
 - `plan.edit_slot` is implemented for a validated payload, but the deterministic
   classifier cannot extract a changes map from free text, so a text turn asks
   which slot to change and points at the planner page. Proposal slot overrides,
@@ -629,6 +641,8 @@ The MVP is complete: every §7 item, including the deployment set, has an
 implementation, tests and docs. Explicitly deferred Phase 2 work: push
 notifications, smart-scale integration, full CRDT offline sync, multi-household
 or friend sharing beyond public recipe pages, and an MIP-based planner solver.
-Camera barcode scanning and recipe photo import are not built. Chat intents
-without a production handler still clarify until their owning context adds one
-and tests it.
+Camera barcode scanning works when the browser supports `BarcodeDetector` and
+the page is served over HTTPS or localhost; manual entry remains the fallback.
+Cookbook-photo import works when a vision provider is configured through
+`PHOTO_IMPORT_*`; without a key the page says so and manual entry remains.
+`profile.goals_set` still clarifies in chat until its owning handler exists.

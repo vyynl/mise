@@ -12,7 +12,7 @@ defmodule MiseWeb.RecipeImportLive do
 
   alias Mise.Ingredients.Matcher
   alias Mise.Recipes
-  alias Mise.Recipes.{Importer, Measurement, Recipe}
+  alias Mise.Recipes.{Importer, Measurement, PhotoImport, Recipe}
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
@@ -24,8 +24,14 @@ defmodule MiseWeb.RecipeImportLive do
      |> assign(:url, "")
      |> assign(:proposal, nil)
      |> assign(:error, nil)
+     |> assign(:photo_error, nil)
      |> assign(:form_errors, [])
-     |> assign(:include_components, false)}
+     |> assign(:include_components, false)
+     |> allow_upload(:photo,
+       accept: ~w(.jpg .jpeg .png .webp),
+       max_entries: 1,
+       max_file_size: 10_000_000
+     )}
   end
 
   @impl true
@@ -53,6 +59,15 @@ defmodule MiseWeb.RecipeImportLive do
   def handle_event("commit", %{"import" => params}, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, user} -> commit(socket, user, params)
+      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  def handle_event("validate_photo", _params, socket), do: {:noreply, socket}
+
+  def handle_event("photo_preview", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> photo_preview(socket, user)
       {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
     end
   end
@@ -138,6 +153,59 @@ defmodule MiseWeb.RecipeImportLive do
     end
   end
 
+  defp photo_preview(socket, user) do
+    results =
+      consume_uploaded_entries(socket, :photo, fn %{path: path}, entry ->
+        {:ok,
+         PhotoImport.propose(File.read!(path), entry.client_type,
+           show_nutrition: user.show_nutrition
+         )}
+      end)
+
+    case results do
+      [{:ok, attrs}] ->
+        proposal = Importer.from_text(attrs)
+
+        {:noreply,
+         socket
+         |> assign(:url, "")
+         |> assign(:proposal, proposal)
+         |> assign(:error, nil)
+         |> assign(:photo_error, nil)
+         |> assign(:form_errors, [])
+         |> assign(:include_components, false)}
+
+      [{:error, reason}] ->
+        {:noreply, assign(socket, :photo_error, photo_error(reason))}
+
+      [] ->
+        {:noreply, assign(socket, :photo_error, "Choose a photo first.")}
+    end
+  end
+
+  defp photo_error(:vision_unavailable) do
+    "Photo reading needs a vision model. Set PHOTO_IMPORT_API_KEY, or enter the recipe manually."
+  end
+
+  defp photo_error(:unsupported_image_type), do: "Use a JPEG, PNG or WebP photo."
+
+  defp photo_error({:nutrition_blocked, _reason}) do
+    "That page contains nutrition details, which are hidden under your settings. " <>
+      "Enter the recipe without those details."
+  end
+
+  defp photo_error(:invalid_output) do
+    "I couldn't read that page. Try a clearer photo, or enter the recipe manually."
+  end
+
+  defp photo_error({:http_status, status}) do
+    "The vision service returned HTTP #{status}. Try again, or enter the recipe manually."
+  end
+
+  defp photo_error(_reason) do
+    "I couldn't read that photo. Try again, or enter the recipe manually."
+  end
+
   defp commit(socket, user, params) do
     case socket.assigns.proposal do
       nil ->
@@ -174,8 +242,8 @@ defmodule MiseWeb.RecipeImportLive do
       <.page_header>
         Import a recipe
         <:subtitle>
-          JSON-LD and static HTML are merged field by field. You review every
-          ingredient and time before anything is written.
+          Import from a URL or a cookbook photo. You review every ingredient and
+          time before anything is written.
         </:subtitle>
         <:actions>
           <.link navigate={~p"/recipes"} class="btn btn-ghost btn-sm">Back to recipes</.link>
@@ -183,6 +251,36 @@ defmodule MiseWeb.RecipeImportLive do
       </.page_header>
 
       <div class="mx-auto mt-6 max-w-4xl space-y-4">
+        <.section_card title="Cookbook photo" id="photo">
+          <form
+            id="photo-import"
+            phx-submit="photo_preview"
+            phx-change="validate_photo"
+            class="space-y-3"
+          >
+            <.live_file_input upload={@uploads.photo} class="file-input file-input-bordered w-full" />
+            <p class="text-xs muted">
+              JPEG, PNG or WebP. The photo is read by the configured vision model and is
+              not stored. Everything still goes through the review below.
+            </p>
+            <p :for={entry <- @uploads.photo.entries} class="text-sm">
+              {entry.client_name} · {entry.client_size} bytes
+            </p>
+            <p :for={error <- upload_errors(@uploads.photo)} class="text-sm text-error">
+              {upload_error_message(error)}
+            </p>
+            <button
+              type="submit"
+              class="btn btn-primary"
+              disabled={@uploads.photo.entries == []}
+              phx-disable-with="Reading…"
+            >
+              Read photo
+            </button>
+            <p :if={@photo_error} class="text-sm text-error" role="alert">{@photo_error}</p>
+          </form>
+        </.section_card>
+
         <.section_card title="Recipe URL">
           <form id="import-url" phx-submit="preview" class="space-y-3">
             <.field for="import-url-field" label="Recipe URL" hint="Public http(s) pages only.">
@@ -584,11 +682,18 @@ defmodule MiseWeb.RecipeImportLive do
 
   defp source_tone(:json_ld), do: :success
   defp source_tone(:html), do: :info
+  defp source_tone(:photo), do: :info
   defp source_tone(_source), do: :warning
 
   defp source_label(:json_ld), do: "JSON-LD"
   defp source_label(:html), do: "HTML fallback"
+  defp source_label(:photo), do: "photo"
   defp source_label(_source), do: "missing"
+
+  defp upload_error_message(:too_large), do: "That photo is too large. Use one under 10 MB."
+  defp upload_error_message(:not_accepted), do: "Use a JPEG, PNG or WebP photo."
+  defp upload_error_message(:too_many_files), do: "Choose one photo."
+  defp upload_error_message(_error), do: "That photo could not be used."
 
   defp import_tag_options do
     [

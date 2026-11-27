@@ -50,6 +50,63 @@ defmodule Mise.Recipes.Importer do
   end
 
   @doc """
+  Builds an annotated proposal from already-read text.
+
+  Used by cookbook-photo import after a vision adapter has read the page. The
+  same ingredient parser and matcher run, so the review screen and commit path
+  are identical to URL imports.
+  """
+  def from_text(attrs) when is_map(attrs) do
+    raw = front_text_lines(field(attrs, :raw_ingredients))
+    lines = Enum.map(raw, &%{raw: &1, group_name: nil})
+
+    %{
+      title: blank(field(attrs, :title)) || "Imported recipe",
+      role: :entree,
+      cuisine: blank(field(attrs, :cuisine)),
+      chef_or_origin: nil,
+      servings: positive_count(field(attrs, :servings)) || 2,
+      prep_minutes: non_negative_count(field(attrs, :prep_minutes)),
+      cook_minutes: non_negative_count(field(attrs, :cook_minutes)),
+      active_minutes: non_negative_count(field(attrs, :prep_minutes)),
+      passive_minutes: nil,
+      passive_note: nil,
+      instructions: blank(field(attrs, :instructions)) || "",
+      image_url: nil,
+      raw_ingredients: raw,
+      ingredients: parse_ingredient_lines(lines),
+      source_url: nil,
+      components: [],
+      field_sources: %{
+        title: :photo,
+        ingredients: :photo,
+        instructions: :photo,
+        prep_minutes: :photo,
+        cook_minutes: :photo
+      },
+      warnings: []
+    }
+    |> annotate()
+  end
+
+  defp field(attrs, key), do: Map.get(attrs, key) || Map.get(attrs, to_string(key))
+
+  defp front_text_lines(lines) when is_list(lines) do
+    lines
+    |> Enum.map(fn line -> line |> to_string() |> String.trim() end)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp front_text_lines(text) when is_binary(text), do: front_text_lines(String.split(text, "\n"))
+  defp front_text_lines(_text), do: []
+
+  defp positive_count(value) when is_integer(value) and value > 0, do: value
+  defp positive_count(_value), do: nil
+
+  defp non_negative_count(value) when is_integer(value) and value >= 0, do: value
+  defp non_negative_count(_value), do: nil
+
+  @doc """
   Adds ranked match candidates to a proposal's structured ingredient rows.
 
   This reads the catalog but writes nothing. `parse/2` stays pure so fixtures do

@@ -60,6 +60,16 @@ defmodule MiseWeb.BarcodeLive do
     end
   end
 
+  def handle_event("barcode_scanned", %{"barcode" => barcode}, socket) when is_binary(barcode) do
+    barcode = String.trim(barcode)
+
+    if Barcode.valid_barcode?(barcode) do
+      handle_event("lookup", %{"barcode" => barcode}, socket)
+    else
+      {:noreply, put_flash(socket, :error, "The camera read a code that is not a valid barcode.")}
+    end
+  end
+
   def handle_event("save", %{"ingredient" => params}, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, _user} -> save_ingredient(socket, params)
@@ -118,11 +128,15 @@ defmodule MiseWeb.BarcodeLive do
 
       <div class="mx-auto mt-6 max-w-3xl space-y-4">
         <section class="rounded-field border border-info/40 bg-info/10 p-3 text-sm">
-          Camera scanning is not enabled yet. Type the 8–14 digit barcode below; manual
-          entry remains the fallback.
+          Camera scanning works in browsers that support BarcodeDetector, over HTTPS or
+          localhost. Manual entry is always the fallback.
         </section>
 
-        <section class="index-card p-4">
+        <section
+          id="barcode-entry"
+          class="index-card p-4"
+          phx-hook="BarcodeScanner"
+        >
           <form id="barcode-lookup" phx-submit="lookup" class="flex flex-wrap gap-2">
             <input
               type="text"
@@ -136,8 +150,26 @@ defmodule MiseWeb.BarcodeLive do
               class="input input-bordered flex-1 font-mono"
               autofocus
             />
+            <button type="button" class="btn btn-outline" data-barcode-scan>
+              Scan with camera
+            </button>
             <button type="submit" class="btn btn-primary">Look up</button>
           </form>
+          <video
+            data-barcode-video
+            hidden
+            playsinline
+            muted
+            class="mt-3 w-full max-w-md rounded-field bg-black"
+            aria-label="Camera preview"
+          ></video>
+          <p
+            data-barcode-status
+            class="mt-2 text-sm muted"
+            role="status"
+            aria-live="polite"
+          >
+          </p>
           <p :if={@lookup_error} class="mt-2 text-sm text-error">{@lookup_error}</p>
         </section>
 

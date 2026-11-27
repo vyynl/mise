@@ -204,8 +204,10 @@ the offline replay path without any nutrition field.
   model that writes "protein is important" without a target or gram figure can
   slip through. The prompt constraint and review process are the backstop for
   that narrow case.
-- No filter can validate images or external links; those surfaces must not be
-  used to render nutrition content.
+- No filter can validate images or external links. Cookbook-photo import is the
+  one image entry point: the vision adapter's returned text passes
+  `Schema.validate/2` and `Nutrition.filter/2` before it reaches the review
+  screen, and the upload itself is never rendered as nutrition content.
 - Chat cards are filtered when composed. A later flag flip clears model prose but
   does not recompose cards already on screen; they hold catalog dish names,
   portions, waste counts and shopping rows, not macros.

@@ -81,6 +81,16 @@ config :mise, :llm,
     }
   }
 
+# Cookbook-photo import. A pluggable vision adapter; the core never invents a
+# provider. Without an API key the import page reports that vision is not
+# configured and leaves manual entry available.
+config :mise, :photo_import,
+  adapter: Mise.Recipes.PhotoImport.OpenAi,
+  api_key: nil,
+  base_url: "https://api.openai.com/v1",
+  model: "gpt-4o-mini",
+  timeout_ms: 60_000
+
 # Configure esbuild (the version is required)
 config :esbuild,
   version: "0.25.4",

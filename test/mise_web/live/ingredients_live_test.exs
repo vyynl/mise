@@ -509,6 +509,20 @@ defmodule MiseWeb.IngredientsLiveTest do
     assert Ingredients.get_ingredient(ingredient.id) == nil
   end
 
+  test "offers camera scanning with manual entry as the fallback", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, view, html} = live(conn, ~p"/ingredients/scan")
+
+    assert html =~ "BarcodeDetector"
+    assert has_element?(view, "#barcode-entry[phx-hook='BarcodeScanner']")
+    assert has_element?(view, "button[data-barcode-scan]")
+    assert has_element?(view, "video[data-barcode-video][hidden]")
+
+    html = view |> render_hook("barcode_scanned", %{"barcode" => "1234567890123"})
+    assert html =~ "No match found"
+    assert has_element?(view, ~s(input[name="barcode"][value="1234567890123"]))
+  end
+
   test "barcode fallback leads to manual entry and saves the confirmed record", %{conn: conn} do
     # Entering per-100g values requires nutrition display to be on.
     conn = log_in(conn, user_fixture(%{show_nutrition: true}))

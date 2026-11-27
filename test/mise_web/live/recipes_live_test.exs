@@ -5,6 +5,11 @@ defmodule MiseWeb.RecipesLiveTest do
 
   alias Mise.Recipes
 
+  setup do
+    on_exit(fn -> Application.delete_env(:mise, :photo_import_fixture) end)
+    :ok
+  end
+
   @import_html """
   <html><body>
     <script type="application/ld+json">
@@ -245,6 +250,56 @@ defmodule MiseWeb.RecipesLiveTest do
     assert line.unit == "each"
     assert line.amount_dimension == :count
     assert line.notes == "large"
+  end
+
+  test "reads a cookbook photo into the review", %{conn: conn} do
+    Application.put_env(:mise, :photo_import_fixture, %{
+      "title" => "Photo Soup",
+      "servings" => 4,
+      "raw_ingredients" => ["200 g onion", "1 each garlic"],
+      "instructions" => "Cook the onions, then add the garlic.",
+      "confidence" => 0.9
+    })
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, html} = live(conn, ~p"/recipes/import")
+
+    assert html =~ "Cookbook photo"
+    assert has_element?(view, "#photo-import")
+    assert has_element?(view, "#photo")
+
+    photo =
+      file_input(view, "#photo-import", :photo, [
+        %{name: "page.jpg", content: <<0xFF, 0xD8, 0xFF, 0xE0>>, type: "image/jpeg"}
+      ])
+
+    render_upload(photo, "page.jpg")
+    html = view |> form("#photo-import", %{}) |> render_submit()
+
+    assert html =~ "Photo Soup"
+    assert html =~ "Review before saving"
+    assert html =~ "200 g onion"
+    assert html =~ "title: photo"
+
+    assert Mise.Recipes.list_recipes() == []
+  end
+
+  test "reports when photo reading is not configured", %{conn: conn} do
+    Application.put_env(:mise, :photo_import_fixture, {:error, :vision_unavailable})
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/import")
+
+    photo =
+      file_input(view, "#photo-import", :photo, [
+        %{name: "page.jpg", content: <<0xFF, 0xD8, 0xFF, 0xE0>>, type: "image/jpeg"}
+      ])
+
+    render_upload(photo, "page.jpg")
+    html = view |> form("#photo-import", %{}) |> render_submit()
+
+    assert html =~ "Photo reading needs a vision model"
+    assert Mise.Recipes.list_recipes() == []
   end
 
   test "a chat-supplied URL previews on the import page", %{conn: conn} do
