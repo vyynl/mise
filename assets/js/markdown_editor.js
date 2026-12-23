@@ -337,35 +337,63 @@ const prefixLines = (value, start, end, command) => {
 
   let counter = 1
   const lines = value.slice(lineStart, lineEnd).split("\n")
-  const transformed = lines
-    .map((line) => {
-      const trimmed = line.trimStart()
-      const indent = line.slice(0, line.length - trimmed.length)
+  const entries = lines.map((line) => {
+    const trimmed = line.trimStart()
+    const indent = line.slice(0, line.length - trimmed.length)
+    let marker = ""
 
-      if (command === "heading") {
-        return /^#{1,6}\s+/.test(trimmed) ? line : `${indent}## ${trimmed}`
-      }
-      if (command === "bullet_list") {
-        return /^[-*+]\s+/.test(trimmed) ? line : `${indent}- ${trimmed}`
-      }
-      if (command === "ordered_list") {
-        if (/^\d+[.)]\s+/.test(trimmed)) return line
-        const marker = `${indent}${counter}. ${trimmed}`
+    if (command === "heading") {
+      marker = /^#{1,6}\s+/.test(trimmed) ? "" : "## "
+    } else if (command === "bullet_list") {
+      marker = /^[-*+]\s+/.test(trimmed) ? "" : "- "
+    } else if (command === "ordered_list") {
+      if (/^\d+[.)]\s+/.test(trimmed)) {
+        marker = ""
+      } else {
+        marker = `${counter}. `
         counter += 1
-        return marker
       }
-      if (command === "quote") {
-        return trimmed.startsWith(">") ? line : `${indent}> ${trimmed}`
-      }
-      return line
-    })
-    .join("\n")
+    } else if (command === "quote") {
+      marker = trimmed.startsWith(">") ? "" : "> "
+    }
 
+    return {
+      line: `${indent}${marker}${trimmed}`,
+      indentLen: indent.length,
+      prefixLen: marker.length,
+    }
+  })
+
+  const transformed = entries.map((entry) => entry.line).join("\n")
   const newValue = value.slice(0, lineStart) + transformed + value.slice(lineEnd)
+  const originalStarts = []
+  const newStarts = []
+  let originalCursor = lineStart
+  let newCursor = lineStart
+
+  lines.forEach((line, index) => {
+    originalStarts.push(originalCursor)
+    newStarts.push(newCursor)
+    originalCursor += line.length + 1
+    newCursor += entries[index].line.length + 1
+  })
+
+  const mapPosition = (position) => {
+    let index = 0
+    for (let cursor = 0; cursor < lines.length; cursor += 1) {
+      if (position >= originalStarts[cursor]) index = cursor
+    }
+    const column = position - originalStarts[index]
+    const {indentLen, prefixLen} = entries[index]
+    const mappedColumn = column <= indentLen ? indentLen + prefixLen : column + prefixLen
+    return newStarts[index] + mappedColumn
+  }
+
+  const mappedStart = mapPosition(start)
   return {
     value: newValue,
-    start: lineStart,
-    end: lineStart + transformed.length,
+    start: mappedStart,
+    end: start === end ? mappedStart : mapPosition(end),
   }
 }
 

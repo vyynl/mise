@@ -916,7 +916,7 @@ defmodule MiseWeb.CookbookLive do
             <.field
               for="new-chapter-description"
               label="Chapter note"
-              hint="Optional. Markdown supported. Leave the title to add an introduction chapter."
+              hint="Optional. Markdown supported."
             >
               <.markdown_textarea
                 id="new-chapter-description"
