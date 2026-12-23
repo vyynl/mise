@@ -180,12 +180,13 @@ const IngredientReorder = {
 
       if (!this.allowInternal) {
         const scope = under && under.closest ? under.closest("[data-reorder-scope]") : null
+        const moveMode = scope && scope.dataset.reorderMoveMode
         const validTarget =
           scope &&
           scope !== this.el &&
           scope.dataset.reorderAccept &&
           scope.dataset.reorderAccept === this.moveEvent &&
-          scope.dataset.reorderMoveMode === "shopping"
+          (moveMode === "shopping" || moveMode === "master")
 
         if (this.pointerExternalTarget && this.pointerExternalTarget !== scope) {
           this.pointerExternalTarget.classList.remove("ingredient-drop-inside")
@@ -299,7 +300,18 @@ const IngredientReorder = {
       const ids = [...this.el.querySelectorAll(this.itemSelector)].map((item) =>
         item.getAttribute(this.reorderIdAttribute)
       )
-      window.localStorage.setItem(this.localKey, JSON.stringify(ids))
+      const raw = window.localStorage.getItem(this.localKey)
+      let preserved = []
+
+      if (raw) {
+        const saved = JSON.parse(raw)
+        if (Array.isArray(saved)) {
+          const present = new Set(ids)
+          preserved = saved.filter((id) => !present.has(String(id)))
+        }
+      }
+
+      window.localStorage.setItem(this.localKey, JSON.stringify([...ids, ...preserved]))
     } catch (_error) {
       // Keep the DOM reorder for this session even if storage is unavailable.
     }
@@ -408,10 +420,10 @@ const IngredientReorder = {
     const targetRow = this.dropTarget && this.dropTarget.row
     const section = this.el.dataset.reorderSection
 
-    if (activeExternalDrag.moveMode === "shopping") {
+    if (activeExternalDrag.moveMode === "shopping" || activeExternalDrag.moveMode === "master") {
       const category = section === undefined ? "misc" : section
 
-      if (this.isOffline()) {
+      if (activeExternalDrag.moveMode === "shopping" && this.isOffline()) {
         this.el.dispatchEvent(
           new CustomEvent("mise:outbox-shopping-move", {
             bubbles: true,

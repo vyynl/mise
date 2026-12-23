@@ -599,10 +599,14 @@ shopping_items ── source: plan_generated | rolling | manual | chat
   boundary. Categories are reordered by dragging their
   header; the order is a per-member client preference kept in `localStorage`,
   like the recipe view toggle.
-- **Master list.** The *Master* tab after *All* lists every catalog ingredient
-  and manual item name ever logged with an editable default quantity and unit.
+- **Master list.** The *Master List* view lists every catalog ingredient and
+  manual item name ever logged with an editable default quantity and unit.
   Checking adds a `:rolling` item with those defaults; unchecking removes
-  rolling/manual rows and refuses plan-only rows.
+  rolling/manual rows and refuses plan-only rows. Categories drag-reorder with
+  the same per-member `localStorage` order as the shopping list; non-plan rows
+  drag to another category, which moves the linked Pantry ingredient and
+  matching shopping-list rows through the same boundaries as a shopping-row
+  move.
 - **Offline replay.** Items are keyed by client-generated UUIDs. The PWA outbox
   replays through one typed boundary, with explicit-state checks rather than the
   live compare-and-set. See [Offline and PWA](#offline-and-pwa) and

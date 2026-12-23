@@ -672,8 +672,17 @@
     cursor: grab;
   }
 
-  [data-category-row] > header {
+  [data-category-row] > header,
+  [data-master-category-row] > header {
     cursor: grab;
+  }
+
+  [data-master-item-row] {
+    cursor: grab;
+  }
+
+  [data-master-item-row][data-reorder-disabled="true"] {
+    cursor: pointer;
   }
   .ingredient-dragging { opacity: 0.45; }
   tr.ingredient-drop-before > td { box-shadow: inset 0 3px 0 var(--color-primary) !important; }

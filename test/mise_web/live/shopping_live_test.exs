@@ -239,6 +239,43 @@ defmodule MiseWeb.ShoppingLiveTest do
     assert ShoppingList.list_items() == []
   end
 
+  test "master list categories and items can be dragged to reorder or recategorize", %{
+    conn: conn
+  } do
+    seed_ingredients()
+    user = user_fixture()
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/shopping")
+
+    render_click(view, "filter", %{"filter" => "master"})
+
+    assert has_element?(
+             view,
+             "#master-categories[data-reorder-local-key='shopping-categories-#{user.id}']"
+           )
+
+    assert has_element?(
+             view,
+             "#master-category-produce[data-master-category-row][draggable='true'] [data-drag-handle]"
+           )
+
+    onion = Enum.find(ShoppingList.list_master_items(), &(&1.name == "onion"))
+
+    assert has_element?(
+             view,
+             "#master-item-#{onion.id}[data-master-item-row][data-reorder-disabled='false'] [data-drag-handle]"
+           )
+
+    html =
+      render_click(view, "move_master_item_category", %{
+        "item_id" => to_string(onion.id),
+        "category_id" => "cold"
+      })
+
+    assert ShoppingList.get_master_item(onion.id).category == :cold
+    assert html =~ "Cold"
+    assert view |> element("#master-category-cold") |> render() =~ "onion"
+  end
+
   test "replays an outbox batch in order, broadcasts, and reloads the list", %{conn: conn} do
     user = user_fixture()
     {:ok, view, _html} = live(log_in(conn, user), ~p"/shopping")

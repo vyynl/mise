@@ -102,6 +102,13 @@ defmodule MiseWeb.ShoppingLive do
     end
   end
 
+  def handle_event("move_master_item_category", params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> move_dragged_master_item(socket, user, params)
+      {:error, _} -> unauthenticated(socket)
+    end
+  end
+
   def handle_event("reorder_items", _params, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, _user} -> {:noreply, socket}
@@ -300,86 +307,148 @@ defmodule MiseWeb.ShoppingLive do
             quantities and units are saved here.
           </p>
 
-          <section :for={{category, entries} <- @master_groups} class="index-card">
-            <header class="flex items-center justify-between border-b border-base-200 px-4 py-2">
-              <h2 class="text-sm font-semibold uppercase tracking-wide">
-                {category_label(category)}
-              </h2>
-              <span class="text-xs opacity-60">{length(entries)}</span>
-            </header>
-
-            <ul class="divide-y divide-base-200">
-              <li
-                :for={entry <- entries}
-                id={"master-item-#{entry.item.id}"}
-                data-row-check
-                class="row-highlight hl flex cursor-pointer flex-wrap items-center gap-3 px-4 py-2"
-              >
-                <button
-                  type="button"
-                  phx-click="toggle_master"
-                  phx-value-id={entry.item.id}
-                  data-row-check-button
-                  data-offline-requires-network
-                  aria-label={
-                    if entry.checked,
-                      do: "Remove #{entry.item.name} from the list",
-                      else: "Add #{entry.item.name} to the list"
-                  }
-                  class={[
-                    "btn btn-circle btn-xs flex h-6 w-6 min-h-0 min-w-0 shrink-0 items-center justify-center rounded-full p-0",
-                    entry.checked && "btn-success",
-                    !entry.checked && "btn-outline"
-                  ]}
-                >
-                  <.icon :if={entry.checked} name="hero-check" class="size-3" />
-                </button>
-
-                <div class="min-w-0 flex-1">
-                  <p class="truncate">{entry.item.name}</p>
-                  <span :if={entry.plan_only} class="badge badge-ghost badge-xs">from plan</span>
+          <div
+            id="master-categories"
+            class="space-y-3"
+            phx-hook="IngredientReorder"
+            data-reorder-scope
+            data-reorder-event="reorder_master_categories"
+            data-reorder-items="[data-master-category-row]"
+            data-reorder-index="data-master-category-index"
+            data-reorder-local-key={"shopping-categories-#{@current_user.id}"}
+            data-reorder-id-attribute="data-reorder-id"
+          >
+            <section
+              :for={
+                {{category, entries}, category_index} <-
+                  Enum.with_index(@master_groups)
+              }
+              id={"master-category-#{category}"}
+              data-master-category-row
+              data-master-category-index={category_index}
+              data-reorder-id={category}
+              draggable="true"
+              class="index-card"
+            >
+              <header class="flex items-center justify-between gap-2 border-b border-base-200 px-4 py-2">
+                <div class="flex min-w-0 items-center gap-2">
+                  <span
+                    class="drag-handle-hit"
+                    draggable="true"
+                    data-drag-handle
+                    role="button"
+                    tabindex="0"
+                    aria-label={"Drag #{category_label(category)} category"}
+                    title="Drag to reorder category"
+                  ></span>
+                  <h2 class="truncate text-sm font-semibold uppercase tracking-wide">
+                    {category_label(category)}
+                  </h2>
                 </div>
+                <span class="text-xs opacity-60">{length(entries)}</span>
+              </header>
 
-                <form
-                  id={"master-default-#{entry.item.id}"}
-                  phx-change="set_master_default"
-                  phx-submit="set_master_default"
-                  class="flex items-center gap-1"
+              <ul
+                id={"master-category-list-#{category}"}
+                class="min-h-12 divide-y divide-base-200"
+                phx-hook="IngredientReorder"
+                data-reorder-scope
+                data-reorder-event="reorder_master_items"
+                data-reorder-move-event="move_master_item_category"
+                data-reorder-accept="move_master_item_category"
+                data-reorder-move-mode="master"
+                data-reorder-internal="false"
+                data-reorder-items="[data-master-item-row]"
+                data-reorder-index="data-master-item-index"
+                data-reorder-section={category}
+              >
+                <li
+                  :for={{entry, item_index} <- Enum.with_index(entries)}
+                  id={"master-item-#{entry.item.id}"}
+                  data-master-item-row
+                  data-master-item-index={item_index}
+                  data-move-id={entry.item.id}
+                  data-reorder-disabled={to_string(entry.plan_only)}
+                  data-row-check
+                  class="row-highlight hl flex cursor-pointer flex-wrap items-center gap-3 px-4 py-2"
                 >
-                  <input type="hidden" name="master[id]" value={entry.item.id} />
-                  <label for={"master-qty-#{entry.item.id}"} class="sr-only">
-                    Default quantity for {entry.item.name}
-                  </label>
-                  <input
-                    id={"master-qty-#{entry.item.id}"}
-                    type="number"
-                    name="master[quantity]"
-                    value={
-                      entry.item.default_quantity && format_quantity(entry.item.default_quantity)
+                  <button
+                    type="button"
+                    phx-click="toggle_master"
+                    phx-value-id={entry.item.id}
+                    data-row-check-button
+                    data-offline-requires-network
+                    aria-label={
+                      if entry.checked,
+                        do: "Remove #{entry.item.name} from the list",
+                        else: "Add #{entry.item.name} to the list"
                     }
-                    min="0"
-                    step="any"
-                    placeholder="Qty"
-                    phx-debounce="400"
-                    class="input input-bordered input-xs w-20"
-                  />
-                  <label for={"master-unit-#{entry.item.id}"} class="sr-only">
-                    Default unit for {entry.item.name}
-                  </label>
-                  <input
-                    id={"master-unit-#{entry.item.id}"}
-                    type="text"
-                    name="master[unit]"
-                    value={entry.item.unit}
-                    maxlength="24"
-                    placeholder="unit"
-                    phx-debounce="400"
-                    class="input input-bordered input-xs w-24"
-                  />
-                </form>
-              </li>
-            </ul>
-          </section>
+                    class={[
+                      "btn btn-circle btn-xs flex h-6 w-6 min-h-0 min-w-0 shrink-0 items-center justify-center rounded-full p-0",
+                      entry.checked && "btn-success",
+                      !entry.checked && "btn-outline"
+                    ]}
+                  >
+                    <.icon :if={entry.checked} name="hero-check" class="size-3" />
+                  </button>
+
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate">{entry.item.name}</p>
+                    <span :if={entry.plan_only} class="badge badge-ghost badge-xs">from plan</span>
+                  </div>
+
+                  <span
+                    :if={!entry.plan_only}
+                    class="drag-handle-hit"
+                    draggable="true"
+                    data-drag-handle
+                    role="button"
+                    tabindex="0"
+                    aria-label={"Drag #{entry.item.name} to another category"}
+                    title="Drag to another category"
+                  ></span>
+
+                  <form
+                    id={"master-default-#{entry.item.id}"}
+                    phx-change="set_master_default"
+                    phx-submit="set_master_default"
+                    class="flex items-center gap-1"
+                  >
+                    <input type="hidden" name="master[id]" value={entry.item.id} />
+                    <label for={"master-qty-#{entry.item.id}"} class="sr-only">
+                      Default quantity for {entry.item.name}
+                    </label>
+                    <input
+                      id={"master-qty-#{entry.item.id}"}
+                      type="number"
+                      name="master[quantity]"
+                      value={
+                        entry.item.default_quantity && format_quantity(entry.item.default_quantity)
+                      }
+                      min="0"
+                      step="any"
+                      placeholder="Qty"
+                      phx-debounce="400"
+                      class="input input-bordered input-xs w-20"
+                    />
+                    <label for={"master-unit-#{entry.item.id}"} class="sr-only">
+                      Default unit for {entry.item.name}
+                    </label>
+                    <input
+                      id={"master-unit-#{entry.item.id}"}
+                      type="text"
+                      name="master[unit]"
+                      value={entry.item.unit}
+                      maxlength="24"
+                      placeholder="unit"
+                      phx-debounce="400"
+                      class="input input-bordered input-xs w-24"
+                    />
+                  </form>
+                </li>
+              </ul>
+            </section>
+          </div>
         <% else %>
           <div :if={@items == []} class="index-card">
             <.empty_state icon="hero-shopping-cart" title="The list is empty">
@@ -680,6 +749,32 @@ defmodule MiseWeb.ShoppingLive do
 
   defp move_dragged_item(socket, _user, _params) do
     {:noreply, put_flash(socket, :error, "Could not move that item.")}
+  end
+
+  defp move_dragged_master_item(socket, user, %{"item_id" => item_id, "category_id" => category}) do
+    category = to_string(category)
+
+    if category in Enum.map(socket.assigns.categories, &to_string/1) do
+      case ShoppingList.move_master_item(parse_id(item_id), category, user) do
+        {:ok, _master} ->
+          {:noreply, load(socket)}
+
+        {:error, :not_found} ->
+          {:noreply, socket |> load() |> put_flash(:error, "That master item no longer exists.")}
+
+        {:error, %Ecto.Changeset{} = changeset} ->
+          {:noreply, put_flash(socket, :error, errors_on(changeset) |> Enum.join(", "))}
+
+        {:error, _reason} ->
+          {:noreply, put_flash(socket, :error, "Could not move that master item.")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "Unknown category.")}
+    end
+  end
+
+  defp move_dragged_master_item(socket, _user, _params) do
+    {:noreply, put_flash(socket, :error, "Could not move that master item.")}
   end
 
   defp update_category(socket, user, item, category) do

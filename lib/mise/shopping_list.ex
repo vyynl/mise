@@ -435,6 +435,89 @@ defmodule Mise.ShoppingList do
   def update_master_item(_id, _attrs, _user), do: {:error, :forbidden}
 
   @doc """
+  Moves a master item to another category.
+
+  Linked catalog ingredients move with it through the Ingredients boundary and
+  matching rows on the active shopping list follow the new category so both
+  views stay in sync.
+  """
+  def move_master_item(id, category, %User{} = user) do
+    with {:ok, user} <- authorize(user),
+         {:ok, category} <- normalize_category(category),
+         {:ok, master} <- fetch_master(id) do
+      move_master_if_needed(master, category, user)
+    end
+  end
+
+  def move_master_item(_id, _category, _user), do: {:error, :forbidden}
+
+  defp move_master_if_needed(%MasterItem{category: category} = master, category, _user),
+    do: {:ok, master}
+
+  defp move_master_if_needed(%MasterItem{} = master, category, user) do
+    case move_master_transaction(master, category) do
+      {:ok, updated} ->
+        broadcast_change(user.id)
+        {:ok, updated}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp move_master_transaction(%MasterItem{} = master, category) do
+    Repo.transaction(fn ->
+      with {:ok, updated} <- update_master_category_row(master, category),
+           :ok <- update_master_ingredient_category(master, category) do
+        update_matching_item_categories(master, category)
+        updated
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  defp update_master_category_row(%MasterItem{} = master, category) do
+    master
+    |> MasterItem.changeset(%{category: category})
+    |> Repo.update()
+  end
+
+  defp update_master_ingredient_category(%MasterItem{ingredient_id: nil}, _category), do: :ok
+
+  defp update_master_ingredient_category(%MasterItem{ingredient_id: ingredient_id}, category) do
+    case IngredientsApi.update_category(ingredient_id, category) do
+      {:ok, _ingredient} -> :ok
+      {:error, :not_found} -> :ok
+      {:error, _reason} -> {:error, :ingredient_category_failed}
+    end
+  end
+
+  defp update_matching_item_categories(%MasterItem{} = master, category) do
+    case default_list() do
+      nil ->
+        :ok
+
+      list ->
+        ids =
+          Item
+          |> where([i], i.shopping_list_id == ^list.id)
+          |> Repo.all()
+          |> Enum.filter(&item_matches_master?(&1, master))
+          |> Enum.map(& &1.id)
+
+        if ids != [] do
+          Repo.update_all(
+            from(i in Item, where: i.id in ^ids),
+            set: [category: category, updated_at: now()]
+          )
+        end
+
+        :ok
+    end
+  end
+
+  @doc """
   Adds or removes a master item on the current shopping list.
 
   Checking adds a `:rolling` item with the master default quantity/unit;
@@ -1472,6 +1555,21 @@ defmodule Mise.ShoppingList do
   end
 
   defp category_for(_category, name), do: Categories.infer(name)
+
+  defp normalize_category(category) when is_atom(category) do
+    if category in Categories.categories(),
+      do: {:ok, category},
+      else: {:error, :invalid_category}
+  end
+
+  defp normalize_category(category) when is_binary(category) do
+    case Enum.find(Categories.categories(), &(Atom.to_string(&1) == category)) do
+      nil -> {:error, :invalid_category}
+      match -> {:ok, match}
+    end
+  end
+
+  defp normalize_category(_category), do: {:error, :invalid_category}
 
   defp filter_checked(query, nil), do: query
   defp filter_checked(query, checked), do: where(query, [i], i.checked == ^checked)

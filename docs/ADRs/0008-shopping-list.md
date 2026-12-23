@@ -126,7 +126,9 @@ Checking a master row adds a `:rolling` shopping item using the saved defaults;
 unchecking removes matching rolling/manual/chat rows. Items that exist only
 because of an approved plan refuse the uncheck (`:plan_generated_item`) because
 plan reconciliation owns them. The **Master List** view edits default
-quantity/unit inline.
+quantity/unit inline, shares the per-member drag-reordered category order, and
+lets non-plan rows drag to another category; like a shopping-row move, that
+updates the linked Pantry ingredient and matching active shopping rows.
 
 ## Consequences
 

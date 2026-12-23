@@ -477,6 +477,24 @@ defmodule Mise.ShoppingListTest do
       refute Enum.any?(ShoppingList.list_items(), &(&1.name == "onion"))
     end
 
+    test "moving a master item recategorizes the linked ingredient and active list rows", %{
+      user: user
+    } do
+      onion = Mise.Ingredients.get_by_name("onion")
+      master = Enum.find(ShoppingList.list_master_items(), &(&1.ingredient_id == onion.id))
+      {:ok, :added, item} = ShoppingList.toggle_master_item(master.id, user)
+      assert item.category == :produce
+
+      assert {:ok, moved} = ShoppingList.move_master_item(master.id, "cold", user)
+      assert moved.category == :cold
+      assert Mise.Ingredients.get_ingredient(onion.id).category == :cold
+      assert ShoppingList.get_item(item.id).category == :cold
+      assert ShoppingList.get_master_item(master.id).category == :cold
+
+      assert {:error, :invalid_category} =
+               ShoppingList.move_master_item(master.id, "nowhere", user)
+    end
+
     test "plan-generated items cannot be removed from the master toggle", %{
       user: user,
       plan: plan
