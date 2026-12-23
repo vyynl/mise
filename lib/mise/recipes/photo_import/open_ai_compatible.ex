@@ -17,9 +17,12 @@ defmodule Mise.Recipes.PhotoImport.OpenAiCompatible do
   @default_model "deepseek-flash"
   @default_timeout 60_000
 
-  def complete(image, content_type, opts \\ []) when is_binary(image) do
+  def complete(images, opts \\ [])
+
+  def complete(images, opts)
+      when is_list(images) and is_list(opts) do
     with {:ok, api_key} <- api_key() do
-      request = request_body(image, content_type, opts)
+      request = request_body(images, opts)
 
       case Req.post(url(), request_options(api_key, request, opts)) do
         {:ok, %{status: 200, body: body}} -> parse(body)
@@ -28,6 +31,8 @@ defmodule Mise.Recipes.PhotoImport.OpenAiCompatible do
       end
     end
   end
+
+  def complete(_images, _opts), do: {:error, :invalid_image}
 
   # The text LLM key is enough for DeepSeek vision. A photo-specific key still
   # wins so a deployment can point photos at another provider with its own key.
@@ -40,7 +45,19 @@ defmodule Mise.Recipes.PhotoImport.OpenAiCompatible do
     end
   end
 
-  defp request_body(image, content_type, opts) do
+  defp request_body(images, opts) do
+    image_parts =
+      Enum.map(images, fn {image, content_type} ->
+        %{type: "image_url", image_url: %{url: data_url(image, content_type)}}
+      end)
+
+    prompt =
+      if length(images) == 1 do
+        "Read this cookbook page. Transcribe the recipe exactly and return JSON only."
+      else
+        "Read these cookbook page photos as pages of one recipe. Combine them in order and transcribe the recipe exactly. Return JSON only."
+      end
+
     %{
       model: model(opts),
       temperature: 0.1,
@@ -49,16 +66,7 @@ defmodule Mise.Recipes.PhotoImport.OpenAiCompatible do
         %{role: "system", content: system_prompt()},
         %{
           role: "user",
-          content: [
-            %{
-              type: "text",
-              text: "Read this cookbook page. Transcribe the recipe exactly and return JSON only."
-            },
-            %{
-              type: "image_url",
-              image_url: %{url: data_url(image, content_type)}
-            }
-          ]
+          content: [%{type: "text", text: prompt} | image_parts]
         }
       ]
     }
@@ -74,13 +82,14 @@ defmodule Mise.Recipes.PhotoImport.OpenAiCompatible do
 
   defp system_prompt do
     """
-    You read a cookbook page and return one recipe as JSON.
+    You read one or more cookbook page photos that belong to one recipe and
+    return that single recipe as JSON.
 
     Return exactly these keys:
       "title": the recipe name
-      "servings": how many servings the page states
+      "servings": how many servings the recipe states
       "raw_ingredients": one string per ingredient line, including quantity and unit
-      "instructions": the method as plain markdown paragraphs
+      "instructions": the method as plain text, preserving section headings and numbered steps when present
       "prep_minutes": prep time as an integer, when stated
       "cook_minutes": cook time as an integer, when stated
       "cuisine": the cuisine, when stated

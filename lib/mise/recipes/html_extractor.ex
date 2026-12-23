@@ -7,6 +7,11 @@ defmodule Mise.Recipes.HtmlExtractor do
   static HTML. This extractor reads the common containers and, importantly,
   keeps `<p><strong>Pork:</strong></p>` headings as ingredient groups and
   instruction sections instead of flattening them into the lines.
+
+  Pages that render several recipes in one shared ingredients and directions
+  container are split deterministically when repeated recipe-title headings
+  appear at the top level of both containers. When the split is not reliable,
+  `extract_many/1` returns the usual single extraction instead of guessing.
   """
 
   @ingredient_containers [
@@ -25,15 +30,47 @@ defmodule Mise.Recipes.HtmlExtractor do
     "[class*=method]"
   ]
 
+  @generic_headings ~w(ingredients directions instructions method notes note assembly)
+
   def extract(document) do
     %{
       title: title(document),
+      description: description(document),
       ingredients: ingredients(document),
       instructions: instructions(document),
       servings: servings(document),
       image_url: image_url(document),
       times: times(document)
     }
+  end
+
+  @doc """
+  Extracts one recipe, or several when a shared container pair has repeated
+  recipe titles in both the ingredient and instruction blocks.
+  """
+  def extract_many(document) do
+    ingredient_container = first_container(document, @ingredient_containers)
+    instruction_container = first_container(document, @instruction_containers)
+
+    with {_, _, _} <- ingredient_container,
+         {_, _, _} <- instruction_container,
+         titles when length(titles) >= 2 <-
+           shared_recipe_titles(ingredient_container, instruction_container),
+         {:ok, ingredient_chunks} <- split_children(ingredient_container, titles),
+         {:ok, instruction_chunks} <- split_children(instruction_container, titles) do
+      base = extract(document)
+
+      Enum.map(titles, fn {key, title} ->
+        build_split_extract(
+          title,
+          Map.fetch!(ingredient_chunks, key),
+          Map.fetch!(instruction_chunks, key),
+          base
+        )
+      end)
+    else
+      _ -> [extract(document)]
+    end
   end
 
   defp title(document) do
@@ -51,6 +88,34 @@ defmodule Mise.Recipes.HtmlExtractor do
 
       _ ->
         nil
+    end
+  end
+
+  defp description(document) do
+    ["meta[name='description']", "meta[property='og:description']"]
+    |> Enum.find_value(fn selector ->
+      document
+      |> Floki.find(selector)
+      |> List.first()
+      |> meta_content()
+    end)
+  end
+
+  defp meta_content(nil), do: nil
+
+  defp meta_content(element) do
+    element
+    |> Floki.attribute("content")
+    |> List.first()
+    |> trim_blank()
+  end
+
+  defp trim_blank(nil), do: nil
+
+  defp trim_blank(value) do
+    case String.trim(value) do
+      "" -> nil
+      text -> text
     end
   end
 
@@ -79,8 +144,11 @@ defmodule Mise.Recipes.HtmlExtractor do
   end
 
   defp walk_ingredient_container(element) do
-    element
-    |> Floki.children()
+    element |> Floki.children() |> walk_ingredient_children()
+  end
+
+  defp walk_ingredient_children(children) do
+    children
     |> Enum.reduce({[], nil}, &ingredient_child/2)
     |> elem(0)
     |> Enum.reject(&(&1.raw == ""))
@@ -90,6 +158,9 @@ defmodule Mise.Recipes.HtmlExtractor do
     case tag(child) do
       "p" ->
         {lines, strong_text(child) |> clean_heading_or(group)}
+
+      tag when tag in ["h1", "h2", "h3", "h4", "h5", "h6"] ->
+        {lines, clean_heading(element_text(child))}
 
       tag when tag in ["ul", "ol"] ->
         {lines ++ list_lines(child, group), group}
@@ -148,9 +219,12 @@ defmodule Mise.Recipes.HtmlExtractor do
   end
 
   defp walk_instruction_container(element) do
+    element |> Floki.children() |> walk_instruction_children()
+  end
+
+  defp walk_instruction_children(children) do
     {blocks, current, steps} =
-      element
-      |> Floki.children()
+      children
       |> Enum.reduce({[], nil, []}, &instruction_child/2)
 
     blocks
@@ -161,9 +235,18 @@ defmodule Mise.Recipes.HtmlExtractor do
 
   defp instruction_child(child, {blocks, current, steps}) do
     case tag(child) do
-      "p" -> instruction_paragraph(child, blocks, current, steps)
-      tag when tag in ["ol", "ul"] -> instruction_list(child, blocks, current, steps)
-      _ -> instruction_text(child, blocks, current, steps)
+      "p" ->
+        instruction_paragraph(child, blocks, current, steps)
+
+      tag when tag in ["ol", "ul"] ->
+        instruction_list(child, blocks, current, steps)
+
+      tag when tag in ["h1", "h2", "h3", "h4", "h5", "h6"] ->
+        blocks = flush_block(blocks, current, steps)
+        {blocks, clean_heading(element_text(child)), []}
+
+      _ ->
+        instruction_text(child, blocks, current, steps)
     end
   end
 
@@ -204,6 +287,198 @@ defmodule Mise.Recipes.HtmlExtractor do
     steps
     |> Enum.with_index(1)
     |> Enum.map_join("\n", fn {step, index} -> "#{index}. #{step}" end)
+  end
+
+  # ---------------------------------------------------------------------------
+  # Multi-recipe HTML splitting
+  # ---------------------------------------------------------------------------
+
+  defp shared_recipe_titles(ingredient_container, instruction_container) do
+    ingredient_titles = container_titles(ingredient_container)
+    instruction_keys = MapSet.new(container_titles(instruction_container), &elem(&1, 0))
+
+    ingredient_titles
+    |> Enum.filter(fn {key, _title} -> MapSet.member?(instruction_keys, key) end)
+    |> Enum.uniq_by(&elem(&1, 0))
+  end
+
+  defp container_titles(container) do
+    container
+    |> Floki.children()
+    |> Enum.flat_map(fn child ->
+      case recipe_heading(child) do
+        nil -> []
+        {key, title} -> [{key, title}]
+      end
+    end)
+  end
+
+  defp recipe_heading(child) do
+    case heading_text(child) do
+      nil ->
+        nil
+
+      text ->
+        trimmed = String.trim(text)
+        key = normalize_title(trimmed)
+
+        if key == "" or String.ends_with?(trimmed, ":") or metadata_heading?(trimmed) or
+             key in @generic_headings or String.length(key) > 100 do
+          nil
+        else
+          {key, trimmed}
+        end
+    end
+  end
+
+  defp heading_text(child) do
+    case tag(child) do
+      "p" ->
+        if strong_text(child), do: element_text(child), else: nil
+
+      tag when tag in ["h1", "h2", "h3", "h4", "h5", "h6"] ->
+        element_text(child)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp normalize_title(text) do
+    text
+    |> String.trim()
+    |> String.downcase()
+    |> String.replace(~r/\s+/u, " ")
+  end
+
+  defp metadata_heading?(text) do
+    Regex.match?(~r/^(prep|cook|total)\s+time\b/i, text) or
+      Regex.match?(~r/^(serves|servings|yield)\b/i, text)
+  end
+
+  defp split_children(container, titles) do
+    keys = MapSet.new(titles, &elem(&1, 0))
+
+    chunks =
+      container
+      |> Floki.children()
+      |> Enum.reduce([], fn child, chunks ->
+        key = child_title_key(child)
+
+        cond do
+          key && MapSet.member?(keys, key) ->
+            [{key, [child]} | chunks]
+
+          chunks == [] ->
+            chunks
+
+          true ->
+            [{current_key, children} | rest] = chunks
+            [{current_key, [child | children]} | rest]
+        end
+      end)
+      |> Enum.reverse()
+      |> Enum.map(fn {key, children} -> {key, Enum.reverse(children)} end)
+
+    found = chunks |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    expected = Enum.map(titles, &elem(&1, 0))
+
+    if MapSet.equal?(MapSet.new(found), MapSet.new(expected)) and
+         length(found) == length(expected) do
+      {:ok, Map.new(chunks)}
+    else
+      :error
+    end
+  end
+
+  defp child_title_key(child) do
+    case recipe_heading(child) do
+      {key, _title} -> key
+      nil -> nil
+    end
+  end
+
+  defp build_split_extract(title, ingredient_children, instruction_children, base) do
+    metadata = recipe_metadata(ingredient_children)
+    {_title_child, ingredient_rest} = List.pop_at(ingredient_children, 0)
+    {_title_child, instruction_rest} = List.pop_at(instruction_children, 0)
+
+    ingredient_lines =
+      ingredient_rest
+      |> Enum.reject(&metadata_heading_child?/1)
+      |> walk_ingredient_children()
+
+    instruction_text =
+      instruction_rest
+      |> Enum.reject(&metadata_heading_child?/1)
+      |> walk_instruction_children()
+
+    %{
+      title: title,
+      description: nil,
+      ingredients: ingredient_lines,
+      instructions: instruction_text,
+      servings: metadata.servings || base.servings,
+      image_url: base.image_url,
+      times: %{
+        prep: metadata.prep || base.times.prep,
+        cook: metadata.cook || base.times.cook,
+        total: metadata.total || base.times.total
+      }
+    }
+  end
+
+  defp recipe_metadata(children) do
+    Enum.reduce(
+      children,
+      %{prep: nil, cook: nil, total: nil, servings: nil},
+      fn child, metadata ->
+        case heading_text(child) do
+          nil -> metadata
+          text -> merge_metadata(metadata, text)
+        end
+      end
+    )
+  end
+
+  defp merge_metadata(metadata, text) do
+    cond do
+      match = Regex.run(~r/^prep\s+time\s*[:\-]\s*(.+)$/i, String.trim(text)) ->
+        [_, value] = match
+        %{metadata | prep: String.trim(value)}
+
+      match = Regex.run(~r/^cook\s+time\s*[:\-]\s*(.+)$/i, String.trim(text)) ->
+        [_, value] = match
+        %{metadata | cook: String.trim(value)}
+
+      match = Regex.run(~r/^total\s+time\s*[:\-]\s*(.+)$/i, String.trim(text)) ->
+        [_, value] = match
+        %{metadata | total: String.trim(value)}
+
+      match = Regex.run(~r/^(?:serves|servings|yield)\s*[:\-]\s*(.+)$/i, String.trim(text)) ->
+        [_, value] = match
+        [digits | _] = Regex.run(~r/\d+/, value) || [nil]
+        %{metadata | servings: parse_integer(digits)}
+
+      true ->
+        metadata
+    end
+  end
+
+  defp parse_integer(nil), do: nil
+
+  defp parse_integer(digits) do
+    case Integer.parse(digits) do
+      {value, _} when value > 0 -> value
+      _ -> nil
+    end
+  end
+
+  defp metadata_heading_child?(child) do
+    case heading_text(child) do
+      nil -> false
+      text -> metadata_heading?(String.trim(text))
+    end
   end
 
   defp servings(document) do

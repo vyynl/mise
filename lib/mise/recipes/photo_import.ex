@@ -2,7 +2,12 @@ defmodule Mise.Recipes.PhotoImport do
   @moduledoc """
   Cookbook-photo import behind a pluggable vision adapter.
 
-  A photo is untrusted input and the adapter's JSON is model output, so every
+  One recipe may span several photos (facing pages, ingredients on one page and
+  method on the next). The import page accepts a camera photo, camera-roll
+  selection on mobile, or files on a computer, up to five images per recipe.
+  The adapter receives all images in one request and returns one recipe.
+
+  Photos are untrusted input and the adapter's JSON is model output, so every
   field passes the same allowlisted schema and nutrition filter as other model
   calls. This module writes nothing: it returns text attributes that
   `Mise.Recipes.Importer.from_text/1` turns into the normal import proposal, and
@@ -21,6 +26,7 @@ defmodule Mise.Recipes.PhotoImport do
   alias Mise.Nutrition
 
   @content_types ~w(image/jpeg image/png image/webp)
+  @max_images 5
 
   @fields [
     title: [type: :string, required: true],
@@ -43,30 +49,68 @@ defmodule Mise.Recipes.PhotoImport do
     :cuisine
   ]
 
+  @doc "Maximum photos accepted for one recipe import."
+  def max_images, do: @max_images
+
   @doc """
-  Reads a photo into import attributes.
+  Reads one photo into import attributes.
 
   `opts` accepts `:show_nutrition` (defaults to `false`, fail closed). Returns
   `{:ok, attrs}` or a bounded error.
+
+  Kept for single-image callers; `propose_many/2` accepts several pages.
   """
   def propose(image, content_type, opts \\ [])
 
   def propose(image, content_type, opts)
       when is_binary(image) and is_binary(content_type) and is_list(opts) do
+    propose_many([{image, content_type}], opts)
+  end
+
+  def propose(_image, _content_type, _opts), do: {:error, :invalid_image}
+
+  @doc """
+  Reads one or more photos belonging to the same recipe.
+
+  `images` is a list of `{image_binary, content_type}` tuples. Returns
+  `{:ok, attrs}` or a bounded error.
+  """
+  def propose_many(images, opts \\ [])
+
+  def propose_many(images, opts) when is_list(images) and is_list(opts) do
     show_nutrition = Keyword.get(opts, :show_nutrition, false)
 
-    with :ok <- validate_content_type(content_type),
-         {:ok, payload} <- adapter().complete(image, content_type, opts),
+    with :ok <- validate_images(images),
+         {:ok, payload} <- adapter().complete(images, opts),
          {:ok, attrs} <- validate(payload) do
       filter_nutrition(attrs, show_nutrition)
     end
   end
 
-  def propose(_image, _content_type, _opts), do: {:error, :invalid_image}
+  def propose_many(_images, _opts), do: {:error, :invalid_image}
 
-  defp validate_content_type(content_type) do
-    if content_type in @content_types, do: :ok, else: {:error, :unsupported_image_type}
+  defp validate_images([]), do: {:error, :no_images}
+
+  defp validate_images(images) when length(images) > @max_images,
+    do: {:error, :too_many_images}
+
+  defp validate_images(images) do
+    cond do
+      not Enum.all?(images, &valid_image?/1) ->
+        {:error, :invalid_image}
+
+      not Enum.all?(images, fn {_image, content_type} -> content_type in @content_types end) ->
+        {:error, :unsupported_image_type}
+
+      true ->
+        :ok
+    end
   end
+
+  defp valid_image?({image, content_type}) when is_binary(image) and is_binary(content_type),
+    do: byte_size(image) > 0
+
+  defp valid_image?(_other), do: false
 
   defp validate(payload) do
     case Schema.validate(@fields, payload) do

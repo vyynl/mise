@@ -70,6 +70,13 @@ defmodule MiseWeb.Router do
     post "/auth/passkey/login", PasskeyLoginController, :login
   end
 
+  scope "/", MiseWeb do
+    pipe_through [:browser, :public_surface]
+
+    live "/", HomeLive, :home
+    live "/recipes", RecipesLive, :index
+  end
+
   scope "/", MiseWeb.Public do
     pipe_through [:browser, :public_surface]
 
@@ -80,13 +87,15 @@ defmodule MiseWeb.Router do
   scope "/", MiseWeb do
     pipe_through [:browser, :require_authenticated]
 
-    live "/", HomeLive, :home
     live "/settings/security", SecurityLive, :show
+    live "/pantry", IngredientsLive, :index
+    live "/pantry/scan", BarcodeLive, :scan
     live "/ingredients", IngredientsLive, :index
     live "/ingredients/scan", BarcodeLive, :scan
-    live "/recipes", RecipesLive, :index
     live "/recipes/import", RecipeImportLive, :import
     live "/recipes/new", RecipeLive, :new
+    live "/recipes/:id/cook", RecipeCookLive, :show
+    live "/recipes/:id/edit", RecipeLive, :edit
     live "/recipes/:id", RecipeLive, :show
     live "/plans", PlansLive, :index
     live "/plans/:week_start", PlanLive, :show

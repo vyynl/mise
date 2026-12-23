@@ -2,16 +2,15 @@ defmodule MiseWeb.Public.RecipeHTML do
   @moduledoc "Public recipe page and 404."
   use MiseWeb, :html
 
-  alias Mise.Recipes.Recipe
-  alias Mise.Recipes.RecipeIngredient
+  alias Mise.Recipes.{Instructions, Recipe, RecipeIngredient}
 
   def show(assigns) do
     ~H"""
-    <Layouts.public flash={%{}} current_user={assigns[:current_user]}>
-      <article class="page-reading space-y-8">
+    <Layouts.public flash={%{}} current_user={assigns[:current_user]} wide>
+      <article class="w-full space-y-8">
         <header class="space-y-2">
           <p class="text-xs uppercase tracking-wide opacity-60">
-            <.link navigate={~p"/browse"} class="link link-hover">Browse recipes</.link>
+            <.link navigate={~p"/recipes"} class="link link-hover">Browse recipes</.link>
             <span :if={@recipe.cuisine}> · {@recipe.cuisine}</span>
           </p>
           <h1 class="display-xl">{@recipe.title}</h1>
@@ -35,54 +34,108 @@ defmodule MiseWeb.Public.RecipeHTML do
           class="w-full rounded-box object-cover"
         />
 
-        <section class="space-y-2">
+        <p
+          :if={@recipe.notes}
+          class="border-l-4 border-l-primary/60 pl-4 leading-relaxed opacity-80"
+        >
+          {@recipe.notes}
+        </p>
+
+        <details
+          :if={length(@sections) > 1 and @ingredient_summary != []}
+          id="total-ingredients"
+          class="rounded-box border border-base-300"
+        >
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3">
+            <span class="text-lg font-semibold">All ingredients</span>
+            <span class="text-xs opacity-60">{length(@ingredient_summary)} items</span>
+          </summary>
+          <ul class="list-disc space-y-1 border-t border-base-300 px-6 py-3">
+            <li :for={line <- @ingredient_summary}>
+              {line.text}
+              <span :if={line.notes} class="text-sm opacity-60"> ({line.notes})</span>
+            </li>
+          </ul>
+        </details>
+
+        <div :if={@sections != []} class="space-y-6">
+          <section
+            :for={{section, section_index} <- Enum.with_index(@sections, 1)}
+            class="overflow-hidden rounded-box border border-base-300"
+          >
+            <div class="flex items-center gap-3 border-b border-base-300 bg-base-200/50 px-4 py-3">
+              <span class="grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 font-display text-sm font-semibold text-primary">
+                {section_index}
+              </span>
+              <h2 class="text-xl font-semibold">{section.title || "Method"}</h2>
+            </div>
+
+            <div class={[
+              "grid gap-5 p-4",
+              (section.ingredients != [] and section.steps != []) &&
+                "lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
+            ]}>
+              <div :if={section.ingredients != []} class="space-y-2">
+                <h3 class="text-sm font-semibold uppercase tracking-wide opacity-70">
+                  Ingredients
+                  <span class="text-xs font-normal normal-case opacity-60">
+                    ({length(section.ingredients)} lines)
+                  </span>
+                </h3>
+                <ul class={[
+                  "grid gap-x-6 gap-y-2 rounded-field bg-base-200/50 p-4 text-sm",
+                  section.steps == [] && "sm:grid-cols-2 xl:grid-cols-3"
+                ]}>
+                  <li :for={ingredient <- section.ingredients} class="flex gap-2">
+                    <span class="mt-2 size-1.5 shrink-0 rounded-full bg-primary/70" aria-hidden="true"></span>
+                    <span>{RecipeIngredient.display(ingredient)}</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div :if={section.steps != []} class="space-y-3">
+                <h3
+                  :if={section.ingredients != []}
+                  class="text-sm font-semibold uppercase tracking-wide opacity-70"
+                >
+                  Method
+                </h3>
+                <div
+                  :for={{step, index} <- Enum.with_index(section.steps, 1)}
+                  class="flex items-start gap-3"
+                >
+                  <span
+                    :if={Instructions.numbering?(section) and step.numbered}
+                    class="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-primary"
+                  >{index}.</span>
+                  <p class="min-w-0 flex-1 leading-relaxed">{step.text}</p>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section :if={@sections == []} class="space-y-2">
           <h2 class="text-xl font-semibold">Ingredients</h2>
-          <div :for={{group, lines} <- grouped(@ingredients)} class="space-y-1">
-            <h3 :if={group} class="text-sm font-semibold uppercase tracking-wide opacity-60">
-              {group}
-            </h3>
-            <ul class="list-disc space-y-1 pl-6">
-              <li :for={ingredient <- lines}>
-                {RecipeIngredient.display(ingredient)}
-                <span :if={ingredient.notes} class="text-sm opacity-60">
-                  ({ingredient.notes})
-                </span>
-              </li>
-            </ul>
-          </div>
-          <p :if={@ingredients == []} class="text-sm opacity-70">No ingredient lines recorded.</p>
-
-          <div :if={@components != []} class="pt-2">
-            <h3 class="text-sm font-semibold uppercase tracking-wide opacity-60">
-              Made of
-            </h3>
-            <ul class="list-disc space-y-1 pl-6">
-              <li :for={component <- @components}>
-                <.link href={~p"/r/#{component.recipe.slug}"} class="link link-hover">
-                  {component.recipe.title}
-                </.link>
-              </li>
-            </ul>
-          </div>
-
-          <div :if={@recommendations != []} class="pt-2">
-            <h3 class="text-sm font-semibold uppercase tracking-wide opacity-60">
-              Serve with
-            </h3>
-            <ul class="list-disc space-y-1 pl-6">
-              <li :for={recommendation <- @recommendations}>{target(recommendation)}</li>
-            </ul>
-          </div>
+          <p class="text-sm opacity-70">No ingredient lines recorded.</p>
         </section>
 
-        <section class="space-y-3">
-          <h2 class="text-xl font-semibold">Instructions</h2>
-          <p :for={step <- steps(@recipe.instructions)} class="whitespace-pre-line leading-relaxed">
-            {step}
-          </p>
-          <p :if={steps(@recipe.instructions) == []} class="text-sm opacity-70">
-            No instructions recorded.
-          </p>
+        <section :if={@components != []} class="space-y-2">
+          <h2 class="text-xl font-semibold">Made of</h2>
+          <ul class="list-disc space-y-1 pl-6">
+            <li :for={component <- @components}>
+              <.link href={~p"/r/#{component.recipe.slug}"} class="link link-hover">
+                {component.recipe.title}
+              </.link>
+            </li>
+          </ul>
+        </section>
+
+        <section :if={@recommendations != []} class="space-y-2">
+          <h2 class="text-xl font-semibold">Serve with</h2>
+          <ul class="list-disc space-y-1 pl-6">
+            <li :for={recommendation <- @recommendations}>{target(recommendation)}</li>
+          </ul>
         </section>
 
         <script type="application/ld+json">
@@ -119,14 +172,6 @@ defmodule MiseWeb.Public.RecipeHTML do
   end
 
   defp role(recipe), do: recipe.role |> Atom.to_string() |> String.replace("_", " ")
-
-  defp steps(nil), do: []
-
-  defp steps(text) do
-    text |> String.split(~r/\n\s*\n/, trim: true) |> Enum.map(&String.trim/1)
-  end
-
-  defp grouped(lines), do: RecipeIngredient.grouped(lines)
 
   defp target(%{target: %Mise.Recipes.Recipe{} = recipe}) do
     assigns = %{recipe: recipe}

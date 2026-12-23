@@ -26,7 +26,7 @@ defmodule Mise.Recipes.IngredientParser do
   @descriptors ~w(chopped minced grated sliced diced crushed beaten peeled trimmed
                   roughly finely thinly thick optional fresh dried ground large small
                   medium whole)
-  @leading_noise ~w(about approximately around)
+  @leading_noise ~w(about approximately around or and plus)
   @note_starters ~w(to taste optional for serving for frying for garnish for dusting
                    preferably or and plus)
 
@@ -34,6 +34,7 @@ defmodule Mise.Recipes.IngredientParser do
   Parses a raw line into a structured map. Never raises.
   """
   def parse(raw) when is_binary(raw) do
+    raw = raw |> String.replace(~r/[\r\n]+/u, " ") |> String.trim()
     text = normalize_line(raw)
 
     if group_heading?(text) do
@@ -69,7 +70,8 @@ defmodule Mise.Recipes.IngredientParser do
     {measurements, note_parens, explicit_grams} = classify_parens(parens)
     parsed = parse_measurement_expression(main)
     {name, descriptor_notes} = clean_name(parsed.rest)
-    notes = build_notes(note_parens ++ comma_notes ++ descriptor_notes)
+    descriptor_note = Enum.join(descriptor_notes, " ")
+    notes = build_notes([descriptor_note | comma_notes ++ note_parens])
 
     %{
       raw: String.trim(raw),
@@ -103,7 +105,7 @@ defmodule Mise.Recipes.IngredientParser do
   end
 
   defp group_heading?(text) do
-    String.ends_with?(text, ":") and not String.contains?(text, ~r/\d/)
+    String.ends_with?(text, ":") and not Regex.match?(~r/\d/, text)
   end
 
   defp extract_parentheticals(text), do: extract_parentheticals(text, [])
@@ -486,7 +488,7 @@ defmodule Mise.Recipes.IngredientParser do
       lowered in @descriptors ->
         take_descriptors(rest, acc ++ [lowered])
 
-      lowered in @leading_noise and acc == [] ->
+      lowered in @leading_noise ->
         take_descriptors(rest, acc)
 
       true ->

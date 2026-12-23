@@ -1,7 +1,8 @@
 defmodule MiseWeb.RecipeLive do
   @moduledoc """
-  A dedicated signed-in recipe page: create (`/recipes/new`), detail
-  (`/recipes/:id`), edit in a drawer, and delete behind a confirmation.
+  Signed-in recipe surfaces: preview (`/recipes/:id`), inline section editor
+  (`/recipes/:id/edit`), create (`/recipes/new`), and delete behind a
+  confirmation. Cook mode lives at `/recipes/:id/cook`.
 
   Meal tags are four explicit checkboxes, separate from the culinary `role`.
   They decide planner eligibility; the form always sends a value for each tag,
@@ -11,8 +12,20 @@ defmodule MiseWeb.RecipeLive do
 
   use MiseWeb, :live_view
 
+  alias Mise.Ingredients.Matcher
   alias Mise.Recipes
-  alias Mise.Recipes.{Recipe, RecipeIngredient}
+
+  alias Mise.Recipes.{
+    Importer,
+    IngredientParser,
+    IngredientSummary,
+    Instructions,
+    Measurement,
+    Recipe,
+    RecipeIngredient
+  }
+
+  alias Mise.{ShoppingList, Week, WeekPlans}
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
@@ -24,12 +37,18 @@ defmodule MiseWeb.RecipeLive do
       socket
       |> assign(:recipe, nil)
       |> assign(:ingredients, [])
+      |> assign(:ingredient_summary, [])
+      |> assign(:sections, [])
+      |> assign(:edit_sections, [blank_section()])
+      |> assign(:raw_baseline, %{raw_ingredients: "", instructions: ""})
       |> assign(:form, new_form())
       |> assign(:errors, [])
       |> assign(:tags_source_role, :entree)
       |> assign(:tags_touched, false)
-      |> assign(:drawer_open, false)
-      |> assign(:form_version, 0)
+      |> assign(:plan_add_open, false)
+      |> assign(:plan_form, %{date: "", slot_type: "dinner"})
+      |> assign(:plan_errors, [])
+      |> assign(:plan_add_nonce, 0)
       |> assign(:page_title, "New recipe")
       |> assign(:active, :recipes)
 
@@ -40,31 +59,50 @@ defmodule MiseWeb.RecipeLive do
   def handle_params(params, _uri, socket) do
     case socket.assigns.live_action do
       :new ->
-        {:noreply, socket}
+        form = new_form()
 
-      :show ->
+        {:noreply,
+         socket
+         |> assign(:edit_sections, [blank_section()])
+         |> assign(:raw_baseline, %{
+           raw_ingredients: form.raw_ingredients,
+           instructions: form.instructions
+         })}
+
+      action when action in [:show, :edit] ->
         if connected?(socket) do
-          load_recipe(socket, params["id"])
+          load_recipe(socket, params["id"], action)
         else
           {:noreply, socket}
         end
     end
   end
 
-  defp load_recipe(socket, id) do
+  defp load_recipe(socket, id, action) do
     with {:ok, integer} <- parse_id(id),
          %Recipe{} = recipe <- Recipes.get_recipe(integer) do
       recipe = Recipes.preload_recipe(recipe)
+      ingredients = Recipes.core_ingredients(recipe)
+      sections = Instructions.sections(recipe.instructions, ingredients)
+      form = form_from_recipe(recipe)
 
       {:noreply,
        socket
        |> assign(:recipe, recipe)
-       |> assign(:ingredients, Recipes.core_ingredients(recipe))
-       |> assign(:form, form_from_recipe(recipe))
+       |> assign(:ingredients, ingredients)
+       |> assign(:ingredient_summary, IngredientSummary.summarize(ingredients))
+       |> assign(:sections, sections)
+       |> assign(:edit_sections, editor_sections_from_recipe(sections))
+       |> assign(:raw_baseline, %{
+         raw_ingredients: form.raw_ingredients,
+         instructions: form.instructions
+       })
+       |> assign(:form, form)
        |> assign(:errors, [])
+       |> assign(:plan_add_open, false)
        |> assign(:tags_source_role, recipe.role)
        |> assign(:tags_touched, true)
-       |> assign(:page_title, recipe.title)}
+       |> assign(:page_title, if(action == :edit, do: "Edit #{recipe.title}", else: recipe.title))}
     else
       _ ->
         {:noreply,
@@ -78,23 +116,85 @@ defmodule MiseWeb.RecipeLive do
   def handle_event("form_changed", %{"recipe" => params}, socket) do
     form = merge_form(socket, params)
     touched = not tags_match_defaults?(form, form[:tags_source_role])
+    sections = sections_from_params(params["sections"], socket.assigns.edit_sections)
 
     {:noreply,
      socket
      |> assign(:form, form)
-     |> assign(:tags_touched, touched)
-     |> assign(:form_version, socket.assigns.form_version + 1)}
+     |> assign(:edit_sections, sections)
+     |> assign(:tags_touched, touched)}
   end
 
-  def handle_event("open_editor", _params, socket) do
-    {:noreply,
-     socket
-     |> assign(:drawer_open, true)
-     |> assign(:form_version, socket.assigns.form_version + 1)}
+  def handle_event("add_section", _params, socket) do
+    authorize_state(socket, fn socket ->
+      assign(socket, :edit_sections, socket.assigns.edit_sections ++ [blank_section()])
+    end)
   end
 
-  def handle_event("close_editor", _params, socket) do
-    {:noreply, assign(socket, :drawer_open, false)}
+  def handle_event("remove_section", %{"index" => index}, socket) do
+    authorize_state(socket, fn socket ->
+      sections = remove_section_at(socket.assigns.edit_sections, parse_index(index))
+      assign(socket, :edit_sections, sections)
+    end)
+  end
+
+  def handle_event("add_ingredient", %{"section" => section}, socket) do
+    authorize_state(socket, fn socket ->
+      sections =
+        update_section(socket.assigns.edit_sections, parse_index(section), fn section ->
+          %{section | ingredients: section.ingredients ++ [blank_ingredient_row()]}
+        end)
+
+      assign(socket, :edit_sections, sections)
+    end)
+  end
+
+  def handle_event("remove_ingredient", %{"section" => section, "index" => index}, socket) do
+    authorize_state(socket, fn socket ->
+      sections =
+        update_section(socket.assigns.edit_sections, parse_index(section), fn section ->
+          %{section | ingredients: remove_ingredient_at(section.ingredients, parse_index(index))}
+        end)
+
+      assign(socket, :edit_sections, sections)
+    end)
+  end
+
+  def handle_event("open_plan_add", _params, socket) do
+    case socket.assigns.recipe do
+      %Recipe{} = recipe ->
+        {:noreply,
+         socket
+         |> assign(:plan_add_open, true)
+         |> assign(:plan_form, default_plan_form(recipe))
+         |> assign(:plan_errors, [])
+         |> assign(:plan_add_nonce, socket.assigns.plan_add_nonce + 1)}
+
+      _other ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_plan_add", _params, socket) do
+    {:noreply, assign(socket, :plan_add_open, false)}
+  end
+
+  def handle_event("plan_form_changed", %{"plan" => params}, socket) do
+    {:noreply, assign(socket, :plan_form, merge_plan_form(socket.assigns.plan_form, params))}
+  end
+
+  def handle_event("add_to_plan", %{"plan" => params}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> add_to_plan(socket, user, params)
+      {:error, _} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  def handle_event("add_to_shopping_list", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> add_to_shopping_list(socket, user)
+      {:error, _} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
   end
 
   def handle_event("save", %{"recipe" => params}, socket) do
@@ -122,21 +222,68 @@ defmodule MiseWeb.RecipeLive do
     end
   end
 
+  defp remove_section_at(sections, position) do
+    sections =
+      if is_integer(position) and position >= 0 and position < length(sections) do
+        List.delete_at(sections, position)
+      else
+        sections
+      end
+
+    if sections == [], do: [blank_section()], else: sections
+  end
+
+  defp remove_ingredient_at(rows, position) do
+    if is_integer(position) and position >= 0 and position < length(rows) do
+      List.delete_at(rows, position)
+    else
+      rows
+    end
+  end
+
+  defp update_section(sections, position, fun) do
+    if is_integer(position) and position >= 0 and position < length(sections) do
+      List.update_at(sections, position, fun)
+    else
+      sections
+    end
+  end
+
+  defp authorize_state(socket, fun) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} -> {:noreply, fun.(socket)}
+      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user} active={@active}>
       <%= cond do %>
-        <% @recipe -> %>
-          <.recipe_detail
+        <% @recipe && @live_action == :edit -> %>
+          <.recipe_edit_page
             recipe={@recipe}
-            ingredients={@ingredients}
             form={@form}
             errors={@errors}
-            drawer_open={@drawer_open}
-            form_version={@form_version}
+            sections={@edit_sections}
+            plan_add_open={@plan_add_open}
+            plan_form={@plan_form}
+            plan_errors={@plan_errors}
+            plan_add_nonce={@plan_add_nonce}
           />
-        <% @live_action == :show -> %>
+        <% @recipe -> %>
+          <.recipe_preview
+            recipe={@recipe}
+            ingredients={@ingredients}
+            ingredient_summary={@ingredient_summary}
+            sections={@sections}
+            plan_add_open={@plan_add_open}
+            plan_form={@plan_form}
+            plan_errors={@plan_errors}
+            plan_add_nonce={@plan_add_nonce}
+          />
+        <% @live_action in [:show, :edit] -> %>
           <div class="space-y-3" aria-busy="true" aria-live="polite">
             <p class="sr-only">Loading recipe…</p>
             <div class="skeleton-line w-1/3"></div>
@@ -147,6 +294,7 @@ defmodule MiseWeb.RecipeLive do
             recipe={nil}
             form={@form}
             errors={@errors}
+            sections={@edit_sections}
             tags_touched={@tags_touched}
             title="New recipe"
           />
@@ -156,17 +304,19 @@ defmodule MiseWeb.RecipeLive do
   end
 
   # ---------------------------------------------------------------------------
-  # Detail
+  # Preview
   # ---------------------------------------------------------------------------
 
   attr :recipe, :any, required: true
   attr :ingredients, :list, required: true
-  attr :form, :map, required: true
-  attr :errors, :list, required: true
-  attr :drawer_open, :boolean, required: true
-  attr :form_version, :integer, required: true
+  attr :ingredient_summary, :list, required: true
+  attr :sections, :list, required: true
+  attr :plan_add_open, :boolean, required: true
+  attr :plan_form, :map, required: true
+  attr :plan_errors, :list, required: true
+  attr :plan_add_nonce, :integer, required: true
 
-  defp recipe_detail(assigns) do
+  defp recipe_preview(assigns) do
     ~H"""
     <.page_header>
       <span class="flex flex-wrap items-center gap-2">
@@ -178,21 +328,25 @@ defmodule MiseWeb.RecipeLive do
         <span :if={@recipe.cuisine}> · {@recipe.cuisine}</span>
       </:subtitle>
       <:meta>
-        <.badge :for={tag <- meal_tags(@recipe)} tone={:primary}>{meal_tag_label(tag)}</.badge>
+        <.badge
+          :for={tag <- meal_tags(@recipe)}
+          tone={:none}
+          class={["border", meal_tag_class(tag)]}
+        >
+          {meal_tag_label(tag)}
+        </.badge>
         <.badge :if={meal_tags(@recipe) == []} tone={:warning}>
           not eligible for planning
         </.badge>
       </:meta>
       <:actions>
         <.link navigate={~p"/recipes"} class="btn btn-ghost btn-sm">All recipes</.link>
-        <button
-          type="button"
-          class="btn btn-outline btn-sm"
-          phx-click={JS.push("open_editor") |> open_drawer("recipe-edit")}
-          aria-controls="recipe-edit"
-        >
-          Edit
-        </button>
+        <.link navigate={~p"/recipes/#{@recipe.id}/cook"} class="btn btn-primary btn-sm">
+          <.icon name="hero-play" class="size-4" /> Cook
+        </.link>
+        <.link navigate={~p"/recipes/#{@recipe.id}/edit"} class="btn btn-outline btn-sm">
+          <.icon name="hero-pencil-square" class="size-4" /> Edit
+        </.link>
         <.link
           :if={@recipe.public}
           href={~p"/r/#{@recipe.slug}"}
@@ -210,42 +364,97 @@ defmodule MiseWeb.RecipeLive do
           <img src={@recipe.image_url} alt={@recipe.title} class="max-h-96 w-full object-cover" />
         </section>
 
-        <.section_card title="Ingredients" subtitle={"#{length(@ingredients)} lines"}>
-          <div :if={@ingredients != []} class="space-y-4">
-            <div :for={{group, lines} <- grouped_ingredients(@ingredients)} class="space-y-1">
-              <h3 :if={group} class="eyebrow">{group}</h3>
-              <ul class="divide-y divide-base-200">
-                <li
-                  :for={line <- lines}
-                  class="flex flex-wrap items-baseline justify-between gap-2 py-2"
-                >
-                  <span>{RecipeIngredient.display(line)}</span>
-                  <span :if={line.notes} class="text-xs muted">{line.notes}</span>
-                  <span :if={line.grams} class="shrink-0 text-xs muted">
-                    {format_grams(line.grams)}
-                  </span>
-                </li>
-              </ul>
+        <section
+          :if={@recipe.notes}
+          class="index-card border-l-4 border-l-primary/60 p-4 sm:p-5"
+          aria-labelledby="recipe-description-heading"
+        >
+          <h2 id="recipe-description-heading" class="eyebrow mb-2">Description</h2>
+          <p class="whitespace-pre-line leading-relaxed">{@recipe.notes}</p>
+        </section>
+
+        <details
+          :if={length(@sections) > 1 and @ingredient_summary != []}
+          id="total-ingredients"
+          class="index-card overflow-hidden"
+        >
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 sm:px-5">
+            <span class="font-display text-lg font-semibold">All ingredients</span>
+            <span class="text-xs muted">
+              {length(@ingredient_summary)} {if length(@ingredient_summary) == 1,
+                do: "item",
+                else: "items"}
+            </span>
+          </summary>
+          <ul class="divide-y divide-base-200 border-t border-base-200 px-4 sm:px-5">
+            <li :for={line <- @ingredient_summary} class="py-2">
+              <span>{line.text}</span>
+              <span :if={line.notes} class="text-sm muted"> ({line.notes})</span>
+            </li>
+          </ul>
+        </details>
+
+        <div :if={@sections != []} class="space-y-4">
+          <section
+            :for={{section, section_index} <- Enum.with_index(@sections, 1)}
+            class="index-card overflow-hidden"
+          >
+            <div class="flex items-center gap-3 border-b border-base-200 bg-base-200/40 px-4 py-3 sm:px-5">
+              <span class="grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 font-display text-sm font-semibold text-primary">
+                {section_index}
+              </span>
+              <h2 class="font-display text-xl font-semibold">
+                {section.title || "Method"}
+              </h2>
             </div>
-          </div>
-          <.empty_state :if={@ingredients == []} icon="hero-list-bullet" title="No ingredients yet">
+
+            <div class="space-y-5 p-4 sm:p-5">
+              <div :if={section.ingredients != []} class="space-y-2">
+                <h3 class="text-sm font-semibold uppercase tracking-wide text-base-content/70">
+                  Ingredients
+                  <span class="ml-1 text-xs font-normal normal-case muted">
+                    {length(section.ingredients)} {if length(section.ingredients) == 1,
+                      do: "line",
+                      else: "lines"}
+                  </span>
+                </h3>
+                <ul class="grid gap-x-6 gap-y-2 rounded-field bg-base-200/50 p-4 text-sm sm:grid-cols-2">
+                  <li :for={line <- section.ingredients} class="flex gap-2">
+                    <span class="mt-2 size-1.5 shrink-0 rounded-full bg-primary/70" aria-hidden="true"></span>
+                    <span>{RecipeIngredient.display(line)}</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div :if={section.steps != []} class="space-y-3">
+                <h3
+                  :if={section.ingredients != []}
+                  class="text-sm font-semibold uppercase tracking-wide text-base-content/70"
+                >
+                  Method
+                </h3>
+                <div
+                  :for={{step, index} <- Enum.with_index(section.steps, 1)}
+                  class="flex items-start gap-3"
+                >
+                  <span
+                    :if={Instructions.numbering?(section) and step.numbered}
+                    class="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-primary/10 font-display text-sm font-semibold text-primary"
+                  >{index}.</span>
+                  <p class="min-w-0 flex-1 leading-relaxed">{step.text}</p>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div :if={@sections == []} class="index-card space-y-4 p-4 sm:p-5">
+          <p class="text-sm muted">Ingredients · {length(@ingredients)} lines</p>
+          <.empty_state icon="hero-list-bullet" title="No ingredients yet">
             Edit the recipe to add one line per ingredient.
           </.empty_state>
-        </.section_card>
-
-        <.section_card title="Instructions">
-          <div :if={steps(@recipe.instructions) != []} class="space-y-3">
-            <p
-              :for={{step, index} <- Enum.with_index(steps(@recipe.instructions), 1)}
-              class="whitespace-pre-line leading-relaxed"
-            >
-              <span class="mr-2 font-display text-lg font-semibold text-primary">{index}.</span>{step}
-            </p>
-          </div>
-          <p :if={steps(@recipe.instructions) == []} class="text-sm muted">
-            No instructions recorded yet.
-          </p>
-        </.section_card>
+          <p class="text-sm muted">No instructions recorded yet.</p>
+        </div>
       </div>
 
       <aside class="space-y-4">
@@ -288,6 +497,23 @@ defmodule MiseWeb.RecipeLive do
               </dd>
             </div>
           </dl>
+          <div class="mt-4 grid gap-2 border-t border-base-200 pt-4">
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              phx-click={JS.push("open_plan_add") |> open_drawer("recipe-plan-add")}
+              aria-controls="recipe-plan-add"
+            >
+              Add to meal plan
+            </button>
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              phx-click="add_to_shopping_list"
+            >
+              Add to shopping list
+            </button>
+          </div>
         </.section_card>
 
         <.section_card title="Danger zone">
@@ -304,29 +530,127 @@ defmodule MiseWeb.RecipeLive do
       </aside>
     </div>
 
-    <.drawer id="recipe-edit" title="Edit recipe">
+    <.plan_add_drawer
+      recipe={@recipe}
+      plan_add_open={@plan_add_open}
+      plan_form={@plan_form}
+      plan_errors={@plan_errors}
+      plan_add_nonce={@plan_add_nonce}
+    />
+    """
+  end
+
+  # ---------------------------------------------------------------------------
+  # Edit page
+  # ---------------------------------------------------------------------------
+
+  attr :recipe, :any, required: true
+  attr :form, :map, required: true
+  attr :errors, :list, required: true
+  attr :sections, :list, required: true
+  attr :plan_add_open, :boolean, required: true
+  attr :plan_form, :map, required: true
+  attr :plan_errors, :list, required: true
+  attr :plan_add_nonce, :integer, required: true
+
+  defp recipe_edit_page(assigns) do
+    ~H"""
+    <.page_header>
+      <span class="flex flex-wrap items-center gap-2">
+        Edit {@recipe.title}
+        <.badge :if={@recipe.public} tone={:success}>public</.badge>
+      </span>
+      <:subtitle>
+        Update the recipe, arrange sections, and save when ready.
+      </:subtitle>
+      <:actions>
+        <.link navigate={~p"/recipes/#{@recipe.id}"} class="btn btn-ghost btn-sm">
+          Back to recipe
+        </.link>
+        <.link navigate={~p"/recipes/#{@recipe.id}/cook"} class="btn btn-primary btn-sm">
+          <.icon name="hero-play" class="size-4" /> Cook
+        </.link>
+      </:actions>
+    </.page_header>
+
+    <div class="mx-auto mt-6 max-w-4xl">
+      <.section_card>
+        <.recipe_form_body
+          recipe={@recipe}
+          form={@form}
+          errors={@errors}
+          sections={@sections}
+          tags_touched={true}
+        />
+      </.section_card>
+    </div>
+    """
+  end
+
+  attr :recipe, :any, required: true
+  attr :plan_add_open, :boolean, required: true
+  attr :plan_form, :map, required: true
+  attr :plan_errors, :list, required: true
+  attr :plan_add_nonce, :integer, required: true
+
+  defp plan_add_drawer(assigns) do
+    ~H"""
+    <.drawer id="recipe-plan-add" title="Add to meal plan">
       <div
-        :if={@drawer_open}
-        id={"recipe-editor-open-#{@form_version}"}
-        phx-mounted={open_drawer("recipe-edit")}
+        :if={@plan_add_open}
+        id={"recipe-plan-add-open-#{@plan_add_nonce}"}
+        phx-mounted={open_drawer("recipe-plan-add")}
       >
       </div>
-      <.recipe_form_body
-        recipe={@recipe}
-        form={@form}
-        errors={@errors}
-        tags_touched={true}
-      />
+      <form
+        id="recipe-plan-form"
+        phx-change="plan_form_changed"
+        phx-submit="add_to_plan"
+        class="space-y-3"
+      >
+        <p class="text-sm muted">{@recipe.title}</p>
+        <p :for={message <- @plan_errors} class="rounded-field bg-error/10 p-2 text-sm text-error">
+          {message}
+        </p>
+        <.field for="recipe-plan-slot" label="Meal">
+          <select id="recipe-plan-slot" name="plan[slot_type]" class="select select-bordered w-full">
+            <option
+              :for={slot_type <- Week.slot_types()}
+              value={slot_type}
+              selected={@plan_form.slot_type == Atom.to_string(slot_type)}
+            >
+              {Week.slot_label(slot_type)}
+            </option>
+          </select>
+        </.field>
+        <.field
+          for="recipe-plan-date"
+          label="Date"
+          hint="Today or later. An existing meal that day is replaced; a new slot is locked against planner changes."
+        >
+          <input
+            id="recipe-plan-date"
+            type="date"
+            name="plan[date]"
+            value={@plan_form.date}
+            min={Date.to_iso8601(Date.utc_today())}
+            required
+            class="input input-bordered w-full"
+          />
+        </.field>
+      </form>
       <:footer>
         <div class="flex justify-end gap-2">
           <button
             type="button"
             class="btn btn-ghost btn-sm"
-            phx-click={JS.push("close_editor") |> close_drawer("recipe-edit")}
+            phx-click={JS.push("close_plan_add") |> close_drawer("recipe-plan-add")}
           >
             Cancel
           </button>
-          <button type="submit" form="recipe-form" class="btn btn-primary btn-sm">Save changes</button>
+          <button type="submit" form="recipe-plan-form" class="btn btn-primary btn-sm">
+            Add to plan
+          </button>
         </div>
       </:footer>
     </.drawer>
@@ -340,6 +664,7 @@ defmodule MiseWeb.RecipeLive do
   attr :recipe, :any, default: nil
   attr :form, :map, required: true
   attr :errors, :list, required: true
+  attr :sections, :list, required: true
   attr :tags_touched, :boolean, required: true
   attr :title, :string, required: true
 
@@ -362,6 +687,7 @@ defmodule MiseWeb.RecipeLive do
           recipe={@recipe}
           form={@form}
           errors={@errors}
+          sections={@sections}
           tags_touched={@tags_touched}
         />
       </.section_card>
@@ -372,6 +698,7 @@ defmodule MiseWeb.RecipeLive do
   attr :recipe, :any, default: nil
   attr :form, :map, required: true
   attr :errors, :list, required: true
+  attr :sections, :list, required: true
   attr :tags_touched, :boolean, required: true
 
   defp recipe_form_body(assigns) do
@@ -503,30 +830,280 @@ defmodule MiseWeb.RecipeLive do
       </fieldset>
 
       <fieldset class="space-y-3 border-t border-base-200 pt-5">
-        <legend class="eyebrow mb-2">Ingredients</legend>
-        <.field
-          for="recipe-ingredients"
-          label="One ingredient per line"
-          hint="Quantities in grams or common units parse best."
-        >
-          <textarea
-            id="recipe-ingredients"
-            name="recipe[raw_ingredients]"
-            rows="6"
-            class="textarea textarea-bordered w-full"
-          >{field(@form, :raw_ingredients)}</textarea>
-        </.field>
+        <legend class="eyebrow mb-2">
+          Sections
+          <span class="ml-1 text-xs font-normal normal-case muted">
+            {section_ingredient_count(@sections)} lines
+          </span>
+        </legend>
+        <p class="text-sm muted">
+          Each section has one title, its ingredient lines, and its steps. Add or remove
+          sections as needed; saving keeps ingredients and instructions grouped together.
+        </p>
+
+        <div class="space-y-4">
+          <section
+            :for={{section, index} <- Enum.with_index(@sections)}
+            id={"recipe-section-#{index}"}
+            class="space-y-3 rounded-box border border-base-300 p-3 sm:p-4"
+          >
+            <div class="flex items-start gap-2">
+              <div class="min-w-0 flex-1">
+                <.field for={"recipe-section-#{index}-title"} label="Section title">
+                  <input
+                    id={"recipe-section-#{index}-title"}
+                    type="text"
+                    name={"recipe[sections][#{index}][title]"}
+                    value={section.title}
+                    placeholder="Section title (optional)"
+                    class="input input-bordered w-full font-semibold"
+                  />
+                </.field>
+              </div>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm mt-6 text-error"
+                phx-click="remove_section"
+                phx-value-index={index}
+                aria-label={"Remove section #{index + 1}"}
+              >
+                <.icon name="hero-trash" class="size-4" /> Remove
+              </button>
+            </div>
+
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold">
+                  Ingredients
+                  <span class="ml-1 text-xs font-normal muted">
+                    {length(section.ingredients)} {if length(section.ingredients) == 1,
+                      do: "line",
+                      else: "lines"}
+                  </span>
+                </h3>
+                <button
+                  type="button"
+                  class="btn btn-outline btn-xs"
+                  phx-click="add_ingredient"
+                  phx-value-section={index}
+                >
+                  <.icon name="hero-plus" class="size-3.5" /> Add ingredient
+                </button>
+              </div>
+
+              <div :if={section.ingredients != []} class="overflow-x-auto">
+                <table class="table table-sm">
+                  <thead>
+                    <tr>
+                      <th scope="col">Quantity</th>
+                      <th scope="col">Measure</th>
+                      <th scope="col">Ingredient</th>
+                      <th scope="col">Notes</th>
+                      <th scope="col">Match</th>
+                      <th scope="col"><span class="sr-only">Remove</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr :for={{row, row_index} <- Enum.with_index(section.ingredients)}>
+                      <td class="min-w-20">
+                        <input
+                          type="text"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][quantity]"}
+                          value={decimal(row.quantity)}
+                          placeholder="—"
+                          class="input input-bordered input-xs w-full"
+                          aria-label={"Section #{index + 1} ingredient #{row_index + 1} quantity"}
+                        />
+                      </td>
+                      <td class="min-w-20">
+                        <input
+                          type="text"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][unit]"}
+                          value={row.unit}
+                          placeholder="each"
+                          class="input input-bordered input-xs w-full"
+                          aria-label={"Section #{index + 1} ingredient #{row_index + 1} measure"}
+                        />
+                      </td>
+                      <td class="min-w-36">
+                        <input
+                          type="text"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][name]"}
+                          value={row.name}
+                          class="input input-bordered input-xs w-full"
+                          aria-label={"Section #{index + 1} ingredient #{row_index + 1} name"}
+                        />
+                      </td>
+                      <td class="min-w-32">
+                        <input
+                          type="text"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][notes]"}
+                          value={row.notes}
+                          placeholder="—"
+                          class="input input-bordered input-xs w-full"
+                          aria-label={"Section #{index + 1} ingredient #{row_index + 1} notes"}
+                        />
+                      </td>
+                      <td class="min-w-48">
+                        <select
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][match_id]"}
+                          class="select select-bordered select-xs w-full"
+                          aria-label={"Section #{index + 1} ingredient #{row_index + 1} match"}
+                        >
+                          <option value="new" selected={is_nil(match_id(row))}>
+                            Create new ingredient
+                          </option>
+                          <option
+                            :for={candidate <- match_candidates(row)}
+                            value={candidate.ingredient_id}
+                            selected={match_id(row) == candidate.ingredient_id}
+                          >
+                            {candidate.name} · {percent(candidate.score)}
+                          </option>
+                        </select>
+                        <p class="mt-1 text-xs muted">{match_hint(row)}</p>
+                      </td>
+                      <td class="align-top">
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-xs text-error"
+                          phx-click="remove_ingredient"
+                          phx-value-section={index}
+                          phx-value-index={row_index}
+                          aria-label={"Remove section #{index + 1} ingredient #{row_index + 1}"}
+                          title="Remove ingredient"
+                        >
+                          <.icon name="hero-trash" class="size-3.5" />
+                        </button>
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][raw]"}
+                          value={row.raw}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][original_name]"}
+                          value={row.original_name}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][original_quantity]"}
+                          value={decimal(row.original_quantity)}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][original_unit]"}
+                          value={row.original_unit}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][original_notes]"}
+                          value={row.original_notes}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][amount_dimension]"}
+                          value={row.amount_dimension}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][measurement_kind]"}
+                          value={row.measurement_kind}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][measurement_components]"}
+                          value={Jason.encode!(row.measurement_components || [])}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][grams]"}
+                          value={decimal(row.grams)}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][conversion_source]"}
+                          value={row.conversion_source}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][match_confidence]"}
+                          value={match_confidence(row)}
+                        />
+                        <input
+                          type="hidden"
+                          name={"recipe[sections][#{index}][ingredients][#{row_index}][match_reason]"}
+                          value={match_reason(row)}
+                        />
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p :if={section.ingredients == []} class="text-xs muted">
+                No ingredients in this section yet.
+              </p>
+            </div>
+
+            <.field for={"recipe-section-#{index}-instructions"} label="Instructions">
+              <textarea
+                id={"recipe-section-#{index}-instructions"}
+                name={"recipe[sections][#{index}][instructions]"}
+                rows="4"
+                placeholder="One step per line"
+                class="textarea textarea-bordered w-full"
+              >{section.instructions}</textarea>
+            </.field>
+          </section>
+        </div>
+
+        <button type="button" class="btn btn-outline btn-sm" phx-click="add_section">
+          <.icon name="hero-plus" class="size-4" /> Add section
+        </button>
+
+        <details class="rounded-field border border-base-200 p-3">
+          <summary class="cursor-pointer text-sm font-medium">Advanced raw text</summary>
+          <p class="mt-1 text-xs muted">
+            These fields replace the section editor when changed. Normally edit the sections above.
+          </p>
+          <div class="mt-3 space-y-3">
+            <.field
+              for="recipe-ingredients"
+              label="Raw ingredient lines"
+              hint="Quantities in grams or common units parse best."
+            >
+              <textarea
+                id="recipe-ingredients"
+                name="recipe[raw_ingredients]"
+                rows="5"
+                class="textarea textarea-bordered w-full"
+              >{field(@form, :raw_ingredients)}</textarea>
+            </.field>
+            <.field for="recipe-instructions" label="Raw instructions">
+              <textarea
+                id="recipe-instructions"
+                name="recipe[instructions]"
+                rows="5"
+                class="textarea textarea-bordered w-full"
+              >{field(@form, :instructions)}</textarea>
+            </.field>
+          </div>
+        </details>
       </fieldset>
 
       <fieldset class="space-y-3 border-t border-base-200 pt-5">
-        <legend class="eyebrow mb-2">Instructions</legend>
-        <.field for="recipe-instructions" label="Method">
+        <legend class="eyebrow mb-2">Description</legend>
+        <.field
+          for="recipe-notes"
+          label="Short description"
+          hint="Shown under the photo on the recipe page."
+        >
           <textarea
-            id="recipe-instructions"
-            name="recipe[instructions]"
-            rows="8"
+            id="recipe-notes"
+            name="recipe[notes]"
+            rows="3"
             class="textarea textarea-bordered w-full"
-          >{field(@form, :instructions)}</textarea>
+          >{field(@form, :notes)}</textarea>
         </.field>
       </fieldset>
 
@@ -564,7 +1141,13 @@ defmodule MiseWeb.RecipeLive do
   # ---------------------------------------------------------------------------
 
   defp save(socket, user, params) do
-    attrs = recipe_attrs(params)
+    sections = sections_from_params(params["sections"], socket.assigns.edit_sections)
+    socket = assign(socket, :edit_sections, sections)
+    raw_override? = raw_fields_changed?(params, socket.assigns.raw_baseline)
+    attrs = recipe_attrs(params, socket.assigns.raw_baseline, sections)
+
+    attrs =
+      if raw_override?, do: attrs, else: Map.put(attrs, :ingredients, structured_rows(sections))
 
     result =
       case socket.assigns.recipe do
@@ -589,14 +1172,105 @@ defmodule MiseWeb.RecipeLive do
         {:noreply,
          socket
          |> assign(:form, merge_form(socket, params))
-         |> assign(:drawer_open, true)
-         |> assign(:form_version, socket.assigns.form_version + 1)
          |> assign(:errors, error_messages(changeset))}
     end
   end
 
-  defp recipe_attrs(params) do
+  defp add_to_plan(socket, user, params) do
+    socket = assign(socket, :plan_form, merge_plan_form(socket.assigns.plan_form, params))
+    date = parse_iso_date(params["date"])
+
+    with %Recipe{} = recipe <- socket.assigns.recipe,
+         %Date{} = date <- date do
+      case WeekPlans.schedule_recipe(recipe.id, date, params["slot_type"], user) do
+        {:ok, slot} ->
+          _ = ShoppingList.sync_for_plan(slot.week_plan_id)
+
+          {:noreply,
+           socket
+           |> assign(:plan_add_open, false)
+           |> assign(:plan_errors, [])
+           |> push_event("slot-saved", %{})
+           |> put_flash(
+             :info,
+             "Added #{recipe.title} to #{Week.slot_label(slot.slot_type)} on " <>
+               Calendar.strftime(slot.date, "%a %d %b") <> "."
+           )}
+
+        {:error, :past_date} ->
+          {:noreply, assign(socket, :plan_errors, ["Choose today or a later date."])}
+
+        {:error, :invalid_slot_type} ->
+          {:noreply, assign(socket, :plan_errors, ["Choose a valid meal."])}
+
+        {:error, %Ecto.Changeset{} = changeset} ->
+          {:noreply, assign(socket, :plan_errors, error_messages(changeset))}
+
+        {:error, :stale_reference} ->
+          {:noreply,
+           assign(socket, :plan_errors, ["A member or recipe was removed. Reload and try again."])}
+
+        {:error, _reason} ->
+          {:noreply,
+           assign(socket, :plan_errors, ["Could not add this recipe to the meal plan."])}
+      end
+    else
+      _ -> {:noreply, assign(socket, :plan_errors, ["Choose a valid date."])}
+    end
+  end
+
+  defp add_to_shopping_list(socket, user) do
+    case socket.assigns.recipe do
+      %Recipe{} = recipe ->
+        case ShoppingList.add_recipe_to_list(recipe.id, user) do
+          {:ok, %{added: 0}} ->
+            {:noreply,
+             put_flash(socket, :info, "Those ingredients are already on the shopping list.")}
+
+          {:ok, %{added: added}} ->
+            {:noreply, put_flash(socket, :info, "Added #{added} item(s) to the shopping list.")}
+
+          {:error, _reason} ->
+            {:noreply,
+             put_flash(socket, :error, "Could not add ingredients to the shopping list.")}
+        end
+
+      _other ->
+        {:noreply, put_flash(socket, :error, "That recipe no longer exists.")}
+    end
+  end
+
+  defp default_plan_form(recipe) do
+    slot_type =
+      cond do
+        recipe.meal_dinner -> :dinner
+        recipe.meal_breakfast -> :breakfast
+        recipe.meal_lunch -> :lunch
+        recipe.meal_snacks -> :snack
+        true -> :dinner
+      end
+
+    %{date: Date.to_iso8601(Date.utc_today()), slot_type: Atom.to_string(slot_type)}
+  end
+
+  defp merge_plan_form(form, params) do
     %{
+      date: params["date"] || form.date,
+      slot_type: params["slot_type"] || form.slot_type
+    }
+  end
+
+  defp parse_iso_date(value) when is_binary(value) do
+    case Date.from_iso8601(value) do
+      {:ok, date} -> date
+      {:error, _} -> nil
+    end
+  end
+
+  defp parse_iso_date(_value), do: nil
+
+  defp recipe_attrs(params, raw_baseline, sections) do
+    base = %{
       title: params["title"],
       role: params["role"],
       cuisine: blank_to_nil(params["cuisine"]),
@@ -607,13 +1281,29 @@ defmodule MiseWeb.RecipeLive do
       active_minutes: integer(params["active_minutes"]),
       image_url: blank_to_nil(params["image_url"]),
       public: params["public"] == "true",
-      raw_ingredients: params["raw_ingredients"] || "",
-      instructions: blank_to_nil(params["instructions"]),
+      notes: blank_to_nil(params["notes"]),
       meal_breakfast: params["meal_breakfast"] == "true",
       meal_lunch: params["meal_lunch"] == "true",
       meal_dinner: params["meal_dinner"] == "true",
       meal_snacks: params["meal_snacks"] == "true"
     }
+
+    if raw_fields_changed?(params, raw_baseline) do
+      Map.merge(base, %{
+        raw_ingredients: params["raw_ingredients"] || "",
+        instructions: blank_to_nil(params["instructions"])
+      })
+    else
+      Map.merge(base, %{
+        raw_ingredients: sections_raw_ingredients(sections),
+        instructions: sections_instructions(sections)
+      })
+    end
+  end
+
+  defp raw_fields_changed?(params, baseline) do
+    Map.get(params, "raw_ingredients", baseline.raw_ingredients) != baseline.raw_ingredients or
+      Map.get(params, "instructions", baseline.instructions) != baseline.instructions
   end
 
   # Preserve typed values across a failed save. On a role change with untouched
@@ -657,7 +1347,7 @@ defmodule MiseWeb.RecipeLive do
   # atom exhaustion or a KeyError on `String.to_existing_atom/1`.
   defp normalize_form(params) do
     allowed = ~w(title role cuisine chef_or_origin servings prep_minutes cook_minutes
-                 active_minutes image_url public raw_ingredients instructions
+                 active_minutes image_url public raw_ingredients instructions notes
                  meal_breakfast meal_lunch meal_dinner meal_snacks)
 
     Enum.reduce(params, %{}, fn {key, value}, acc ->
@@ -682,7 +1372,8 @@ defmodule MiseWeb.RecipeLive do
       image_url: "",
       public: "false",
       raw_ingredients: "",
-      instructions: ""
+      instructions: "",
+      notes: ""
     })
   end
 
@@ -700,6 +1391,7 @@ defmodule MiseWeb.RecipeLive do
       public: to_string(recipe.public),
       raw_ingredients: Enum.join(recipe.raw_ingredients || [], "\n"),
       instructions: recipe.instructions || "",
+      notes: recipe.notes || "",
       meal_breakfast: to_string(recipe.meal_breakfast),
       meal_lunch: to_string(recipe.meal_lunch),
       meal_dinner: to_string(recipe.meal_dinner),
@@ -727,6 +1419,605 @@ defmodule MiseWeb.RecipeLive do
 
   defp field(form, key), do: Map.get(form, key, "")
 
+  defp blank_section do
+    %{title: "", ingredients: [blank_ingredient_row()], instructions: ""}
+  end
+
+  defp blank_ingredient_row do
+    %{
+      raw: "",
+      name: "",
+      notes: nil,
+      quantity: nil,
+      unit: nil,
+      amount_dimension: nil,
+      measurement_components: [],
+      measurement_kind: :unknown,
+      grams: nil,
+      conversion_source: :none,
+      create_new: true,
+      original_name: "",
+      original_quantity: nil,
+      original_unit: "",
+      original_notes: "",
+      match: %{
+        selected_id: nil,
+        selected_name: nil,
+        candidates: [],
+        status: :new,
+        confidence: nil,
+        reason: nil,
+        conversions: nil
+      }
+    }
+  end
+
+  defp editor_sections_from_recipe(sections) do
+    if sections == [] do
+      [blank_section()]
+    else
+      Enum.map(sections, fn section ->
+        rows =
+          section.ingredients
+          |> Enum.map(&row_from_recipe_ingredient/1)
+          |> annotate_rows([])
+
+        %{
+          title: section.title || "",
+          ingredients: rows,
+          instructions: section_instructions_text(section)
+        }
+      end)
+    end
+  end
+
+  defp row_from_recipe_ingredient(%RecipeIngredient{} = line) do
+    parsed = IngredientParser.parse(line.raw_text || "")
+    name = parsed_name(parsed, line)
+    raw = line.raw_text || RecipeIngredient.display(line)
+    existing = Map.get(line, :ingredient)
+
+    %{
+      raw: raw,
+      name: name,
+      notes: line.notes,
+      quantity: line.quantity,
+      unit: line.unit,
+      amount_dimension: line.amount_dimension,
+      measurement_components: line.measurement_components || [],
+      measurement_kind: line.measurement_kind || :unknown,
+      grams: line.grams,
+      conversion_source: line.conversion_source,
+      create_new: is_nil(line.ingredient_id),
+      original_name: name,
+      original_quantity: line.quantity,
+      original_unit: line.unit || "",
+      original_notes: line.notes || "",
+      match: recipe_line_match(line, existing)
+    }
+  end
+
+  defp recipe_line_match(line, existing) do
+    candidate =
+      if line.ingredient_id && existing do
+        %{
+          ingredient_id: line.ingredient_id,
+          name: existing.canonical_name,
+          score: 1.0,
+          reason: :current
+        }
+      end
+
+    %{
+      selected_id: line.ingredient_id,
+      selected_name: existing && existing.canonical_name,
+      candidates: if(candidate, do: [candidate], else: []),
+      status: if(line.ingredient_id, do: :auto, else: :new),
+      confidence: line.match_confidence,
+      reason: atom(line.match_reason),
+      conversions: nil
+    }
+  end
+
+  defp parsed_name(parsed, line) do
+    cond do
+      is_binary(parsed.name) and String.trim(parsed.name) != "" ->
+        String.trim(parsed.name)
+
+      is_binary(line.ingredient && line.ingredient.canonical_name) ->
+        line.ingredient.canonical_name
+
+      true ->
+        String.trim(line.raw_text || "")
+    end
+  end
+
+  defp section_instructions_text(section) do
+    numbered? = Instructions.numbering?(section)
+
+    section.steps
+    |> Enum.with_index(1)
+    |> Enum.map_join("\n", fn {step, index} ->
+      cond do
+        numbered? and step.numbered -> "#{index}. #{step.text}"
+        step.numbered -> step.text
+        true -> "- #{step.text}"
+      end
+    end)
+  end
+
+  defp sections_from_params(nil, current), do: current
+
+  defp sections_from_params(sections, current) when is_map(sections) do
+    parsed =
+      sections
+      |> Enum.sort_by(fn {key, _value} -> parse_index(key) || 0 end)
+      |> Enum.with_index()
+      |> Enum.map(fn {{_key, value}, index} ->
+        section_from_params(value, Enum.at(current, index))
+      end)
+
+    if parsed == [], do: current, else: parsed
+  end
+
+  defp sections_from_params(_sections, current), do: current
+
+  defp section_from_params(section, old_section) when is_map(section) do
+    old_rows = (old_section && old_section.ingredients) || []
+
+    rows =
+      case section["ingredients"] do
+        ingredients when is_map(ingredients) ->
+          ingredients
+          |> Enum.sort_by(fn {key, _value} -> parse_index(key) || 0 end)
+          |> Enum.map(fn {_key, value} -> row_from_params(value) end)
+
+        ingredients when is_binary(ingredients) ->
+          rows_from_raw_text(ingredients)
+
+        _other ->
+          old_rows
+      end
+
+    %{
+      title: to_string(section["title"] || ""),
+      ingredients: annotate_rows(rows, old_rows),
+      instructions: to_string(section["instructions"] || "")
+    }
+  end
+
+  defp section_from_params(_section, old_section), do: old_section || blank_section()
+
+  defp rows_from_raw_text(text) do
+    text
+    |> String.split("\n", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn raw ->
+      parsed = IngredientParser.parse(raw)
+
+      %{
+        raw: raw,
+        name: parsed.name || "",
+        notes: parsed.notes,
+        quantity: parsed.quantity,
+        unit: parsed.unit,
+        amount_dimension: parsed.amount_dimension,
+        measurement_components: parsed.measurement_components || [],
+        measurement_kind: parsed.measurement_kind || :unknown,
+        grams: parsed.grams,
+        conversion_source: parsed.conversion_source,
+        create_new: parsed.group? == false and is_nil(parsed.name),
+        original_name: parsed.name || "",
+        original_quantity: parsed.quantity,
+        original_unit: parsed.unit || "",
+        original_notes: parsed.notes || "",
+        match: %{
+          selected_id: nil,
+          selected_name: nil,
+          candidates: [],
+          status: :new,
+          confidence: nil,
+          reason: :created,
+          conversions: nil
+        }
+      }
+    end)
+  end
+
+  defp row_from_params(params) do
+    original_name = text(params["original_name"])
+    name = text(params["name"])
+    original_quantity = params["original_quantity"]
+    original_unit = params["original_unit"]
+    original_notes = text(params["original_notes"])
+    changed_core = core_changed?(params, name, original_name)
+
+    unit = nil_if_blank(params["unit"])
+    quantity = quantity(params["quantity"])
+    notes = blank_to_nil(text(params["notes"]))
+
+    raw =
+      if changed_core or (notes || "") != original_notes do
+        rebuild_raw(name, quantity, unit, notes)
+      else
+        text(params["raw"])
+      end
+
+    {selected_id, create_new, confidence, reason} = match_from_params(params)
+
+    %{
+      raw: raw,
+      name: name,
+      notes: notes,
+      quantity: quantity,
+      unit: unit,
+      amount_dimension: row_dimension(params, changed_core, unit, quantity),
+      measurement_components: row_components(params, changed_core, quantity, unit),
+      measurement_kind: row_kind(params, changed_core),
+      grams: row_grams(params, changed_core),
+      conversion_source: row_conversion_source(params, changed_core),
+      create_new: create_new,
+      original_name: original_name,
+      original_quantity: decimal_or_nil(original_quantity),
+      original_unit: original_unit || "",
+      original_notes: original_notes,
+      match: %{
+        selected_id: selected_id,
+        selected_name: nil,
+        candidates: [],
+        status: if(create_new, do: :new, else: :suggested),
+        confidence: confidence,
+        reason: reason,
+        conversions: nil
+      }
+    }
+  end
+
+  defp core_changed?(params, name, original_name) do
+    name != original_name or
+      text(params["quantity"]) != text(params["original_quantity"]) or
+      text(params["unit"]) != text(params["original_unit"])
+  end
+
+  defp match_from_params(params) do
+    case text(params["match_id"]) do
+      choice when choice in ["", "new"] ->
+        {nil, true, nil, :created}
+
+      choice ->
+        case Integer.parse(choice) do
+          {selected_id, _rest} ->
+            {selected_id, false, float(params["match_confidence"]), atom(params["match_reason"])}
+
+          :error ->
+            {nil, true, nil, :created}
+        end
+    end
+  end
+
+  defp annotate_rows(rows, old_rows) do
+    annotated = Importer.annotate(%{ingredients: rows}).ingredients
+
+    annotated
+    |> Enum.with_index()
+    |> Enum.map(fn {row, index} ->
+      merge_row_match(row, Enum.at(old_rows, index))
+    end)
+  end
+
+  defp merge_row_match(row, old_row) do
+    old_match = (old_row && old_row.match) || %{}
+    new_match = row.match
+    selected_id = selected_match_id(row, new_match, old_match)
+
+    candidates =
+      merge_candidates(
+        Map.get(old_match, :candidates, []),
+        new_match.candidates || [],
+        selected_id,
+        old_match
+      )
+
+    selected = Enum.find(candidates, &(&1.ingredient_id == selected_id))
+
+    status =
+      row_match_status(
+        %{create_new: row.create_new, match: %{selected_id: selected_id}},
+        candidates
+      )
+
+    match = %{
+      selected_id: selected_id,
+      selected_name: selected && selected.name,
+      candidates: candidates,
+      status: status,
+      confidence: match_confidence_value(new_match, old_match, selected),
+      reason: match_reason_value(new_match, old_match, selected),
+      conversions: new_match.conversions || Map.get(old_match, :conversions)
+    }
+
+    %{row | match: match}
+  end
+
+  defp selected_match_id(%{create_new: true}, _new_match, _old_match), do: nil
+
+  defp selected_match_id(_row, new_match, old_match),
+    do: new_match.selected_id || old_match.selected_id
+
+  defp match_confidence_value(new_match, old_match, selected) do
+    new_match.confidence || Map.get(old_match, :confidence) || (selected && selected.score)
+  end
+
+  defp match_reason_value(new_match, old_match, selected) do
+    new_match.reason || Map.get(old_match, :reason) || (selected && selected.reason)
+  end
+
+  defp merge_candidates(old_candidates, new_candidates, selected_id, old_match) do
+    candidates = (old_candidates ++ new_candidates) |> Enum.uniq_by(& &1.ingredient_id)
+
+    if is_integer(selected_id) and not Enum.any?(candidates, &(&1.ingredient_id == selected_id)) do
+      selected_candidate = %{
+        ingredient_id: selected_id,
+        name: Map.get(old_match, :selected_name) || "Current ingredient",
+        score: 1.0,
+        reason: :current
+      }
+
+      [selected_candidate | candidates]
+    else
+      candidates
+    end
+  end
+
+  defp row_match_status(%{create_new: true}, _candidates), do: :new
+
+  defp row_match_status(%{match: %{selected_id: selected_id}}, candidates)
+       when is_integer(selected_id) do
+    case Enum.find(candidates, &(&1.ingredient_id == selected_id)) do
+      %{score: score} ->
+        if score >= Matcher.auto_threshold(), do: :auto, else: :suggested
+
+      nil ->
+        :suggested
+    end
+  end
+
+  defp row_match_status(_row, _candidates), do: :new
+
+  defp structured_rows(sections) do
+    Enum.flat_map(sections, fn section ->
+      group_name = blank_to_nil(String.trim(section.title))
+
+      section.ingredients
+      |> Enum.reject(&(&1.name == "" and &1.raw == ""))
+      |> Enum.map(fn row ->
+        %{
+          raw: row.raw,
+          name: row.name,
+          notes: row.notes,
+          group_name: group_name,
+          quantity: row.quantity,
+          unit: row.unit,
+          amount_dimension: row.amount_dimension,
+          measurement_components: row.measurement_components,
+          measurement_kind: row.measurement_kind,
+          grams: row.grams,
+          conversion_source: row.conversion_source,
+          match: row.match,
+          create_new: row.create_new
+        }
+      end)
+    end)
+  end
+
+  defp section_ingredient_count(sections) do
+    sections
+    |> Enum.flat_map(fn section -> section.ingredients end)
+    |> Enum.count(&(&1.name != "" or &1.raw != ""))
+  end
+
+  defp sections_raw_ingredients(sections) do
+    sections
+    |> Enum.flat_map(fn section ->
+      title = String.trim(section.title)
+
+      lines =
+        section.ingredients
+        |> Enum.reject(&(&1.name == "" and &1.raw == ""))
+        |> Enum.map(&row_display_text/1)
+
+      cond do
+        lines == [] -> []
+        title == "" -> lines
+        true -> ["#{title}:" | lines]
+      end
+    end)
+    |> Enum.join("\n")
+  end
+
+  defp row_display_text(row) do
+    if is_binary(row.raw) and row.raw != "" do
+      row.raw
+    else
+      rebuild_raw(row.name, row.quantity, row.unit, row.notes)
+    end
+  end
+
+  defp sections_instructions(sections) do
+    sections
+    |> Enum.map(fn section ->
+      title = String.trim(section.title)
+      body = Instructions.normalize_text(section.instructions)
+
+      cond do
+        title != "" and is_binary(body) and body != "" -> "#{title}:\n#{body}"
+        is_binary(body) and body != "" -> body
+        true -> nil
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n\n")
+    |> blank_to_nil()
+  end
+
+  defp rebuild_raw(name, quantity, unit, notes) do
+    amount =
+      [decimal(quantity), raw_unit(unit, quantity)]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" ")
+
+    line =
+      [amount, name]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" ")
+
+    case notes do
+      nil -> line
+      note -> if(line == "", do: note, else: "#{line} (#{note})")
+    end
+  end
+
+  defp raw_unit(unit, _quantity) when unit in [nil, "", "each"], do: nil
+
+  defp raw_unit(unit, %Decimal{} = quantity) do
+    if Decimal.compare(quantity, Decimal.new(1)) in [:gt] and
+         unit not in ~w(g kg mg ml l oz lb tbsp tsp) and not String.ends_with?(unit, "s") do
+      unit <> "s"
+    else
+      unit
+    end
+  end
+
+  defp raw_unit(unit, _quantity), do: unit
+
+  defp row_dimension(_params, true, unit, quantity), do: infer_dimension(unit, quantity)
+  defp row_dimension(params, false, _unit, _quantity), do: atom(params["amount_dimension"])
+
+  defp row_components(_params, true, quantity, unit), do: primary_components(quantity, unit)
+
+  defp row_components(params, false, _quantity, _unit),
+    do: decode_components(params["measurement_components"])
+
+  defp row_kind(_params, true), do: :unknown
+
+  defp row_kind(params, false), do: atom(params["measurement_kind"]) || :unknown
+
+  defp row_grams(_params, true), do: nil
+  defp row_grams(params, false), do: decimal_or_nil(params["grams"])
+
+  defp row_conversion_source(_params, true), do: :none
+  defp row_conversion_source(params, false), do: atom(params["conversion_source"])
+
+  defp match_id(%{create_new: false, match: %{selected_id: id}}) when is_integer(id), do: id
+  defp match_id(_row), do: nil
+
+  defp match_candidates(%{match: %{candidates: candidates}}) when is_list(candidates),
+    do: candidates
+
+  defp match_candidates(_row), do: []
+
+  defp match_confidence(%{match: %{confidence: confidence}}), do: confidence
+  defp match_confidence(_row), do: nil
+
+  defp match_reason(%{match: %{reason: reason}}), do: reason
+  defp match_reason(_row), do: nil
+
+  defp match_hint(%{match: %{status: :auto, confidence: confidence}}) do
+    "auto-linked at #{percent(confidence)}"
+  end
+
+  defp match_hint(%{match: %{status: :suggested, confidence: confidence}}) do
+    "suggested (#{percent(confidence)}); confirm or create new"
+  end
+
+  defp match_hint(_row), do: "no close match; a new ingredient will be created"
+
+  defp percent(nil), do: "—"
+  defp percent(score) when is_number(score), do: "#{round(score * 100)}%"
+  defp percent(_score), do: "—"
+
+  defp decimal(nil), do: ""
+  defp decimal(%Decimal{} = value), do: Decimal.to_string(value)
+
+  defp quantity(nil), do: nil
+  defp quantity(""), do: nil
+  defp quantity(value), do: decimal_or_nil(value)
+
+  defp decimal_or_nil(nil), do: nil
+  defp decimal_or_nil(""), do: nil
+  defp decimal_or_nil(%Decimal{} = value), do: value
+
+  defp decimal_or_nil(value) do
+    case Measurement.number(to_string(value)) do
+      {:ok, decimal} -> decimal
+      :error -> nil
+    end
+  end
+
+  defp infer_dimension(nil, _quantity), do: nil
+
+  defp infer_dimension(unit, quantity) do
+    case Measurement.dimension(unit) do
+      nil -> if(quantity, do: :count, else: nil)
+      dimension -> dimension
+    end
+  end
+
+  defp primary_components(nil, _unit), do: []
+
+  defp primary_components(quantity, unit) do
+    [%{"value" => Decimal.to_string(quantity), "unit" => unit, "role" => "primary"}]
+  end
+
+  defp decode_components(nil), do: []
+  defp decode_components(""), do: []
+
+  defp decode_components(text) do
+    case Jason.decode(text) do
+      {:ok, list} when is_list(list) -> list
+      _other -> []
+    end
+  end
+
+  defp atom(nil), do: nil
+  defp atom(""), do: nil
+  defp atom(value) when is_atom(value), do: value
+
+  defp atom(value) when is_binary(value) do
+    String.to_existing_atom(value)
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp atom(_value), do: nil
+
+  defp text(nil), do: ""
+  defp text(value), do: value |> to_string() |> String.trim()
+
+  defp nil_if_blank(value), do: blank_to_nil(text(value))
+
+  defp float(nil), do: nil
+  defp float(""), do: nil
+
+  defp float(value) do
+    case Float.parse(to_string(value)) do
+      {number, _rest} -> number
+      :error -> nil
+    end
+  end
+
+  defp parse_index(index) when is_integer(index), do: index
+
+  defp parse_index(index) when is_binary(index) do
+    case Integer.parse(index) do
+      {value, _rest} -> value
+      :error -> nil
+    end
+  end
+
+  defp parse_index(_index), do: nil
+
   defp meal_tags(recipe) do
     [
       meal_breakfast: "Breakfast",
@@ -742,11 +2033,6 @@ defmodule MiseWeb.RecipeLive do
   defp meal_tag_label(:meal_lunch), do: "Lunch"
   defp meal_tag_label(:meal_dinner), do: "Dinner"
   defp meal_tag_label(:meal_snacks), do: "Snacks"
-
-  defp steps(nil), do: []
-  defp steps(text), do: text |> String.split(~r/\n\s*\n/, trim: true) |> Enum.map(&String.trim/1)
-
-  defp grouped_ingredients(lines), do: RecipeIngredient.grouped(lines)
 
   defp portion_weight(recipe) do
     case Recipes.portion_weight(recipe) do

@@ -165,6 +165,15 @@ window.addEventListener("phx:close-dialog", (event) => {
   closeDialog(dialog)
 })
 
+// A navigation starts with a clean dialog state; an editor left open on the
+// previous recipe must not reopen on the next one.
+window.addEventListener("phx:page-loading-start", () => {
+  document.querySelectorAll("dialog").forEach((dialog) => {
+    openDialogs.delete(dialog.id)
+    closeDialog(dialog)
+  })
+})
+
 // Close an open slot-editor dialog only after the server confirmed the save.
 window.addEventListener("phx:slot-saved", () => {
   document.querySelectorAll("dialog").forEach((dialog) => {

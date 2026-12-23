@@ -78,16 +78,25 @@ defmodule Mise.Recipes.RecipeIngredient do
   def conversion_sources, do: @conversion_sources
 
   @doc """
-  A display line built from the structured columns.
+  A readable ingredient line.
 
-  Falls back to `raw_text` when the line has no canonical amount or no resolved
-  ingredient, so an unparsed import is never hidden.
+  Imported and manual recipes keep the cook's original phrasing in `raw_text`;
+  preferring it preserves notes, weights and "or" options exactly as entered
+  instead of scattering parsed columns. Structured fields remain the fallback
+  when a line has no raw text.
   """
   def display(%__MODULE__{} = line) do
+    case clean_raw_text(line.raw_text) do
+      "" -> structured_display(line)
+      raw -> raw
+    end
+  end
+
+  defp structured_display(line) do
     name = display_name(line)
 
     if is_nil(line.quantity) or is_nil(name) or name == "" do
-      line.raw_text
+      clean_raw_text(line.raw_text)
     else
       [format_quantity(line.quantity), display_unit(line), name]
       |> Enum.reject(&(&1 in [nil, ""]))
@@ -95,17 +104,29 @@ defmodule Mise.Recipes.RecipeIngredient do
     end
   end
 
-  @doc "Groups lines by their ingredient group, preserving order."
+  defp clean_raw_text(nil), do: ""
+
+  defp clean_raw_text(text) do
+    text
+    |> to_string()
+    |> String.replace(~r/[\r\n\t]+/u, " ")
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+  end
+
+  @doc "Groups consecutive lines by their ingredient group, preserving order."
   def grouped(lines) when is_list(lines) do
     lines
     |> Enum.reduce([], fn line, groups ->
       key = line.group_name
 
       case groups do
-        [{^key, acc} | rest] -> [{key, acc ++ [line]} | rest]
-        _ -> groups ++ [{key, [line]}]
+        [{^key, acc} | rest] -> [{key, [line | acc]} | rest]
+        _ -> [{key, [line]} | groups]
       end
     end)
+    |> Enum.reverse()
+    |> Enum.map(fn {key, lines} -> {key, Enum.reverse(lines)} end)
   end
 
   defp display_name(%__MODULE__{ingredient: %{canonical_name: name}}) when is_binary(name),
@@ -126,10 +147,26 @@ defmodule Mise.Recipes.RecipeIngredient do
   defp display_unit(%__MODULE__{unit: unit, quantity: quantity, ingredient: ingredient}) do
     name = display_name(%__MODULE__{ingredient: ingredient, raw_text: ""}) || ""
 
+    if String.contains?(String.downcase(name), unit) do
+      nil
+    else
+      display_quantity_unit(unit, quantity)
+    end
+  end
+
+  defp display_quantity_unit(unit, quantity) when is_struct(quantity, Decimal) do
+    if Decimal.compare(quantity, Decimal.new(1)) in [:eq, :lt] do
+      unit
+    else
+      plural_unit(unit)
+    end
+  end
+
+  defp display_quantity_unit(unit, _quantity), do: plural_unit(unit)
+
+  defp plural_unit(unit) do
     cond do
-      String.contains?(String.downcase(name), unit) -> nil
-      quantity && Decimal.compare(quantity, Decimal.new(1)) == :eq -> unit
-      quantity && Decimal.compare(quantity, Decimal.new(1)) == :lt -> unit
+      unit in ~w(g kg mg ml l oz lb tbsp tsp) -> unit
       String.ends_with?(unit, "s") -> unit
       true -> unit <> "s"
     end
@@ -137,15 +174,30 @@ defmodule Mise.Recipes.RecipeIngredient do
 
   @doc "Formats a quantity with common fractions where possible."
   def format_quantity(%Decimal{} = quantity) do
-    case Decimal.to_string(quantity, :normal) do
-      "0.25" -> "¼"
-      "0.5" -> "½"
-      "0.75" -> "¾"
-      "0.3333333333" -> "⅓"
-      "0.6666666667" -> "⅔"
-      value -> value
+    value = Decimal.to_string(quantity, :normal)
+
+    whole? = Decimal.equal?(quantity, Decimal.round(quantity, 0))
+
+    case {value, whole?} do
+      {"0.25", _} -> "¼"
+      {"0.5", _} -> "½"
+      {"0.75", _} -> "¾"
+      {"0.3333333333", _} -> "⅓"
+      {"0.6666666667", _} -> "⅔"
+      {_value, true} -> value
+      _other -> trim_decimal(value)
     end
   end
 
   def format_quantity(value), do: to_string(value)
+
+  defp trim_decimal(value) do
+    if String.contains?(value, ".") do
+      value
+      |> String.trim_trailing("0")
+      |> String.trim_trailing(".")
+    else
+      value
+    end
+  end
 end

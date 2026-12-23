@@ -3,7 +3,7 @@ defmodule MiseWeb.RecipesLiveTest do
 
   import Phoenix.LiveViewTest
 
-  alias Mise.Recipes
+  alias Mise.{Recipes, ShoppingList, Week, WeekPlans}
 
   setup do
     on_exit(fn -> Application.delete_env(:mise, :photo_import_fixture) end)
@@ -70,8 +70,50 @@ defmodule MiseWeb.RecipesLiveTest do
   </html>
   """
 
-  test "requires authentication", %{conn: conn} do
-    assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/recipes")
+  @multi_import_html """
+  <html><body>
+    <script type="application/ld+json">
+    [
+      {
+        "@type": "Recipe",
+        "name": "First Soup",
+        "recipeIngredient": ["1 onion"],
+        "recipeInstructions": [{"@type": "HowToStep", "text": "Simmer."}],
+        "recipeYield": "2 servings"
+      },
+      {
+        "@type": "Recipe",
+        "name": "Second Soup",
+        "recipeIngredient": ["2 carrots", "1 tsp salt"],
+        "recipeInstructions": [{"@type": "HowToStep", "text": "Roast."}],
+        "recipeYield": "2 servings"
+      }
+    ]
+    </script>
+  </body></html>
+  """
+
+  test "public recipes lists only published recipes; import still requires authentication", %{
+    conn: conn
+  } do
+    user = user_fixture()
+
+    {:ok, public} =
+      Recipes.create_recipe(
+        %{title: "Public Dosa", public: true, raw_ingredients: "2 cups rice"},
+        user
+      )
+
+    {:ok, _private} = Recipes.create_recipe(%{title: "Private Dinner"}, user)
+
+    {:ok, view, _html} = live(conn, ~p"/recipes")
+    html = render_async(view)
+
+    assert html =~ "Published recipes"
+    assert html =~ public.title
+    refute html =~ "Private Dinner"
+    refute html =~ "New recipe"
+
     assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/recipes/import")
   end
 
@@ -99,12 +141,27 @@ defmodule MiseWeb.RecipesLiveTest do
     assert_redirect(view, ~p"/recipes/#{recipe.id}")
   end
 
-  test "edits an existing recipe from its detail page", %{conn: conn} do
+  test "opens a recipe preview with Cook and Edit links, without the edit form", %{conn: conn} do
+    user = user_fixture()
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Preview Me"}, user)
+    conn = log_in(conn, user)
+
+    {:ok, view, html} = live(conn, ~p"/recipes/#{recipe.id}")
+
+    assert html =~ "Preview Me"
+    assert html =~ "Cook"
+    assert html =~ "Edit"
+    refute html =~ ~s(id="recipe-form")
+    assert has_element?(view, ~s(a[href="/recipes/#{recipe.id}/cook"]))
+    assert has_element?(view, ~s(a[href="/recipes/#{recipe.id}/edit"]))
+  end
+
+  test "edits an existing recipe from its edit page", %{conn: conn} do
     user = user_fixture()
     {:ok, recipe} = Recipes.create_recipe(%{title: "Old Name"}, user)
     conn = log_in(conn, user)
 
-    {:ok, view, html} = live(conn, ~p"/recipes/#{recipe.id}")
+    {:ok, view, html} = live(conn, ~p"/recipes/#{recipe.id}/edit")
     assert html =~ "Old Name"
     assert html =~ "0 lines"
     refute html =~ "length(@ingredients)"
@@ -117,6 +174,70 @@ defmodule MiseWeb.RecipesLiveTest do
     |> render_submit()
 
     assert Recipes.get_recipe(recipe.id).title == "New Name"
+  end
+
+  test "adds, removes, and saves recipe sections from the editor", %{conn: conn} do
+    user = user_fixture()
+
+    {:ok, recipe} =
+      Recipes.create_recipe(
+        %{title: "Section Editor", raw_ingredients: "1 onion", instructions: "1. Cook."},
+        user
+      )
+
+    conn = log_in(conn, user)
+    {:ok, view, _html} = live(conn, ~p"/recipes/#{recipe.id}/edit")
+
+    assert has_element?(view, "#recipe-section-0")
+
+    html = render_click(view, "add_section")
+    assert html =~ ~s(id="recipe-section-1")
+
+    html = render_click(view, "remove_section", %{"index" => "1"})
+    refute html =~ ~s(id="recipe-section-1")
+
+    view |> render_click("add_section")
+    assert has_element?(view, "#recipe-section-1")
+
+    view
+    |> element(~s(#recipe-section-0 button[phx-click="add_ingredient"]))
+    |> render_click()
+
+    expected_path = "/recipes/#{recipe.id}"
+
+    assert {:error, {:live_redirect, %{to: ^expected_path}}} =
+             view
+             |> form("#recipe-form", %{
+               "recipe[title]" => "Section Editor",
+               "recipe[role]" => "entree",
+               "recipe[servings]" => "2",
+               "recipe[sections][0][title]" => "Broth",
+               "recipe[sections][0][ingredients][0][quantity]" => "1",
+               "recipe[sections][0][ingredients][0][unit]" => "each",
+               "recipe[sections][0][ingredients][0][name]" => "onion",
+               "recipe[sections][0][ingredients][0][match_id]" => "new",
+               "recipe[sections][0][ingredients][1][quantity]" => "2",
+               "recipe[sections][0][ingredients][1][unit]" => "cup",
+               "recipe[sections][0][ingredients][1][name]" => "water",
+               "recipe[sections][0][ingredients][1][match_id]" => "new",
+               "recipe[sections][0][instructions]" => "Boil.",
+               "recipe[sections][1][title]" => "Finish",
+               "recipe[sections][1][ingredients][0][quantity]" => "1",
+               "recipe[sections][1][ingredients][0][unit]" => "each",
+               "recipe[sections][1][ingredients][0][name]" => "lemon",
+               "recipe[sections][1][ingredients][0][match_id]" => "new",
+               "recipe[sections][1][instructions]" => "Squeeze."
+             })
+             |> render_submit()
+
+    saved = Recipes.get_recipe(recipe.id)
+    assert saved.instructions =~ "Broth:"
+    assert saved.instructions =~ "Finish:"
+    assert saved.raw_ingredients == ["Broth:", "1 onion", "2 cups water", "Finish:", "1 lemon"]
+
+    groups = Recipes.core_ingredients(saved) |> Enum.map(& &1.group_name)
+    assert "Broth" in groups
+    assert "Finish" in groups
   end
 
   test "saves explicit meal tags and warns when none are selected", %{conn: conn} do
@@ -158,6 +279,346 @@ defmodule MiseWeb.RecipesLiveTest do
     assert Recipes.get_recipe(recipe.id) == nil
   end
 
+  test "renders recipe instructions as named sections with numbered steps", %{conn: conn} do
+    user = user_fixture()
+
+    {:ok, recipe} =
+      Recipes.create_recipe(
+        %{
+          title: "Sectioned Dinner",
+          role: :entree,
+          raw_ingredients: "1 each onion",
+          instructions: "Pork:\n1. Brine the pork.\n2. Dry the pork.\n\nNote\nServe warm."
+        },
+        user
+      )
+
+    {:ok, _view, html} = live(log_in(conn, user), ~p"/recipes/#{recipe.id}/cook")
+
+    assert html =~ "Cook mode"
+    assert html =~ "Pork"
+    assert html =~ "1."
+    assert html =~ "Brine the pork."
+    assert html =~ "2."
+    assert html =~ "Dry the pork."
+    assert html =~ "Note"
+    assert html =~ "Serve warm."
+    assert html =~ "text-primary"
+  end
+
+  test "shows the description, combined ingredient summary, and aligned sections", %{
+    conn: conn
+  } do
+    user = user_fixture()
+
+    {:ok, recipe} =
+      Recipes.create_recipe(
+        %{
+          title: "Combined Ramen",
+          role: :entree,
+          notes: "A creamy weeknight bowl.",
+          raw_ingredients: [
+            "Ground Pork:",
+            "1 lb ground pork",
+            "1 tbsp soy sauce",
+            "Soup Base:",
+            "1 1/2 tbsp soy sauce",
+            "2 cups pork stock"
+          ],
+          instructions:
+            "## Soup Base\r\n1. Whisk the base.\r\n\r\n## Ground Pork\n1. Brown the pork."
+        },
+        user
+      )
+
+    {:ok, _view, html} = live(log_in(conn, user), ~p"/recipes/#{recipe.id}/cook")
+
+    assert html =~ "A creamy weeknight bowl."
+    assert html =~ "All ingredients"
+    refute html =~ "\r"
+
+    summary_items =
+      html
+      |> Floki.parse_document!()
+      |> Floki.find("#total-ingredients li")
+      |> Enum.map(&Floki.text/1)
+
+    assert length(summary_items) == 3
+    assert Enum.count(summary_items, &(&1 =~ "soy sauce")) == 1
+    assert Enum.any?(summary_items, &(&1 =~ "2.5"))
+    assert html =~ "Ground Pork"
+    assert html =~ "Soup Base"
+  end
+
+  test "hides the combined ingredient dropdown for a single-section recipe", %{conn: conn} do
+    user = user_fixture()
+
+    {:ok, recipe} =
+      Recipes.create_recipe(
+        %{
+          title: "Simple Soup",
+          raw_ingredients: ["1 onion"],
+          instructions: "Cook the onion."
+        },
+        user
+      )
+
+    {:ok, _view, html} = live(log_in(conn, user), ~p"/recipes/#{recipe.id}/cook")
+
+    refute html =~ "All ingredients"
+    assert html =~ "Ingredients"
+    assert html =~ "Cook the onion."
+  end
+
+  test "cook mode ticks steps and runs suggested and custom timers", %{conn: conn} do
+    user = user_fixture()
+
+    {:ok, recipe} =
+      Recipes.create_recipe(
+        %{
+          title: "Timed Soup",
+          role: :entree,
+          prep_minutes: 5,
+          cook_minutes: 20,
+          raw_ingredients: ["1 onion"],
+          instructions: "Simmer for 10 minutes.\nRest for 2-3 minutes."
+        },
+        user
+      )
+
+    {:ok, view, html} = live(log_in(conn, user), ~p"/recipes/#{recipe.id}/cook")
+
+    assert html =~ "0 of 2 steps done"
+    assert has_element?(view, ~s(input[type="checkbox"][phx-click="toggle_step"]))
+    assert html =~ "Timer"
+
+    checked =
+      view
+      |> element(~s(input[type="checkbox"][phx-value-section="0"][phx-value-step="0"]))
+      |> render_click()
+
+    assert checked =~ "1 of 2 steps done"
+    assert has_element?(view, ~s(input[type="checkbox"][phx-value-step="0"][checked]))
+
+    html = render_click(view, "toggle_timer")
+    assert html =~ "From this recipe"
+    assert html =~ "10 minutes"
+    assert html =~ "Prep time"
+    assert html =~ "Cook time"
+
+    html =
+      view
+      |> form("#custom-timer-form", %{
+        "timer[label]" => "Tea",
+        "timer[amount]" => "5",
+        "timer[unit]" => "minutes"
+      })
+      |> render_submit()
+
+    assert html =~ "Tea"
+    assert html =~ "05:00"
+  end
+
+  test "cook mode requires authentication", %{conn: conn} do
+    user = user_fixture()
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Private Cook"}, user)
+
+    assert {:error, {:redirect, %{to: "/login"}}} =
+             live(conn, ~p"/recipes/#{recipe.id}/cook")
+  end
+
+  test "edits structured ingredient rows with notes, existing matches, and new ingredients", %{
+    conn: conn
+  } do
+    {:ok, onion} =
+      Mise.Ingredients.create_ingredient(%{canonical_name: "onion", category: :produce})
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/new")
+
+    view
+    |> element(~s(#recipe-section-0 button[phx-click="add_ingredient"]))
+    |> render_click()
+
+    form_params = %{
+      "recipe[title]" => "Structured Editor Soup",
+      "recipe[role]" => "entree",
+      "recipe[servings]" => "2",
+      "recipe[sections][0][title]" => "Broth",
+      "recipe[sections][0][ingredients][0][quantity]" => "2",
+      "recipe[sections][0][ingredients][0][unit]" => "each",
+      "recipe[sections][0][ingredients][0][name]" => "onion",
+      "recipe[sections][0][ingredients][0][notes]" => "diced",
+      "recipe[sections][0][ingredients][1][quantity]" => "1",
+      "recipe[sections][0][ingredients][1][unit]" => "tsp",
+      "recipe[sections][0][ingredients][1][name]" => "mystery herb",
+      "recipe[sections][0][instructions]" => "Simmer."
+    }
+
+    changed = view |> form("#recipe-form", form_params) |> render_change()
+    assert changed =~ onion.canonical_name
+
+    assert {:error, {:live_redirect, %{to: "/recipes/" <> _id}}} =
+             view
+             |> form("#recipe-form", %{
+               "recipe[sections][0][ingredients][0][match_id]" => Integer.to_string(onion.id),
+               "recipe[sections][0][ingredients][1][match_id]" => "new"
+             })
+             |> render_submit()
+
+    recipe = Recipes.get_recipe_by_slug("structured-editor-soup")
+    assert recipe
+    lines = Recipes.core_ingredients(recipe)
+    assert length(lines) == 2
+
+    onion_line = Enum.find(lines, &(&1.ingredient_id == onion.id))
+    assert onion_line
+    assert onion_line.notes == "diced"
+    assert Decimal.equal?(onion_line.quantity, Decimal.new(2))
+
+    new_line =
+      Enum.find(lines, &(&1.ingredient && &1.ingredient.canonical_name == "mystery herb"))
+
+    assert new_line
+
+    {:ok, _edit_view, edit_html} = live(conn, ~p"/recipes/#{recipe.id}/edit")
+    assert edit_html =~ "Create new ingredient"
+    assert edit_html =~ onion.canonical_name
+  end
+
+  test "import review groups a single section title across ingredients and steps", %{
+    conn: conn
+  } do
+    html = """
+    <html><body>
+      <script type="application/ld+json">
+      {
+        "@type": "Recipe",
+        "name": "Chunked Soup",
+        "recipeIngredient": ["1 onion", "2 carrots"],
+        "recipeInstructions": [{"@type": "HowToStep", "text": "Simmer."}],
+        "recipeYield": "2 servings"
+      }
+      </script>
+    </body></html>
+    """
+
+    Req.Test.stub(:recipe_import, fn conn -> Req.Test.html(conn, html) end)
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/import")
+    Req.Test.allow(:recipe_import, self(), view.pid)
+
+    rendered =
+      view
+      |> form("form[phx-submit=preview]", %{"url" => "https://example.com/chunked"})
+      |> render_submit()
+
+    assert rendered =~ "Section title"
+    assert rendered =~ "Ingredients"
+
+    edited =
+      view
+      |> form("#import-commit", %{
+        "import[sections][0][title]" => "Broth",
+        "import[sections][0][instructions]" => "1. Simmer gently."
+      })
+      |> render_change()
+
+    assert edited =~ ~s(value="Broth")
+
+    assert {:error, {:live_redirect, %{to: "/recipes"}}} =
+             view
+             |> form("#import-commit", %{
+               "import[sections][0][title]" => "Broth",
+               "import[sections][0][instructions]" => "1. Simmer gently."
+             })
+             |> render_submit()
+
+    recipe = Recipes.get_recipe_by_slug("chunked-soup")
+    assert recipe
+    assert recipe.instructions =~ "Broth:"
+    assert recipe.instructions =~ "Simmer gently."
+    assert Enum.all?(Recipes.core_ingredients(recipe), &(&1.group_name == "Broth"))
+  end
+
+  test "adds a recipe's ingredients to the shopping list at master defaults", %{conn: conn} do
+    Mise.Ingredients.seed_defaults()
+    user = user_fixture()
+
+    {:ok, recipe} =
+      Recipes.create_recipe(
+        %{title: "List Soup", role: :entree, raw_ingredients: ["1 each onion", "1 each potato"]},
+        user
+      )
+
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/recipes/#{recipe.id}")
+
+    html = render_click(view, "add_to_shopping_list")
+    assert html =~ "Added 2 item(s) to the shopping list."
+
+    items = ShoppingList.list_items() |> Map.new(&{&1.name, &1})
+    assert items["onion"].source == :rolling
+    assert items["onion"].unit == "each"
+    assert Decimal.equal?(items["onion"].quantity, Decimal.new(1))
+    assert items["potato"].source == :rolling
+
+    html = render_click(view, "add_to_shopping_list")
+    assert html =~ "already on the shopping list"
+    assert length(ShoppingList.list_items()) == 2
+  end
+
+  test "adds a recipe to a meal plan from the detail drawer, overwriting and locking it", %{
+    conn: conn
+  } do
+    user = user_fixture()
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Plan Me", role: :entree}, user)
+    {:ok, replacement} = Recipes.create_recipe(%{title: "Replace Me", role: :entree}, user)
+    conn = log_in(conn, user)
+    {:ok, view, _html} = live(conn, ~p"/recipes/#{recipe.id}")
+
+    assert render_click(view, "open_plan_add") =~ "Add to meal plan"
+    assert has_element?(view, "#recipe-plan-form")
+
+    date = Date.add(Date.utc_today(), 1)
+
+    html =
+      render_submit(view, "add_to_plan", %{
+        "plan" => %{"date" => Date.to_iso8601(date), "slot_type" => "dinner"}
+      })
+
+    assert html =~ "Added Plan Me to Dinner"
+
+    plan = WeekPlans.get_week_plan_by_week_start(Week.start(date))
+    assert plan
+
+    slot =
+      Enum.find(WeekPlans.list_slots(plan), &(&1.user_id == user.id and &1.slot_type == :dinner))
+
+    assert slot.recipe_id == recipe.id
+    assert slot.cook_user_id == user.id
+    assert slot.locked
+
+    {:ok, replacement_view, _html} = live(conn, ~p"/recipes/#{replacement.id}")
+
+    assert render_submit(replacement_view, "add_to_plan", %{
+             "plan" => %{"date" => Date.to_iso8601(date), "slot_type" => "dinner"}
+           }) =~ "Added Replace Me to Dinner"
+
+    assert WeekPlans.get_slot(slot.id).recipe_id == replacement.id
+    assert length(WeekPlans.list_slots(plan)) == 1
+
+    past = Date.add(Date.utc_today(), -1)
+
+    html =
+      render_submit(view, "add_to_plan", %{
+        "plan" => %{"date" => Date.to_iso8601(past), "slot_type" => "dinner"}
+      })
+
+    assert html =~ "Choose today or a later date."
+    assert WeekPlans.get_slot(slot.id).recipe_id == replacement.id
+  end
+
   test "previews and commits an imported recipe with its split", %{conn: conn} do
     Req.Test.stub(:recipe_import, fn conn -> Req.Test.html(conn, @import_html) end)
 
@@ -192,6 +653,139 @@ defmodule MiseWeb.RecipesLiveTest do
     assert recipe
     assert Recipes.components(recipe) == []
     assert length(Recipes.core_ingredients(recipe)) == 2
+  end
+
+  test "editing fields in the import review keeps the proposal open", %{conn: conn} do
+    Req.Test.stub(:recipe_import, fn conn -> Req.Test.html(conn, @structured_import_html) end)
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/import")
+    Req.Test.allow(:recipe_import, self(), view.pid)
+
+    view
+    |> form("form[phx-submit=preview]", %{"url" => "https://example.com/onion-soup"})
+    |> render_submit()
+
+    html =
+      view
+      |> form("#import-commit", %{
+        "import[title]" => "Onion Soup Deluxe",
+        "import[ingredients][0][name]" => "yellow onion"
+      })
+      |> render_change()
+
+    assert html =~ "Review before saving"
+    assert html =~ "Onion Soup Deluxe"
+
+    assert has_element?(
+             view,
+             ~s(input[name="import[ingredients][0][name]"][value="yellow onion"])
+           )
+  end
+
+  test "shows a chooser for multiple recipes and imports the reviewed one", %{conn: conn} do
+    Req.Test.stub(:recipe_import, fn conn -> Req.Test.html(conn, @multi_import_html) end)
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/import")
+    Req.Test.allow(:recipe_import, self(), view.pid)
+
+    html =
+      view
+      |> form("form[phx-submit=preview]", %{"url" => "https://example.com/multi"})
+      |> render_submit()
+
+    assert html =~ "2 recipes found"
+    assert html =~ "First Soup"
+    assert html =~ "Second Soup"
+    assert Recipes.list_recipes() == []
+
+    html =
+      view
+      |> element(~s(#import-candidate-1 button[phx-click="review_proposal"]))
+      |> render_click()
+
+    assert html =~ "Second Soup"
+
+    assert {:error, {:live_redirect, %{to: "/recipes"}}} =
+             view
+             |> form("#import-commit", %{
+               "import[title]" => "Second Soup Edited",
+               "import[role]" => "entree",
+               "import[servings]" => "2"
+             })
+             |> render_submit()
+
+    assert Recipes.get_recipe_by_slug("second-soup-edited")
+    refute Recipes.get_recipe_by_slug("first-soup")
+  end
+
+  test "imports several selected recipes as separate recipes with review edits", %{conn: conn} do
+    Req.Test.stub(:recipe_import, fn conn -> Req.Test.html(conn, @multi_import_html) end)
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/import")
+    Req.Test.allow(:recipe_import, self(), view.pid)
+
+    view
+    |> form("form[phx-submit=preview]", %{"url" => "https://example.com/multi"})
+    |> render_submit()
+
+    view
+    |> element(~s(#import-candidate-1 input[phx-click="toggle_selection"]))
+    |> render_click()
+
+    assert {:error, {:live_redirect, %{to: "/recipes"}}} =
+             view
+             |> form("#import-commit", %{
+               "import[title]" => "First Soup Edited",
+               "import[role]" => "entree",
+               "import[servings]" => "2"
+             })
+             |> render_submit()
+
+    first = Recipes.get_recipe_by_slug("first-soup-edited")
+    second = Recipes.get_recipe_by_slug("second-soup")
+    assert first
+    assert second
+    assert first.id != second.id
+    assert Recipes.components(first) == []
+    assert Recipes.components(second) == []
+    assert length(Recipes.core_ingredients(first)) == 1
+    assert length(Recipes.core_ingredients(second)) == 2
+  end
+
+  test "rolls back all selected recipes when one fails validation", %{conn: conn} do
+    Req.Test.stub(:recipe_import, fn conn -> Req.Test.html(conn, @multi_import_html) end)
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/import")
+    Req.Test.allow(:recipe_import, self(), view.pid)
+
+    view
+    |> form("form[phx-submit=preview]", %{"url" => "https://example.com/multi"})
+    |> render_submit()
+
+    view
+    |> element(~s(#import-candidate-1 input[phx-click="toggle_selection"]))
+    |> render_click()
+
+    view
+    |> element(~s(#import-candidate-1 button[phx-click="review_proposal"]))
+    |> render_click()
+
+    html =
+      view
+      |> form("#import-commit", %{
+        "import[title]" => "",
+        "import[role]" => "entree",
+        "import[servings]" => "2"
+      })
+      |> render_submit()
+
+    assert html =~ "title can"
+    assert html =~ "Review before saving"
+    assert Recipes.list_recipes() == []
   end
 
   test "reports unsafe import URLs", %{conn: conn} do
@@ -284,6 +878,34 @@ defmodule MiseWeb.RecipesLiveTest do
     assert Mise.Recipes.list_recipes() == []
   end
 
+  test "reads multiple cookbook photos into one review", %{conn: conn} do
+    Application.put_env(:mise, :photo_import_fixture, %{
+      "title" => "Two-page Soup",
+      "servings" => 4,
+      "raw_ingredients" => ["200 g onion", "1 each garlic"],
+      "instructions" => "Cook the onions, then add the garlic.",
+      "confidence" => 0.9
+    })
+
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/import")
+
+    photo =
+      file_input(view, "#photo-import", :photo, [
+        %{name: "page1.jpg", content: <<0xFF, 0xD8, 0xFF, 0xE0>>, type: "image/jpeg"},
+        %{name: "page2.png", content: <<0x89, 0x50, 0x4E, 0x47>>, type: "image/png"}
+      ])
+
+    render_upload(photo, "page1.jpg")
+    render_upload(photo, "page2.png")
+    html = view |> form("#photo-import", %{}) |> render_submit()
+
+    assert html =~ "Two-page Soup"
+    assert html =~ "Review before saving"
+    assert html =~ "200 g onion"
+    assert Mise.Recipes.list_recipes() == []
+  end
+
   test "reports when photo reading is not configured", %{conn: conn} do
     Application.put_env(:mise, :photo_import_fixture, {:error, :vision_unavailable})
 
@@ -329,7 +951,7 @@ defmodule MiseWeb.RecipesLiveTest do
 
     # The same handle drives native drag on desktop and pointer drag on touch.
     assert has_element?(view, "#ingredient-rows[phx-hook='IngredientReorder']")
-    assert has_element?(view, "button[data-drag-handle][draggable='true']")
+    assert has_element?(view, "[data-drag-handle][draggable='true']")
 
     view
     |> render_hook("reorder_ingredient", %{"from" => 0, "to" => 1})

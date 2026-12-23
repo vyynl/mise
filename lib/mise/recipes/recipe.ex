@@ -25,7 +25,7 @@ defmodule Mise.Recipes.Recipe do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias Mise.Recipes.StringList
+  alias Mise.Recipes.{Instructions, StringList}
 
   @roles [:entree, :side, :snack, :breakfast, :dessert, :sauce, :bread, :drink, :component]
   @meal_tags [:breakfast, :lunch, :dinner, :snacks]
@@ -68,7 +68,7 @@ defmodule Mise.Recipes.Recipe do
   end
 
   def changeset(recipe, attrs) do
-    attrs = default_meal_tags_on_insert(recipe, attrs)
+    attrs = default_meal_tags_on_insert(recipe, normalize_text_fields(attrs))
 
     recipe
     |> cast(attrs, [
@@ -112,6 +112,19 @@ defmodule Mise.Recipes.Recipe do
     |> validate_number(:cooked_weight_per_serving_g, greater_than: 0)
     |> validate_number(:raw_weight_per_serving_g, greater_than: 0)
     |> unique_constraint(:slug)
+  end
+
+  defp normalize_text_fields(attrs) do
+    attrs
+    |> normalize_text_field(:instructions)
+    |> normalize_text_field(:notes)
+  end
+
+  defp normalize_text_field(attrs, key) do
+    case Map.get(attrs, key) do
+      value when is_binary(value) -> Map.put(attrs, key, Instructions.normalize_text(value))
+      _other -> attrs
+    end
   end
 
   @doc """

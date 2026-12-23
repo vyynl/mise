@@ -61,6 +61,26 @@ defmodule Mise.Recipes.PhotoImportTest do
     refute attrs.instructions =~ "calories"
   end
 
+  test "propose_many validates the photo count and supports several pages" do
+    Application.put_env(:mise, :photo_import_fixture, %{
+      "title" => "Photo Soup",
+      "raw_ingredients" => ["200 g onion"],
+      "confidence" => 0.9
+    })
+
+    assert {:ok, %{title: "Photo Soup"}} =
+             PhotoImport.propose_many(
+               [{<<0xFF>>, "image/jpeg"}, {<<0xFE>>, "image/png"}],
+               show_nutrition: false
+             )
+
+    assert {:error, :no_images} = PhotoImport.propose_many([])
+    assert {:error, :invalid_image} = PhotoImport.propose_many([{"", "image/jpeg"}])
+
+    too_many = for _ <- 1..6, do: {<<0xFF>>, "image/jpeg"}
+    assert {:error, :too_many_images} = PhotoImport.propose_many(too_many)
+  end
+
   test "rejects unsupported image types" do
     Application.put_env(:mise, :photo_import_fixture, %{
       "title" => "Photo Soup",
@@ -176,5 +196,56 @@ defmodule Mise.Recipes.PhotoImportTest do
            ] = request["messages"] |> Enum.drop(1)
 
     assert String.starts_with?(url, "data:image/jpeg;base64,")
+  end
+
+  test "the OpenAI-compatible adapter sends multiple photos in one request" do
+    previous = Application.get_env(:mise, :photo_import)
+
+    on_exit(fn -> Application.put_env(:mise, :photo_import, previous) end)
+
+    Application.put_env(:mise, :photo_import,
+      adapter: OpenAiCompatible,
+      api_key: "test-key",
+      base_url: "http://vision.test/v1",
+      model: "vision-model",
+      timeout_ms: 1_000,
+      req_options: [plug: {Req.Test, :photo_import}]
+    )
+
+    Req.Test.stub(:photo_import, fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      send(self(), {:vision_request, Jason.decode!(body)})
+
+      Req.Test.json(conn, %{
+        "choices" => [
+          %{
+            "message" => %{
+              "content" =>
+                Jason.encode!(%{
+                  "title" => "Multi-page Soup",
+                  "raw_ingredients" => ["1 onion"],
+                  "confidence" => 0.8
+                })
+            }
+          }
+        ]
+      })
+    end)
+
+    assert {:ok, %{title: "Multi-page Soup"}} =
+             PhotoImport.propose_many([{<<1>>, "image/jpeg"}, {<<2>>, "image/png"}])
+
+    assert_received {:vision_request, request}
+
+    assert [%{"content" => [%{"type" => "text"} | images]}] =
+             request["messages"] |> Enum.drop(1)
+
+    assert length(images) == 2
+    assert Enum.all?(images, &(&1["type"] == "image_url"))
+
+    assert Enum.map(images, & &1["image_url"]["url"]) == [
+             "data:image/jpeg;base64,#{Base.encode64(<<1>>)}",
+             "data:image/png;base64,#{Base.encode64(<<2>>)}"
+           ]
   end
 end

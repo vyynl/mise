@@ -23,7 +23,7 @@ defmodule MiseWeb.Layouts do
   ]
 
   @secondary_nav [
-    {:ingredients, "/ingredients", "Ingredients", "hero-beaker"},
+    {:ingredients, "/pantry", "Pantry", "hero-archive-box"},
     {:chat, "/chat", "Chat", "hero-chat-bubble-left-right"},
     {:planning, "/settings/planning", "Planning", "hero-adjustments-horizontal"},
     {:security, "/settings/security", "Security", "hero-shield-check"}
@@ -33,6 +33,7 @@ defmodule MiseWeb.Layouts do
   attr :current_user, :any, default: nil
   attr :current_scope, :map, default: nil
   attr :active, :any, default: nil, doc: "the active primary nav key, e.g. :plans"
+  attr :wide, :boolean, default: false, doc: "let full-width cooking views use the window width"
 
   slot :inner_block, required: true
 
@@ -54,7 +55,7 @@ defmodule MiseWeb.Layouts do
       :if={@current_user}
       class="sticky top-0 z-40 border-b border-base-300 bg-base-100/95 backdrop-blur"
     >
-      <div class="page flex min-h-14 items-center gap-3">
+      <div class={["page flex min-h-14 items-center gap-3", @wide && "max-w-none"]}>
         <.brand_link />
 
         <nav class="ml-auto hidden items-center gap-0.5 lg:flex" aria-label="Main">
@@ -65,7 +66,6 @@ defmodule MiseWeb.Layouts do
             icon={icon}
             active={@active == key}
           />
-          <span class="mx-1 h-6 w-px bg-base-300" aria-hidden="true" />
           <.nav_link
             :for={{key, path, label, icon} <- @secondary_nav}
             path={path}
@@ -104,7 +104,14 @@ defmodule MiseWeb.Layouts do
       </div>
     </header>
 
-    <main id="main-content" class={["page app-main py-6 sm:py-8", !@current_user && "py-10"]}>
+    <main
+      id="main-content"
+      class={[
+        "page app-main py-6 sm:py-8",
+        !@current_user && "py-10",
+        @wide && "max-w-none"
+      ]}
+    >
       {render_slot(@inner_block)}
     </main>
 
@@ -298,18 +305,19 @@ defmodule MiseWeb.Layouts do
   """
   attr :flash, :map, default: %{}
   attr :current_user, :any, default: nil
+  attr :wide, :boolean, default: false, doc: "let recipe pages use the window width"
   slot :inner_block, required: true
 
   def public(assigns) do
     ~H"""
     <header class="border-b border-base-300">
-      <div class="page flex min-h-14 items-center justify-between gap-3">
-        <.link navigate={~p"/browse"} class="flex min-h-11 items-center gap-2">
+      <div class={["page flex min-h-14 items-center justify-between gap-3", @wide && "max-w-none"]}>
+        <.link navigate={~p"/"} class="flex min-h-11 items-center gap-2">
           <img src={~p"/images/logo.svg"} width="26" height="26" alt="" />
           <span class="font-display text-lg font-semibold">Mise</span>
         </.link>
         <nav class="flex items-center gap-1" aria-label="Public">
-          <.link navigate={~p"/browse"} class="nav-link">Browse</.link>
+          <.link navigate={~p"/recipes"} class="nav-link">Recipes</.link>
           <.link
             :if={@current_user}
             navigate={~p"/"}
@@ -322,7 +330,7 @@ defmodule MiseWeb.Layouts do
       </div>
     </header>
 
-    <main id="main-content" class="page py-8 sm:py-12">
+    <main id="main-content" class={["page py-8 sm:py-12", @wide && "max-w-none"]}>
       {render_slot(@inner_block)}
     </main>
 

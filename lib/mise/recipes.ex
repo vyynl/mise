@@ -6,8 +6,9 @@ defmodule Mise.Recipes do
   `recipe_links`. Ingredient rows are created through
   `Mise.Ingredients.InternalApi`, never written here.
 
-  Imports are proposals until `commit_import/3` is called after user
-  confirmation. Decomposition creates child recipes linked `component_of`;
+  Imports are proposals until `commit_import/3` or `commit_import_many/3` is
+  called after user confirmation. Multi-import commits every selected proposal
+  in one transaction. Decomposition creates child recipes linked `component_of`;
   pairings are links, never ingredient rows, so they stay out of core
   ingredients and public `recipeIngredient`.
   """
@@ -161,6 +162,13 @@ defmodule Mise.Recipes do
   def update_recipe(%Recipe{} = recipe, attrs) do
     {raw_ingredients, attrs} = Map.pop(attrs, :raw_ingredients)
     {structured, attrs} = Map.pop(attrs, :ingredients)
+
+    attrs =
+      if is_nil(raw_ingredients) do
+        attrs
+      else
+        Map.put(attrs, :raw_ingredients, normalize_raw_ingredients(raw_ingredients))
+      end
 
     Repo.transaction(fn ->
       with {:ok, updated} <-
@@ -343,6 +351,40 @@ defmodule Mise.Recipes do
   proposal's proposed split; pass `[]` to reject the split.
   """
   def commit_import(%{} = proposal, %Mise.Accounts.User{} = user, opts \\ []) do
+    Repo.transaction(fn ->
+      case do_commit_import(proposal, user, opts) do
+        {:ok, recipe} -> recipe
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  @doc """
+  Commits several reviewed proposals in one transaction.
+
+  Either every selected recipe is created or none are. Each proposal is still
+  validated through the same recipe changeset and ingredient pipeline as
+  `commit_import/3`, and separate proposals stay separate recipes.
+  """
+  def commit_import_many(proposals, user, opts \\ [])
+
+  def commit_import_many([], _user, _opts), do: {:error, :no_proposals}
+
+  def commit_import_many(proposals, %Mise.Accounts.User{} = user, opts)
+      when is_list(proposals) do
+    Repo.transaction(fn -> insert_proposals(proposals, user, opts, []) end)
+  end
+
+  defp insert_proposals([], _user, _opts, recipes), do: Enum.reverse(recipes)
+
+  defp insert_proposals([proposal | rest], user, opts, recipes) do
+    case do_commit_import(proposal, user, opts) do
+      {:ok, recipe} -> insert_proposals(rest, user, opts, [recipe | recipes])
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp do_commit_import(%{} = proposal, %Mise.Accounts.User{} = user, opts) do
     components = Keyword.get(opts, :components, Map.get(proposal, :components, []))
     public = Keyword.get(opts, :public, false)
 
@@ -363,6 +405,7 @@ defmodule Mise.Recipes do
         passive_note: proposal[:passive_note],
         instructions: proposal[:instructions],
         image_url: proposal[:image_url],
+        notes: proposal[:notes] || proposal[:description],
         source_url: proposal[:source_url],
         raw_ingredients: proposal[:raw_ingredients] || [],
         ingredients: proposal[:ingredients],
@@ -370,14 +413,9 @@ defmodule Mise.Recipes do
       }
       |> Map.merge(meal_tags)
 
-    Repo.transaction(fn ->
-      with {:ok, recipe} <- do_create_recipe(attrs, user),
-           {:ok, recipe} <- do_attach_components(recipe, components, user) do
-        recipe
-      else
-        {:error, reason} -> Repo.rollback(reason)
-      end
-    end)
+    with {:ok, recipe} <- do_create_recipe(attrs, user) do
+      do_attach_components(recipe, components, user)
+    end
   end
 
   # ---------------------------------------------------------------------------

@@ -3,11 +3,18 @@ defmodule Mise.Recipes.Importer do
   Recipe URL import: schema.org JSON-LD merged field by field with an HTML
   fallback.
 
-  `fetch/2` returns a **proposal** map; nothing is written. JSON-LD is input,
-  not an all-or-nothing answer: a `Recipe` node that omits ingredients,
-  instructions, or times falls back per field, and every field records where it
-  came from. The review screen calls `Mise.Recipes.commit_import/3` after the
-  user corrects anything.
+  `fetch_many/2` and `parse_many/2` return a list of **proposal** maps; nothing
+  is written. JSON-LD is input, not an all-or-nothing answer: a `Recipe` node
+  that omits ingredients, instructions, or times falls back per field, and every
+  field records where it came from. `fetch/2` and `parse/2` keep returning the
+  first proposal for the single-recipe path. The review screen calls
+  `Mise.Recipes.commit_import/3` or `commit_import_many/3` after the user
+  corrects and selects recipes.
+
+  Multiple Recipe nodes are collected from JSON-LD arrays and `@graph`. Pages
+  that render several recipes in one HTML ingredients/directions pair are split
+  deterministically by repeated recipe-title headings; pages without a reliable
+  split stay one proposal with the existing warnings.
 
   Decomposition is deliberately conservative. A `HowToSection` is only proposed
   as a component when the section owns ingredient data (or an adapter marks it);
@@ -23,29 +30,50 @@ defmodule Mise.Recipes.Importer do
     Duration,
     HtmlExtractor,
     IngredientParser,
+    Instructions,
     UrlGuard
   }
 
-  @doc "Fetches and parses a recipe URL into an annotated proposal."
-  def fetch(url, opts \\ []) do
+  @doc "Fetches and parses a recipe URL into an annotated proposal list."
+  def fetch_many(url, opts \\ []) do
     with {:ok, uri} <- UrlGuard.validate(url),
          {:ok, %{status: 200, body: body}} <- request(uri, opts),
-         {:ok, proposal} <- parse(body, URI.to_string(uri)) do
-      {:ok, annotate(proposal)}
+         {:ok, proposals} <- parse_many(body, URI.to_string(uri)) do
+      {:ok, Enum.map(proposals, &annotate/1)}
     else
       {:error, reason} -> {:error, reason}
       {:ok, %{status: status}} -> {:error, {:http_status, status}}
     end
   end
 
-  @doc "Parses HTML into a deterministic proposal. Exposed for tests and paste-in imports."
-  def parse(html, url \\ nil) when is_binary(html) do
+  @doc "Fetches and parses a recipe URL into an annotated single proposal."
+  def fetch(url, opts \\ []) do
+    case fetch_many(url, opts) do
+      {:ok, [proposal | _rest]} -> {:ok, proposal}
+      {:ok, []} -> {:error, :no_recipe}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Parses HTML into deterministic proposals. Exposed for tests and paste-in imports.
+  """
+  def parse_many(html, url \\ nil) when is_binary(html) do
     case Floki.parse_document(html) do
       {:ok, document} ->
-        {:ok, build_proposal(document, url)}
+        {:ok, build_proposals(document, url)}
 
       {:error, _reason} ->
         {:error, :invalid_html}
+    end
+  end
+
+  @doc "Parses HTML into the first deterministic proposal for the single-recipe path."
+  def parse(html, url \\ nil) when is_binary(html) do
+    case parse_many(html, url) do
+      {:ok, [proposal | _rest]} -> {:ok, proposal}
+      {:ok, []} -> {:error, :no_recipe}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -65,13 +93,17 @@ defmodule Mise.Recipes.Importer do
       role: :entree,
       cuisine: blank(field(attrs, :cuisine)),
       chef_or_origin: nil,
+      notes:
+        Instructions.normalize_text(
+          blank(field(attrs, :notes)) || blank(field(attrs, :description))
+        ),
       servings: positive_count(field(attrs, :servings)) || 2,
       prep_minutes: non_negative_count(field(attrs, :prep_minutes)),
       cook_minutes: non_negative_count(field(attrs, :cook_minutes)),
       active_minutes: non_negative_count(field(attrs, :prep_minutes)),
       passive_minutes: nil,
       passive_note: nil,
-      instructions: blank(field(attrs, :instructions)) || "",
+      instructions: Instructions.normalize_text(blank(field(attrs, :instructions)) || "") || "",
       image_url: nil,
       raw_ingredients: raw,
       ingredients: parse_ingredient_lines(lines),
@@ -160,9 +192,68 @@ defmodule Mise.Recipes.Importer do
   # Field merge
   # ---------------------------------------------------------------------------
 
-  defp build_proposal(document, url) do
-    json = json_ld_recipe(document)
-    html = HtmlExtractor.extract(document)
+  defp build_proposals(document, url) do
+    json_nodes = json_ld_recipes(document)
+    html_blocks = HtmlExtractor.extract_many(document)
+
+    proposals =
+      cond do
+        json_nodes == [] ->
+          Enum.map(html_blocks, &build_proposal(nil, &1, url))
+
+        match?([_, _ | _], json_nodes) ->
+          multi_json_proposals(json_nodes, html_blocks, url)
+
+        true ->
+          [node] = json_nodes
+          single_json_proposals(node, html_blocks, url)
+      end
+
+    Enum.reject(proposals, &empty_proposal?/1)
+  end
+
+  defp multi_json_proposals(json_nodes, html_blocks, url) do
+    proposals =
+      Enum.map(json_nodes, fn node ->
+        html = matching_html_block(html_blocks, node) || empty_html()
+        build_proposal(node, html, url)
+      end)
+
+    proposals ++ extra_html_proposals(json_nodes, html_blocks, url)
+  end
+
+  defp extra_html_proposals(json_nodes, html_blocks, url) do
+    if length(html_blocks) > 1 do
+      matched_titles = MapSet.new(json_nodes, &title_key(&1["name"]))
+
+      html_blocks
+      |> Enum.reject(fn html -> MapSet.member?(matched_titles, title_key(html.title)) end)
+      |> Enum.map(&build_proposal(nil, &1, url))
+    else
+      []
+    end
+  end
+
+  defp single_json_proposals(node, [], url), do: [build_proposal(node, empty_html(), url)]
+  defp single_json_proposals(node, [html], url), do: [build_proposal(node, html, url)]
+
+  defp single_json_proposals(node, html_blocks, url) do
+    Enum.map(html_blocks, fn html ->
+      if title_match?(node["name"], html.title) do
+        build_proposal(node, html, url)
+      else
+        build_proposal(nil, html, url) |> apply_page_metadata(node)
+      end
+    end)
+  end
+
+  defp empty_proposal?(proposal) do
+    proposal.title in [nil, "Imported recipe"] and proposal.raw_ingredients == [] and
+      proposal.instructions in [nil, ""] and is_nil(proposal.image_url) and
+      proposal.components == []
+  end
+
+  defp build_proposal(json, html, url) do
     fields = merge_fields(json, html)
 
     %{
@@ -170,6 +261,7 @@ defmodule Mise.Recipes.Importer do
       role: infer_role(json),
       cuisine: first_string(json && json["recipeCuisine"]),
       chef_or_origin: author_name(json && json["author"]),
+      notes: Instructions.normalize_text(fields.description),
       servings: parse_yield(json && json["recipeYield"], html.servings),
       prep_minutes: fields.prep_minutes,
       cook_minutes: fields.cook_minutes,
@@ -187,10 +279,61 @@ defmodule Mise.Recipes.Importer do
     }
   end
 
+  defp matching_html_block(html_blocks, node) do
+    Enum.find(html_blocks, fn html -> title_match?(node["name"], html.title) end)
+  end
+
+  defp title_match?(json_title, html_title) do
+    key = title_key(json_title)
+    key != nil and key == title_key(html_title)
+  end
+
+  defp title_key(nil), do: nil
+
+  defp title_key(title) do
+    title
+    |> to_string()
+    |> String.downcase()
+    |> String.replace(~r/[^\p{L}\p{N}]+/u, " ")
+    |> String.trim()
+    |> then(fn key -> if key == "", do: nil, else: key end)
+  end
+
+  defp apply_page_metadata(proposal, node) do
+    %{
+      proposal
+      | role: if(proposal.role == :entree, do: infer_role(node), else: proposal.role),
+        cuisine: proposal.cuisine || first_string(node["recipeCuisine"]),
+        chef_or_origin: proposal.chef_or_origin || author_name(node["author"]),
+        image_url: proposal.image_url || image_url(node["image"])
+    }
+  end
+
+  defp empty_html do
+    %{
+      title: nil,
+      description: nil,
+      ingredients: [],
+      instructions: "",
+      servings: 2,
+      image_url: nil,
+      times: %{prep: nil, cook: nil, total: nil}
+    }
+  end
+
+  defp normalize_inline(text) do
+    text
+    |> to_string()
+    |> String.replace(~r/[\r\n\t]+/u, " ")
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+  end
+
   defp merge_fields(json, html) do
     {title, title_source, title_warnings} = merge_title(json, html)
     {ingredient_lines, ingredients_source, ingredient_warnings} = merge_ingredients(json, html)
     {instructions, instructions_source, instruction_warnings} = merge_instructions(json, html)
+    description = merge_description(json, html)
 
     {prep_minutes, prep_note, prep_source, prep_warnings} =
       merge_time(json && json["prepTime"], html.times.prep, "prep")
@@ -203,6 +346,7 @@ defmodule Mise.Recipes.Importer do
 
     %{
       title: title,
+      description: description,
       ingredient_lines: ingredient_lines,
       instructions: instructions,
       prep_minutes: prep_minutes,
@@ -261,7 +405,7 @@ defmodule Mise.Recipes.Importer do
 
   defp merge_instructions(json, html) do
     json_text = instructions_text(kernel_get(json, "recipeInstructions"))
-    html_text = html.instructions
+    html_text = Instructions.normalize_text(html.instructions) || ""
 
     cond do
       json_text != "" ->
@@ -275,24 +419,71 @@ defmodule Mise.Recipes.Importer do
     end
   end
 
+  defp merge_description(json, html) do
+    blank(json && json["description"]) || blank(html.description)
+  end
+
   # ---------------------------------------------------------------------------
   # JSON-LD
   # ---------------------------------------------------------------------------
 
-  defp json_ld_recipe(document) do
+  defp json_ld_recipes(document) do
     document
     |> Floki.find(~s(script[type="application/ld+json"]))
     |> Enum.flat_map(fn script -> script |> Floki.text(js: true) |> decode_json() end)
     |> Enum.flat_map(&candidates/1)
-    |> Enum.find(&recipe_node?/1)
+    |> Enum.filter(&recipe_node?/1)
+    |> Enum.uniq()
   end
 
   defp decode_json(text) do
     text = String.trim(text)
 
     case Jason.decode(text) do
-      {:ok, value} -> [value]
-      {:error, _} -> []
+      {:ok, value} ->
+        [value]
+
+      {:error, _reason} ->
+        case Jason.decode(escape_control_characters(text)) do
+          {:ok, value} -> [value]
+          {:error, _reason} -> []
+        end
+    end
+  end
+
+  defp escape_control_characters(text), do: do_escape_controls(text, false, false, [])
+
+  defp do_escape_controls(<<>>, _in_string, _escaped, acc) do
+    acc |> Enum.reverse() |> IO.iodata_to_binary()
+  end
+
+  defp do_escape_controls(<<char::utf8, rest::binary>>, in_string, escaped, acc) do
+    cond do
+      escaped ->
+        do_escape_controls(rest, in_string, false, [<<char::utf8>> | acc])
+
+      in_string and char == ?\\ ->
+        do_escape_controls(rest, in_string, true, ["\\" | acc])
+
+      char == ?" ->
+        do_escape_controls(rest, not in_string, false, [~s(") | acc])
+
+      in_string and char < 0x20 ->
+        do_escape_controls(rest, true, false, [control_escape(char) | acc])
+
+      true ->
+        do_escape_controls(rest, in_string, false, [<<char::utf8>> | acc])
+    end
+  end
+
+  defp control_escape(char) do
+    case char do
+      ?\n -> "\\n"
+      ?\r -> "\\r"
+      ?\t -> "\\t"
+      ?\b -> "\\b"
+      ?\f -> "\\f"
+      other -> "\\u" <> String.pad_leading(Integer.to_string(other, 16), 4, "0")
     end
   end
 
@@ -328,7 +519,7 @@ defmodule Mise.Recipes.Importer do
     value
     |> List.wrap()
     |> Enum.flat_map(fn
-      line when is_binary(line) -> [String.trim(line)]
+      line when is_binary(line) -> [normalize_inline(line)]
       _ -> []
     end)
     |> Enum.reject(&(&1 == ""))
@@ -337,10 +528,12 @@ defmodule Mise.Recipes.Importer do
   defp instructions_text(value) do
     value
     |> instruction_blocks()
-    |> Enum.map_join("\n\n", & &1)
+    |> Enum.map(&Instructions.normalize_text/1)
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join("\n\n")
   end
 
-  defp instruction_blocks(value) when is_binary(value), do: [String.trim(value)]
+  defp instruction_blocks(value) when is_binary(value), do: [value]
 
   defp instruction_blocks(value) when is_list(value) do
     value

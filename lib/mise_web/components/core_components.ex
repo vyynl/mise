@@ -585,7 +585,7 @@ defmodule MiseWeb.CoreComponents do
   @doc "A small status badge."
   attr :tone, :atom,
     default: :neutral,
-    values: [:neutral, :primary, :success, :warning, :info, :muted]
+    values: [:neutral, :primary, :success, :warning, :info, :muted, :none]
 
   attr :class, :any, default: nil
   slot :inner_block, required: true
@@ -598,6 +598,34 @@ defmodule MiseWeb.CoreComponents do
     """
   end
 
+  @doc "Gentle color classes for meal-tag badges."
+  def meal_tag_class(tag) do
+    case meal_tag_atom(tag) do
+      :meal_breakfast ->
+        "border-amber-200 bg-amber-100 text-amber-900 dark:border-amber-700/60 dark:bg-amber-900/30 dark:text-amber-100"
+
+      :meal_lunch ->
+        "border-emerald-200 bg-emerald-100 text-emerald-900 dark:border-emerald-700/60 dark:bg-emerald-900/30 dark:text-emerald-100"
+
+      :meal_dinner ->
+        "border-sky-200 bg-sky-100 text-sky-900 dark:border-sky-700/60 dark:bg-sky-950/40 dark:text-sky-100"
+
+      :meal_snacks ->
+        "border-rose-200 bg-rose-100 text-rose-900 dark:border-rose-700/60 dark:bg-rose-900/30 dark:text-rose-100"
+
+      _other ->
+        "border-base-300 bg-base-200 text-base-content"
+    end
+  end
+
+  defp meal_tag_atom("breakfast"), do: :meal_breakfast
+  defp meal_tag_atom("lunch"), do: :meal_lunch
+  defp meal_tag_atom("dinner"), do: :meal_dinner
+  defp meal_tag_atom("snacks"), do: :meal_snacks
+  defp meal_tag_atom("snack"), do: :meal_snacks
+  defp meal_tag_atom(tag), do: tag
+
+  defp tone_class(:none), do: ""
   defp tone_class(:primary), do: "badge-primary"
   defp tone_class(:success), do: "badge-success"
   defp tone_class(:warning), do: "badge-warning"

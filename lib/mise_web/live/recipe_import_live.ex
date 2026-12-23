@@ -12,7 +12,7 @@ defmodule MiseWeb.RecipeImportLive do
 
   alias Mise.Ingredients.Matcher
   alias Mise.Recipes
-  alias Mise.Recipes.{Importer, Measurement, PhotoImport, Recipe}
+  alias Mise.Recipes.{Importer, Instructions, Measurement, PhotoImport, Recipe}
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
@@ -23,13 +23,16 @@ defmodule MiseWeb.RecipeImportLive do
      |> assign(:page_title, "Import recipe")
      |> assign(:url, "")
      |> assign(:proposal, nil)
+     |> assign(:proposals, [])
+     |> assign(:active_index, 0)
+     |> assign(:selected, [])
      |> assign(:error, nil)
      |> assign(:photo_error, nil)
      |> assign(:form_errors, [])
      |> assign(:include_components, false)
      |> allow_upload(:photo,
-       accept: ~w(.jpg .jpeg .png .webp),
-       max_entries: 1,
+       accept: ~w(.jpg .jpeg .png .webp image/jpeg image/png image/webp),
+       max_entries: PhotoImport.max_images(),
        max_file_size: 10_000_000
      )}
   end
@@ -56,11 +59,26 @@ defmodule MiseWeb.RecipeImportLive do
     end
   end
 
-  def handle_event("commit", %{"import" => params}, socket) do
-    case MiseWeb.LiveAuth.authorize(socket) do
-      {:ok, user} -> commit(socket, user, params)
-      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
-    end
+  def handle_event("commit", %{"import" => params} = event, socket) do
+    authorize_event(socket, fn user -> commit(socket, user, params, event) end)
+  end
+
+  def handle_event("toggle_selection", %{"index" => index}, socket) do
+    authorize_event(socket, fn _user ->
+      {:noreply, assign(socket, :selected, toggle_selected(socket, index))}
+    end)
+  end
+
+  def handle_event("select_recipes", %{"selected" => selected}, socket) do
+    authorize_event(socket, fn _user ->
+      indices = parse_selected_indices(selected, length(socket.assigns.proposals))
+      {:noreply, assign(socket, :selected, indices)}
+    end)
+  end
+
+  def handle_event(event, %{"index" => index}, socket)
+      when event in ["review_proposal", "select_proposal", "choose_proposal"] do
+    authorize_event(socket, fn _user -> {:noreply, review_proposal(socket, index)} end)
   end
 
   def handle_event("validate_photo", _params, socket), do: {:noreply, socket}
@@ -75,7 +93,7 @@ defmodule MiseWeb.RecipeImportLive do
   def handle_event("preview_changed", %{"import" => params}, socket) do
     case {MiseWeb.LiveAuth.authorize(socket), socket.assigns.proposal} do
       {{:ok, _user}, %{} = proposal} ->
-        {:noreply, assign(socket, :proposal, apply_preview_changes(proposal, params))}
+        {:noreply, update_active_proposal(socket, proposal, &apply_preview_changes(&1, params))}
 
       {{:ok, _user}, nil} ->
         {:noreply, socket}
@@ -96,10 +114,71 @@ defmodule MiseWeb.RecipeImportLive do
     update_ingredient_rows(socket, fn rows -> move_row(rows, from, to) end)
   end
 
+  defp authorize_event(socket, fun) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> fun.(user)
+      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  defp toggle_selected(socket, index) do
+    count = length(socket.assigns.proposals)
+
+    case parse_index(index) do
+      position when is_integer(position) and position >= 0 and position < count ->
+        toggle_selected_position(socket.assigns.selected, position)
+
+      _position ->
+        socket.assigns.selected
+    end
+  end
+
+  defp toggle_selected_position(selected, position) do
+    if position in selected do
+      List.delete(selected, position)
+    else
+      Enum.sort([position | selected])
+    end
+  end
+
+  defp review_proposal(socket, index) do
+    count = length(socket.assigns.proposals)
+
+    case parse_index(index) do
+      position when is_integer(position) and position >= 0 and position < count ->
+        case Enum.at(socket.assigns.proposals, position) do
+          nil -> socket
+          proposal -> activate_proposal(socket, position, proposal)
+        end
+
+      _position ->
+        socket
+    end
+  end
+
+  defp activate_proposal(socket, position, proposal) do
+    selected =
+      if socket.assigns.selected == [socket.assigns.active_index] do
+        [position]
+      else
+        socket.assigns.selected
+      end
+
+    socket
+    |> assign(:active_index, position)
+    |> assign(:proposal, proposal)
+    |> assign(:selected, selected)
+    |> assign(:form_errors, [])
+    |> assign(:include_components, proposal.components != [])
+  end
+
   defp update_ingredient_rows(socket, update) do
     case {MiseWeb.LiveAuth.authorize(socket), socket.assigns.proposal} do
       {{:ok, _user}, %{ingredients: rows} = proposal} ->
-        {:noreply, assign(socket, :proposal, %{proposal | ingredients: update.(rows)})}
+        {:noreply,
+         update_active_proposal(socket, proposal, fn active ->
+           %{active | ingredients: update.(rows)}
+         end)}
 
       {{:ok, _user}, _proposal} ->
         {:noreply, socket}
@@ -107,6 +186,12 @@ defmodule MiseWeb.RecipeImportLive do
       {{:error, _reason}, _proposal} ->
         {:noreply, put_flash(socket, :error, "Sign in to continue.")}
     end
+  end
+
+  defp update_active_proposal(socket, _proposal, update) do
+    updated = update.(socket.assigns.proposal)
+    proposals = List.replace_at(socket.assigns.proposals, socket.assigns.active_index, updated)
+    assign(socket, proposal: updated, proposals: proposals)
   end
 
   defp remove_row(rows, nil), do: rows
@@ -134,52 +219,71 @@ defmodule MiseWeb.RecipeImportLive do
   defp parse_index(_index), do: nil
 
   defp preview(socket, url) do
-    case Importer.fetch(url) do
-      {:ok, proposal} ->
+    case Importer.fetch_many(url) do
+      {:ok, [proposal | _rest] = proposals} ->
         {:noreply,
          socket
          |> assign(:url, url)
+         |> assign(:proposals, proposals)
          |> assign(:proposal, proposal)
+         |> assign(:active_index, 0)
+         |> assign(:selected, [0])
          |> assign(:error, nil)
          |> assign(:form_errors, [])
          |> assign(:include_components, proposal.components != [])}
+
+      {:ok, []} ->
+        {:noreply,
+         socket
+         |> assign(:url, url)
+         |> assign(:proposals, [])
+         |> assign(:proposal, nil)
+         |> assign(:active_index, 0)
+         |> assign(:selected, [])
+         |> assign(:error, "No recipes found on that page.")}
 
       {:error, reason} ->
         {:noreply,
          socket
          |> assign(:url, url)
+         |> assign(:proposals, [])
          |> assign(:proposal, nil)
+         |> assign(:active_index, 0)
+         |> assign(:selected, [])
          |> assign(:error, error_message(reason))}
     end
   end
 
   defp photo_preview(socket, user) do
-    results =
+    images =
       consume_uploaded_entries(socket, :photo, fn %{path: path}, entry ->
-        {:ok,
-         PhotoImport.propose(File.read!(path), entry.client_type,
-           show_nutrition: user.show_nutrition
-         )}
+        {:ok, {File.read!(path), entry.client_type}}
       end)
 
-    case results do
-      [{:ok, attrs}] ->
-        proposal = Importer.from_text(attrs)
-
-        {:noreply,
-         socket
-         |> assign(:url, "")
-         |> assign(:proposal, proposal)
-         |> assign(:error, nil)
-         |> assign(:photo_error, nil)
-         |> assign(:form_errors, [])
-         |> assign(:include_components, false)}
-
-      [{:error, reason}] ->
-        {:noreply, assign(socket, :photo_error, photo_error(reason))}
-
+    case images do
       [] ->
-        {:noreply, assign(socket, :photo_error, "Choose a photo first.")}
+        {:noreply, assign(socket, :photo_error, "Choose at least one photo.")}
+
+      photos ->
+        case PhotoImport.propose_many(photos, show_nutrition: user.show_nutrition) do
+          {:ok, attrs} ->
+            proposal = Importer.from_text(attrs)
+
+            {:noreply,
+             socket
+             |> assign(:url, "")
+             |> assign(:proposals, [proposal])
+             |> assign(:proposal, proposal)
+             |> assign(:active_index, 0)
+             |> assign(:selected, [0])
+             |> assign(:error, nil)
+             |> assign(:photo_error, nil)
+             |> assign(:form_errors, [])
+             |> assign(:include_components, false)}
+
+          {:error, reason} ->
+            {:noreply, assign(socket, :photo_error, photo_error(reason))}
+        end
     end
   end
 
@@ -187,7 +291,13 @@ defmodule MiseWeb.RecipeImportLive do
     "Photo reading needs a vision model. Set LLM_API_KEY or LLM_VISION_API_KEY, or enter the recipe manually."
   end
 
-  defp photo_error(:unsupported_image_type), do: "Use a JPEG, PNG or WebP photo."
+  defp photo_error(:no_images), do: "Choose at least one photo."
+  defp photo_error(:invalid_image), do: "Choose at least one valid photo."
+
+  defp photo_error(:too_many_images),
+    do: "Use up to #{PhotoImport.max_images()} photos for one recipe."
+
+  defp photo_error(:unsupported_image_type), do: "Use JPEG, PNG or WebP photos."
 
   defp photo_error({:nutrition_blocked, _reason}) do
     "That page contains nutrition details, which are hidden under your settings. " <>
@@ -206,34 +316,168 @@ defmodule MiseWeb.RecipeImportLive do
     "I couldn't read that photo. Try again, or enter the recipe manually."
   end
 
-  defp commit(socket, user, params) do
-    case socket.assigns.proposal do
-      nil ->
+  defp commit(socket, user, params, event_params) do
+    case socket.assigns.proposals do
+      [] ->
         {:noreply, put_flash(socket, :error, "Preview a URL before importing.")}
 
-      proposal ->
-        merged = Map.merge(proposal, overrides(params))
-        components = if params["include_components"] == "true", do: proposal.components, else: []
-
-        case Recipes.commit_import(merged, user,
-               components: components,
-               public: params["public"] == "true"
-             ) do
-          {:ok, recipe} ->
-            {:noreply,
-             socket
-             |> put_flash(:info, "Imported #{recipe.title}.")
-             |> push_navigate(to: ~p"/recipes")}
-
-          {:error, %Ecto.Changeset{} = changeset} ->
-            {:noreply, assign(socket, :form_errors, error_messages(changeset))}
-
-          {:error, _reason} ->
-            {:noreply,
-             put_flash(socket, :error, "Import failed. Review the fields and try again.")}
-        end
+      proposals ->
+        commit_selected(socket, user, proposals, params, event_params)
     end
   end
+
+  defp commit_selected(socket, user, proposals, params, event_params) do
+    case selected_indices(event_params, params, socket) do
+      {:error, :none} ->
+        {:noreply, put_flash(socket, :error, "Choose at least one recipe to import.")}
+
+      {:ok, indices} ->
+        finish_commit(socket, user, proposals, indices, params)
+    end
+  end
+
+  defp finish_commit(socket, user, proposals, indices, params) do
+    case commit_proposals(socket, user, proposals, indices, params) do
+      {:ok, [recipe]} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Imported #{recipe.title}.")
+         |> push_navigate(to: ~p"/recipes")}
+
+      {:ok, recipes} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Imported #{length(recipes)} recipes.")
+         |> push_navigate(to: ~p"/recipes")}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign(socket, :form_errors, error_messages(changeset))}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Import failed. Review the fields and try again.")}
+    end
+  end
+
+  defp commit_proposals(socket, user, proposals, [index], params) do
+    proposal = Enum.at(proposals, index)
+    public = params["public"] == "true"
+
+    result =
+      if index == socket.assigns.active_index do
+        proposal = active_commit_proposal(proposal, params)
+        Recipes.commit_import(proposal, user, public: public)
+      else
+        Recipes.commit_import(proposal, user, public: public)
+      end
+
+    case result do
+      {:ok, recipe} -> {:ok, [recipe]}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp commit_proposals(socket, user, proposals, indices, params) do
+    selected =
+      Enum.map(indices, fn index ->
+        proposal = Enum.at(proposals, index)
+        active_commit_proposal(proposal, index, socket, params)
+      end)
+
+    Recipes.commit_import_many(selected, user, public: params["public"] == "true")
+  end
+
+  defp active_commit_proposal(proposal, index, socket, params) do
+    if index == socket.assigns.active_index do
+      active_commit_proposal(proposal, params)
+    else
+      proposal
+    end
+  end
+
+  defp active_commit_proposal(proposal, params) do
+    updated = apply_preview_changes(proposal, params)
+
+    updated =
+      if Map.has_key?(params, "title"),
+        do: Map.put(updated, :title, params["title"]),
+        else: updated
+
+    tag_attrs = meal_tag_overrides(params)
+    components = if params["include_components"] == "true", do: proposal.components, else: []
+
+    updated
+    |> Map.merge(tag_attrs)
+    |> Map.put(:components, components)
+  end
+
+  defp meal_tag_overrides(params) do
+    for field <- [:meal_breakfast, :meal_lunch, :meal_dinner, :meal_snacks],
+        Map.has_key?(params, Atom.to_string(field)),
+        into: %{} do
+      {field, params[Atom.to_string(field)] == "true"}
+    end
+  end
+
+  defp selected_indices(event_params, params, socket) do
+    count = length(socket.assigns.proposals)
+
+    case selection_param(event_params, params) do
+      :none -> socket_selected_indices(socket, count)
+      raw -> selected_result(parse_selected_indices(raw, count))
+    end
+  end
+
+  defp selection_param(event_params, params) do
+    candidates = [
+      {event_params, "selected"},
+      {event_params, "selected[]"},
+      {params, "selected"},
+      {params, "selected[]"}
+    ]
+
+    case Enum.find(candidates, fn {map, key} -> Map.has_key?(map, key) end) do
+      nil -> :none
+      {map, key} -> Map.get(map, key)
+    end
+  end
+
+  defp socket_selected_indices(socket, count) do
+    selected = socket.assigns.selected
+    indices = if selected == [], do: [socket.assigns.active_index], else: selected
+    indices = Enum.filter(indices, &valid_index?(&1, count))
+    selected_result(indices)
+  end
+
+  defp selected_result([]), do: {:error, :none}
+  defp selected_result(indices), do: {:ok, indices}
+
+  defp parse_selected_indices(raw, count) do
+    raw
+    |> parse_selection_values()
+    |> Enum.filter(&valid_index?(&1, count))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp parse_selection_values(nil), do: []
+
+  defp parse_selection_values(map) when is_map(map) do
+    Enum.flat_map(map, fn {key, value} ->
+      if value in ["true", "on", "1", true, 1], do: [parse_index(key)], else: []
+    end)
+  end
+
+  defp parse_selection_values(list) when is_list(list) do
+    Enum.flat_map(list, &parse_selection_values/1)
+  end
+
+  defp parse_selection_values(value) when is_binary(value) or is_integer(value) do
+    [parse_index(value)]
+  end
+
+  defp parse_selection_values(_value), do: []
+
+  defp valid_index?(index, count), do: is_integer(index) and index >= 0 and index < count
 
   @impl true
   def render(assigns) do
@@ -251,21 +495,31 @@ defmodule MiseWeb.RecipeImportLive do
       </.page_header>
 
       <div class="mx-auto mt-6 max-w-4xl space-y-4">
-        <.section_card title="Cookbook photo" id="photo">
+        <.section_card title="Cookbook photos" id="photo">
           <form
             id="photo-import"
             phx-submit="photo_preview"
             phx-change="validate_photo"
             class="space-y-3"
           >
-            <.live_file_input upload={@uploads.photo} class="file-input file-input-bordered w-full" />
+            <label class="block w-full">
+              <span class="sr-only">Cookbook photo files</span>
+              <.live_file_input
+                upload={@uploads.photo}
+                class="file-input file-input-bordered w-full"
+              />
+            </label>
             <p class="text-xs muted">
-              JPEG, PNG or WebP. The photo is read by the configured vision model and is
-              not stored. Everything still goes through the review below.
+              JPEG, PNG or WebP, up to {PhotoImport.max_images()} photos for one recipe. On a
+              phone, choose the camera or your photo library; on a computer, select one or more
+              files. Photos are read by the configured vision model and are not stored.
+              Everything still goes through the review below.
             </p>
-            <p :for={entry <- @uploads.photo.entries} class="text-sm">
-              {entry.client_name} · {entry.client_size} bytes
-            </p>
+            <ul :if={@uploads.photo.entries != []} class="space-y-0.5 text-sm">
+              <li :for={entry <- @uploads.photo.entries}>
+                {entry.client_name} · {entry.client_size} bytes
+              </li>
+            </ul>
             <p :for={error <- upload_errors(@uploads.photo)} class="text-sm text-error">
               {upload_error_message(error)}
             </p>
@@ -275,7 +529,7 @@ defmodule MiseWeb.RecipeImportLive do
               disabled={@uploads.photo.entries == []}
               phx-disable-with="Reading…"
             >
-              Read photo
+              {if length(@uploads.photo.entries) > 1, do: "Read photos", else: "Read photo"}
             </button>
             <p :if={@photo_error} class="text-sm text-error" role="alert">{@photo_error}</p>
           </form>
@@ -309,6 +563,77 @@ defmodule MiseWeb.RecipeImportLive do
           </form>
         </.section_card>
 
+        <section
+          :if={length(@proposals) > 1}
+          id="import-chooser"
+          class="space-y-4"
+          aria-labelledby="import-chooser-heading"
+        >
+          <.section_card title={"#{length(@proposals)} recipes found"} id="import-chooser-card">
+            <p class="text-sm muted">
+              Select the recipes to import. Each becomes a separate recipe; review the
+              active recipe below before saving.
+            </p>
+            <div class="mt-3 space-y-3">
+              <article
+                :for={{candidate, index} <- Enum.with_index(@proposals)}
+                id={"import-candidate-#{index}"}
+                data-proposal-index={index}
+                class="rounded-box border border-base-300 p-3"
+              >
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <label class="flex min-w-0 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      name={"selected[#{index}]"}
+                      value="true"
+                      checked={index in @selected}
+                      phx-click="toggle_selection"
+                      phx-value-index={index}
+                      class="checkbox checkbox-sm"
+                      aria-label={"Select #{candidate.title}"}
+                    />
+                    <span class="font-semibold">{candidate.title}</span>
+                  </label>
+                  <button
+                    type="button"
+                    class={[
+                      "btn btn-xs",
+                      if(index == @active_index, do: "btn-primary", else: "btn-outline")
+                    ]}
+                    phx-click="review_proposal"
+                    phx-value-index={index}
+                  >
+                    Review
+                  </button>
+                </div>
+                <div class="mt-2 flex flex-wrap items-center gap-2">
+                  <img
+                    :if={candidate.image_url}
+                    src={candidate.image_url}
+                    alt=""
+                    class="size-12 rounded object-cover"
+                  />
+                  <.badge tone={:muted}>{length(candidate.ingredients)} ingredients</.badge>
+                  <.badge :if={candidate.components != []} tone={:info}>
+                    {length(candidate.components)} component(s) proposed
+                  </.badge>
+                  <.badge :if={candidate.warnings != []} tone={:warning}>
+                    {length(candidate.warnings)} warning(s)
+                  </.badge>
+                </div>
+                <p
+                  :for={warning <- Enum.take(candidate.warnings, 2)}
+                  class="mt-1 flex items-start gap-1.5 text-xs text-warning"
+                >
+                  <.icon name="hero-exclamation-triangle" class="mt-0.5 size-3.5 shrink-0" />
+                  <span>{warning}</span>
+                </p>
+              </article>
+            </div>
+          </.section_card>
+        </section>
+
         <section :if={@proposal} class="space-y-4" aria-labelledby="import-review-heading">
           <.section_card title="Review before saving" id="import-review">
             <div class="mb-3 flex flex-wrap items-center gap-2">
@@ -341,6 +666,12 @@ defmodule MiseWeb.RecipeImportLive do
               phx-change="preview_changed"
               class="mt-3 space-y-5"
             >
+              <input
+                :for={index <- @selected}
+                type="hidden"
+                name="selected[]"
+                value={index}
+              />
               <fieldset class="space-y-3">
                 <legend class="eyebrow mb-2">Basics</legend>
                 <.field for="import-title" label="Title">
@@ -352,6 +683,14 @@ defmodule MiseWeb.RecipeImportLive do
                     required
                     class="input input-bordered w-full"
                   />
+                </.field>
+                <.field for="import-notes" label="Description">
+                  <textarea
+                    id="import-notes"
+                    name="import[notes]"
+                    rows="3"
+                    class="textarea textarea-bordered w-full"
+                  >{@proposal.notes}</textarea>
                 </.field>
                 <div class="grid gap-3 sm:grid-cols-2">
                   <.field for="import-role" label="Culinary role">
@@ -440,206 +779,252 @@ defmodule MiseWeb.RecipeImportLive do
               </fieldset>
 
               <fieldset class="space-y-3 border-t border-base-200 pt-4">
-                <legend class="eyebrow mb-2">Ingredients</legend>
+                <legend class="eyebrow mb-2">Ingredients and steps</legend>
                 <p class="text-sm muted">
-                  Raw lines stay visible. Edit quantity, measure, name, or notes
-                  without re-importing; the match column learns an alias on save.
+                  Each section keeps its ingredients and steps together. Edit a section title
+                  once to rename both sides; raw ingredient lines stay visible for auditing.
                 </p>
-                <div id="ingredient-rows" class="overflow-x-auto" phx-hook="IngredientReorder">
-                  <table class="table table-sm">
-                    <thead>
-                      <tr>
-                        <th scope="col">Reorder</th>
-                        <th scope="col">Group</th>
-                        <th scope="col">Quantity</th>
-                        <th scope="col">Measure</th>
-                        <th scope="col">Ingredient</th>
-                        <th scope="col">Notes</th>
-                        <th scope="col">Match</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr
-                        :for={{row, index} <- Enum.with_index(@proposal.ingredients)}
-                        data-ingredient-row
-                        data-ingredient-index={index}
-                      >
-                        <td class="w-20">
-                          <div class="flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
-                              draggable="true"
-                              data-drag-handle
-                              aria-label={"Drag ingredient #{index + 1} to reorder"}
-                              title="Drag to reorder"
-                            >
-                              <.icon name="hero-bars-3" class="size-4" />
-                            </button>
-                            <button
-                              type="button"
-                              class="btn btn-ghost btn-xs text-error"
-                              phx-click="remove_ingredient"
-                              phx-value-index={index}
-                              aria-label={"Remove ingredient #{index + 1}"}
-                              title="Remove"
-                            >
-                              <.icon name="hero-trash" class="size-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                        <td class="min-w-24">
-                          <input
-                            type="text"
-                            name={"import[ingredients][#{index}][group_name]"}
-                            value={row.group_name}
-                            placeholder="—"
-                            class="input input-bordered input-xs w-full"
-                            aria-label={"Ingredient group #{index + 1}"}
-                          />
-                        </td>
-                        <td class="min-w-20">
-                          <input
-                            type="text"
-                            name={"import[ingredients][#{index}][quantity]"}
-                            value={decimal(row.quantity)}
-                            placeholder="—"
-                            class="input input-bordered input-xs w-full"
-                            aria-label={"Quantity #{index + 1}"}
-                          />
-                        </td>
-                        <td class="min-w-20">
-                          <input
-                            type="text"
-                            name={"import[ingredients][#{index}][unit]"}
-                            value={row.unit}
-                            placeholder="each"
-                            class="input input-bordered input-xs w-full"
-                            aria-label={"Measure #{index + 1}"}
-                          />
-                        </td>
-                        <td class="min-w-36">
-                          <input
-                            type="text"
-                            name={"import[ingredients][#{index}][name]"}
-                            value={row.name}
-                            class="input input-bordered input-xs w-full"
-                            aria-label={"Ingredient #{index + 1}"}
-                          />
-                        </td>
-                        <td class="min-w-36">
-                          <input
-                            type="text"
-                            name={"import[ingredients][#{index}][notes]"}
-                            value={row.notes}
-                            placeholder="—"
-                            class="input input-bordered input-xs w-full"
-                            aria-label={"Notes #{index + 1}"}
-                          />
-                        </td>
-                        <td class="min-w-48">
-                          <select
-                            name={"import[ingredients][#{index}][match_id]"}
-                            class="select select-bordered select-xs w-full"
-                            aria-label={"Ingredient match #{index + 1}"}
-                          >
-                            <option value="new" selected={is_nil(match_id(row))}>
-                              Create new ingredient
-                            </option>
-                            <option
-                              :for={candidate <- match_candidates(row)}
-                              value={candidate.ingredient_id}
-                              selected={match_id(row) == candidate.ingredient_id}
-                            >
-                              {candidate.name} · {percent(candidate.score)}
-                            </option>
-                          </select>
-                          <p class="mt-1 text-xs muted">{match_hint(row)}</p>
-                        </td>
-                        <td class="hidden">
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][raw]"}
-                            value={row.raw}
-                          />
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][original_name]"}
-                            value={row.name}
-                          />
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][original_quantity]"}
-                            value={decimal(row.quantity)}
-                          />
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][original_unit]"}
-                            value={row.unit}
-                          />
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][amount_dimension]"}
-                            value={row.amount_dimension}
-                          />
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][measurement_kind]"}
-                            value={row.measurement_kind}
-                          />
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][measurement_components]"}
-                            value={Jason.encode!(row.measurement_components || [])}
-                          />
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][grams]"}
-                            value={decimal(row.grams)}
-                          />
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][conversion_source]"}
-                            value={row.conversion_source}
-                          />
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][match_confidence]"}
-                            value={match_confidence(row)}
-                          />
-                          <input
-                            type="hidden"
-                            name={"import[ingredients][#{index}][match_reason]"}
-                            value={match_reason(row)}
-                          />
-                        </td>
-                      </tr>
-                      <tr :for={{row, index} <- Enum.with_index(@proposal.ingredients)}>
-                        <td colspan="8" class="pt-0 text-xs muted">
-                          <span class="font-mono">raw:</span> {row.raw}
-                          <span :if={row.warnings != []}>
-                            · {Enum.join(row.warnings, "; ")}
-                          </span>
-                          <span :if={row.amount_dimension == :volume and is_nil(row.grams)}>
-                            · weight unknown (no density or per-unit conversion)
-                          </span>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </fieldset>
+                <div id="ingredient-rows" class="space-y-4" phx-hook="IngredientReorder">
+                  <section
+                    :for={{section, section_index} <- Enum.with_index(review_sections(@proposal))}
+                    id={"import-section-#{section_index}"}
+                    class="space-y-3 rounded-box border border-base-300 p-3 sm:p-4"
+                  >
+                    <.field for={"import-section-#{section_index}-title"} label="Section title">
+                      <input
+                        id={"import-section-#{section_index}-title"}
+                        type="text"
+                        name={"import[sections][#{section_index}][title]"}
+                        value={section.title}
+                        placeholder="Section title (optional)"
+                        class="input input-bordered w-full font-semibold"
+                      />
+                    </.field>
 
-              <fieldset class="space-y-3 border-t border-base-200 pt-4">
-                <legend class="eyebrow mb-2">Instructions</legend>
-                <.field for="import-instructions" label="Method">
-                  <textarea
-                    id="import-instructions"
-                    name="import[instructions]"
-                    rows="10"
-                    class="textarea textarea-bordered w-full"
-                  >{@proposal.instructions}</textarea>
-                </.field>
+                    <div class="space-y-2 border-t border-base-200 pt-3">
+                      <h3 class="text-base font-semibold">
+                        Ingredients
+                        <span class="ml-1 text-xs font-normal muted">
+                          {length(section.ingredients)} {if length(section.ingredients) == 1,
+                            do: "line",
+                            else: "lines"}
+                        </span>
+                      </h3>
+                      <div :if={section.ingredients != []} class="overflow-x-auto">
+                        <table class="table table-sm">
+                          <thead>
+                            <tr>
+                              <th scope="col">Reorder</th>
+                              <th scope="col">Quantity</th>
+                              <th scope="col">Measure</th>
+                              <th scope="col">Ingredient</th>
+                              <th scope="col">Notes</th>
+                              <th scope="col">Match</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr
+                              :for={row <- section.ingredients}
+                              data-ingredient-row
+                              data-ingredient-index={row.index}
+                            >
+                              <td class="w-20">
+                                <div class="flex items-center gap-0.5">
+                                  <span
+                                    class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
+                                    draggable="true"
+                                    data-drag-handle
+                                    role="button"
+                                    tabindex="0"
+                                    aria-label={"Drag ingredient #{row.index + 1} to reorder"}
+                                    title="Drag to reorder"
+                                  >
+                                    <.icon name="hero-bars-3" class="size-4" />
+                                  </span>
+                                  <button
+                                    type="button"
+                                    class="btn btn-ghost btn-xs text-error"
+                                    phx-click="remove_ingredient"
+                                    phx-value-index={row.index}
+                                    aria-label={"Remove ingredient #{row.index + 1}"}
+                                    title="Remove"
+                                  >
+                                    <.icon name="hero-trash" class="size-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                              <td class="min-w-20">
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][section_index]"}
+                                  value={section_index}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][group_name]"}
+                                  value={section.title}
+                                />
+                                <input
+                                  type="text"
+                                  name={"import[ingredients][#{row.index}][quantity]"}
+                                  value={decimal(row.quantity)}
+                                  placeholder="—"
+                                  class="input input-bordered input-xs w-full"
+                                  aria-label={"Quantity #{row.index + 1}"}
+                                />
+                              </td>
+                              <td class="min-w-20">
+                                <input
+                                  type="text"
+                                  name={"import[ingredients][#{row.index}][unit]"}
+                                  value={row.unit}
+                                  placeholder="each"
+                                  class="input input-bordered input-xs w-full"
+                                  aria-label={"Measure #{row.index + 1}"}
+                                />
+                              </td>
+                              <td class="min-w-36">
+                                <input
+                                  type="text"
+                                  name={"import[ingredients][#{row.index}][name]"}
+                                  value={row.name}
+                                  class="input input-bordered input-xs w-full"
+                                  aria-label={"Ingredient #{row.index + 1}"}
+                                />
+                              </td>
+                              <td class="min-w-36">
+                                <input
+                                  type="text"
+                                  name={"import[ingredients][#{row.index}][notes]"}
+                                  value={row.notes}
+                                  placeholder="—"
+                                  class="input input-bordered input-xs w-full"
+                                  aria-label={"Notes #{row.index + 1}"}
+                                />
+                              </td>
+                              <td class="min-w-48">
+                                <select
+                                  name={"import[ingredients][#{row.index}][match_id]"}
+                                  class="select select-bordered select-xs w-full"
+                                  aria-label={"Ingredient match #{row.index + 1}"}
+                                >
+                                  <option value="new" selected={is_nil(match_id(row))}>
+                                    Create new ingredient
+                                  </option>
+                                  <option
+                                    :for={candidate <- match_candidates(row)}
+                                    value={candidate.ingredient_id}
+                                    selected={match_id(row) == candidate.ingredient_id}
+                                  >
+                                    {candidate.name} · {percent(candidate.score)}
+                                  </option>
+                                </select>
+                                <p class="mt-1 text-xs muted">{match_hint(row)}</p>
+                              </td>
+                              <td class="hidden">
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][raw]"}
+                                  value={row.raw}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][original_name]"}
+                                  value={row.name}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][original_quantity]"}
+                                  value={decimal(row.quantity)}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][original_unit]"}
+                                  value={row.unit}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][original_notes]"}
+                                  value={row.notes}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][amount_dimension]"}
+                                  value={row.amount_dimension}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][measurement_kind]"}
+                                  value={row.measurement_kind}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][measurement_components]"}
+                                  value={Jason.encode!(row.measurement_components || [])}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][grams]"}
+                                  value={decimal(row.grams)}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][conversion_source]"}
+                                  value={row.conversion_source}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][match_confidence]"}
+                                  value={match_confidence(row)}
+                                />
+                                <input
+                                  type="hidden"
+                                  name={"import[ingredients][#{row.index}][match_reason]"}
+                                  value={match_reason(row)}
+                                />
+                              </td>
+                            </tr>
+                            <tr :for={row <- section.ingredients}>
+                              <td colspan="7" class="pt-0 text-xs muted">
+                                <span class="font-mono">raw:</span> {row.raw}
+                                <span :if={row.warnings != []}>
+                                  · {Enum.join(row.warnings, "; ")}
+                                </span>
+                                <span :if={row.amount_dimension == :volume and is_nil(row.grams)}>
+                                  · weight unknown (no density or per-unit conversion)
+                                </span>
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                      <p :if={section.ingredients == []} class="text-xs muted">
+                        No ingredients in this section.
+                      </p>
+                    </div>
+
+                    <div class="space-y-2 border-t border-base-200 pt-3">
+                      <h3 class="text-base font-semibold">Steps</h3>
+                      <.field
+                        for={"import-section-#{section_index}-instructions"}
+                        label="Steps"
+                      >
+                        <textarea
+                          id={"import-section-#{section_index}-instructions"}
+                          name={"import[sections][#{section_index}][instructions]"}
+                          rows="5"
+                          class="textarea textarea-bordered w-full"
+                          placeholder="No steps in this section."
+                        >{section.instructions}</textarea>
+                      </.field>
+                    </div>
+                  </section>
+                </div>
+                <textarea
+                  class="hidden"
+                  name="import[instructions]"
+                  aria-hidden="true"
+                >{@proposal.instructions}</textarea>
               </fieldset>
 
               <fieldset class="space-y-2 border-t border-base-200 pt-4">
@@ -660,7 +1045,7 @@ defmodule MiseWeb.RecipeImportLive do
 
               <div class="flex justify-end gap-2 border-t border-base-200 pt-4">
                 <button type="submit" class="btn btn-primary" phx-disable-with="Saving…">
-                  Import recipe
+                  {if length(@proposals) > 1, do: "Import selected", else: "Import recipe"}
                 </button>
               </div>
             </form>
@@ -704,65 +1089,139 @@ defmodule MiseWeb.RecipeImportLive do
     ]
   end
 
-  defp overrides(params) do
-    tag_fields = [:meal_breakfast, :meal_lunch, :meal_dinner, :meal_snacks]
-
-    tag_attrs =
-      for field <- tag_fields,
-          Map.has_key?(params, Atom.to_string(field)),
-          into: %{} do
-        {field, params[Atom.to_string(field)] == "true"}
-      end
-
-    base = %{
-      title: params["title"],
-      role: role_atom(params["role"]),
-      cuisine: blank_to_nil(params["cuisine"]),
-      servings: integer(params["servings"]) || 2,
-      prep_minutes: integer(params["prep_minutes"]),
-      cook_minutes: integer(params["cook_minutes"]),
-      active_minutes: integer(params["active_minutes"]),
-      instructions: blank_to_nil(params["instructions"]),
-      raw_ingredients: split_lines(params["raw_ingredients"])
-    }
-
-    base =
-      case ingredient_rows(params["ingredients"]) do
-        nil -> base
-        rows -> Map.put(base, :ingredients, rows)
-      end
-
-    Map.merge(base, tag_attrs)
-  end
-
   defp apply_preview_changes(proposal, params) do
+    section_titles = section_titles_by_index(params)
+
+    notes =
+      if Map.has_key?(params, "notes"), do: blank_to_nil(params["notes"]), else: proposal.notes
+
     proposal
     |> Map.put(:title, blank_to_nil(params["title"]) || proposal.title)
     |> Map.put(:role, preview_role(params["role"], proposal.role))
     |> Map.put(:cuisine, blank_to_nil(params["cuisine"]))
+    |> Map.put(:notes, notes)
     |> Map.put(:servings, integer(params["servings"]) || proposal.servings)
     |> Map.put(:prep_minutes, integer(params["prep_minutes"]))
     |> Map.put(:cook_minutes, integer(params["cook_minutes"]))
     |> Map.put(:active_minutes, integer(params["active_minutes"]))
-    |> Map.put(:instructions, blank_to_nil(params["instructions"]))
-    |> Map.put(:ingredients, merge_ingredient_rows(proposal.ingredients, params["ingredients"]))
+    |> Map.put(:instructions, instructions_from_params(proposal, params))
+    |> Map.put(
+      :ingredients,
+      merge_ingredient_rows(proposal.ingredients, params["ingredients"], section_titles)
+    )
   end
 
   defp preview_role(nil, current), do: current
   defp preview_role("", current), do: current
   defp preview_role(role, _current), do: role_atom(role)
 
-  defp merge_ingredient_rows(existing, nil), do: existing
+  defp review_sections(proposal) do
+    indexed =
+      proposal.ingredients
+      |> Enum.with_index()
+      |> Enum.map(fn {row, index} -> Map.put(row, :index, index) end)
 
-  defp merge_ingredient_rows(existing, params) do
+    sections = Instructions.sections(proposal.instructions, indexed)
+    sections = if sections == [], do: [%Instructions.Section{}], else: sections
+
+    Enum.map(sections, fn section ->
+      %{
+        title: section.title || "",
+        ingredients: section.ingredients,
+        instructions: section_instructions_text(section)
+      }
+    end)
+  end
+
+  defp section_instructions_text(section) do
+    numbered? = Instructions.numbering?(section)
+
+    section.steps
+    |> Enum.with_index(1)
+    |> Enum.map_join("\n", fn {step, index} ->
+      cond do
+        numbered? and step.numbered -> "#{index}. #{step.text}"
+        step.numbered -> step.text
+        true -> "- #{step.text}"
+      end
+    end)
+  end
+
+  defp section_titles_by_index(params) do
+    case params["sections"] do
+      sections when is_map(sections) ->
+        Map.new(sections, fn {key, value} -> {parse_index(key), section_title(value)} end)
+
+      _other ->
+        %{}
+    end
+  end
+
+  defp section_title(section) when is_map(section), do: blank_to_nil(section["title"])
+  defp section_title(_section), do: nil
+
+  defp instructions_from_params(proposal, params) do
+    legacy_text =
+      if Map.has_key?(params, "instructions"),
+        do: Instructions.normalize_text(params["instructions"]),
+        else: nil
+
+    current_text = Instructions.normalize_text(proposal.instructions)
+
+    sections_text =
+      if is_map(params["sections"]), do: instructions_from_sections(params["sections"]), else: nil
+
+    cond do
+      legacy_text != nil and legacy_text != current_text and legacy_text != sections_text ->
+        legacy_text
+
+      sections_text != nil ->
+        sections_text
+
+      legacy_text != nil ->
+        legacy_text
+
+      true ->
+        proposal.instructions
+    end
+  end
+
+  defp instructions_from_sections(sections) do
+    sections
+    |> Enum.sort_by(fn {key, _section} -> parse_index(key) || 0 end)
+    |> Enum.map(fn {_key, section} -> section_instructions_block(section) end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n\n")
+    |> blank_to_nil()
+  end
+
+  defp section_instructions_block(section) do
+    title = section_title(section)
+    body = section_body(section)
+
+    cond do
+      is_binary(title) and body != "" -> "#{title}:\n#{body}"
+      body != "" -> body
+      true -> nil
+    end
+  end
+
+  defp section_body(section) when is_map(section),
+    do: Instructions.normalize_text(section["instructions"]) || ""
+
+  defp section_body(_section), do: ""
+
+  defp merge_ingredient_rows(existing, nil, _section_titles), do: existing
+
+  defp merge_ingredient_rows(existing, params, section_titles) do
     params
-    |> ingredient_rows()
+    |> ingredient_rows(section_titles)
     |> List.wrap()
     |> Enum.with_index()
     |> Enum.map(fn {row, index} -> carry_match(row, Enum.at(existing, index)) end)
   end
 
-  defp carry_match(row, nil), do: row
+  defp carry_match(row, nil), do: Map.put_new(row, :warnings, [])
 
   defp carry_match(row, old) do
     old_match = Map.get(old, :match) || %{}
@@ -776,7 +1235,9 @@ defmodule MiseWeb.RecipeImportLive do
         conversions: Map.get(old_match, :conversions)
       })
 
-    %{row | match: match, warnings: Map.get(old, :warnings) || []}
+    row
+    |> Map.put(:match, match)
+    |> Map.put(:warnings, Map.get(old, :warnings) || [])
   end
 
   defp row_match_status(%{create_new: true}, _candidates), do: :new
@@ -794,9 +1255,7 @@ defmodule MiseWeb.RecipeImportLive do
 
   defp row_match_status(_row, _candidates), do: :new
 
-  defp ingredient_rows(nil), do: nil
-
-  defp ingredient_rows(params) when is_map(params) do
+  defp ingredient_rows(params, section_titles) when is_map(params) do
     params
     |> Enum.sort_by(fn {key, _value} ->
       case Integer.parse(to_string(key)) do
@@ -804,53 +1263,50 @@ defmodule MiseWeb.RecipeImportLive do
         :error -> 0
       end
     end)
-    |> Enum.map(fn {_index, row} -> ingredient_row(row) end)
+    |> Enum.map(fn {_index, row} ->
+      row |> ingredient_row() |> apply_section_title(section_titles)
+    end)
     |> Enum.reject(&(&1.name == "" and &1.raw == ""))
   end
 
-  defp ingredient_rows(_params), do: nil
+  defp ingredient_rows(_params, _section_titles), do: nil
+
+  defp apply_section_title(row, section_titles) do
+    section_index = Map.get(row, :section_index)
+    row = Map.delete(row, :section_index)
+
+    if is_integer(section_index) and Map.has_key?(section_titles, section_index) do
+      Map.put(row, :group_name, Map.get(section_titles, section_index))
+    else
+      row
+    end
+  end
 
   defp ingredient_row(params) do
     original_name = text(params["original_name"])
     name = text(params["name"])
-
-    changed_core =
-      name != original_name or
-        text(params["quantity"]) != text(params["original_quantity"]) or
-        text(params["unit"]) != text(params["original_unit"])
+    changed_core = core_changed?(params, name, original_name)
 
     unit = nil_if_blank(params["unit"])
     quantity = quantity(params["quantity"])
-
-    dimension =
-      if changed_core, do: infer_dimension(unit, quantity), else: atom(params["amount_dimension"])
-
-    grams = if changed_core, do: nil, else: decimal_or_nil(params["grams"])
-
-    components =
-      if changed_core do
-        primary_components(quantity, unit)
-      else
-        decode_components(params["measurement_components"])
-      end
-
-    kind = if changed_core, do: :unknown, else: atom(params["measurement_kind"]) || :unknown
+    notes = nil_if_blank(params["notes"])
 
     {selected_id, create_new, confidence, reason} =
       match_from_params(params, name, original_name, changed_core)
 
     %{
-      raw: text(params["raw"]),
+      raw: ingredient_raw(params, changed_core, name, quantity, unit, notes),
       name: name,
-      notes: nil_if_blank(params["notes"]),
+      notes: notes,
       group_name: nil_if_blank(params["group_name"]),
+      section_index: parse_index(params["section_index"]),
       quantity: quantity,
       unit: unit,
-      amount_dimension: dimension,
-      measurement_components: components,
-      measurement_kind: kind,
-      grams: grams,
-      conversion_source: if(changed_core, do: :none, else: atom(params["conversion_source"])),
+      amount_dimension: row_dimension(params, changed_core, unit, quantity),
+      measurement_components: row_components(params, changed_core, quantity, unit),
+      measurement_kind: row_kind(params, changed_core),
+      grams: row_grams(params, changed_core),
+      conversion_source: row_conversion_source(params, changed_core),
       match: %{
         selected_id: selected_id,
         confidence: confidence,
@@ -858,6 +1314,57 @@ defmodule MiseWeb.RecipeImportLive do
       },
       create_new: create_new
     }
+  end
+
+  defp core_changed?(params, name, original_name) do
+    name != original_name or
+      text(params["quantity"]) != text(params["original_quantity"]) or
+      text(params["unit"]) != text(params["original_unit"])
+  end
+
+  defp ingredient_raw(params, changed_core, name, quantity, unit, notes) do
+    notes_changed = (notes || "") != text(params["original_notes"])
+
+    if changed_core or notes_changed do
+      rebuild_raw(name, quantity, unit, notes)
+    else
+      text(params["raw"])
+    end
+  end
+
+  defp row_dimension(_params, true, unit, quantity), do: infer_dimension(unit, quantity)
+  defp row_dimension(params, false, _unit, _quantity), do: atom(params["amount_dimension"])
+
+  defp row_components(_params, true, quantity, unit), do: primary_components(quantity, unit)
+
+  defp row_components(params, false, _quantity, _unit),
+    do: decode_components(params["measurement_components"])
+
+  defp row_kind(_params, true), do: :unknown
+
+  defp row_kind(params, false), do: atom(params["measurement_kind"]) || :unknown
+
+  defp row_grams(_params, true), do: nil
+  defp row_grams(params, false), do: decimal_or_nil(params["grams"])
+
+  defp row_conversion_source(_params, true), do: :none
+  defp row_conversion_source(params, false), do: atom(params["conversion_source"])
+
+  defp rebuild_raw(name, quantity, unit, notes) do
+    amount =
+      [decimal(quantity), if(unit in [nil, "each"], do: nil, else: unit)]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" ")
+
+    line =
+      [amount, name]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" ")
+
+    case notes do
+      nil -> line
+      note -> if(line == "", do: note, else: "#{line} (#{note})")
+    end
   end
 
   defp match_from_params(params, name, _original_name, changed_core) do
@@ -953,12 +1460,6 @@ defmodule MiseWeb.RecipeImportLive do
   end
 
   defp atom(_value), do: nil
-
-  defp split_lines(nil), do: []
-
-  defp split_lines(text) do
-    text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
-  end
 
   defp blank_to_nil(nil), do: nil
   defp blank_to_nil(""), do: nil

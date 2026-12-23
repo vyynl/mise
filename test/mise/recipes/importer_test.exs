@@ -71,6 +71,24 @@ defmodule Mise.Recipes.ImporterTest do
       assert proposal.title == "Graph Recipe"
     end
 
+    test "captures the description and normalizes line endings" do
+      json = """
+      {
+        "@type": "Recipe",
+        "name": "Ramen",
+        "description": "A creamy bowl.\\r\\nSecond line.",
+        "recipeIngredient": ["8 oz ramen noodles"],
+        "recipeInstructions": [{"@type": "HowToStep", "text": "Boil noodles.\\r\\nServe."}]
+      }
+      """
+
+      assert {:ok, proposal} = Importer.parse(html_with_json_ld(json))
+      assert proposal.notes == "A creamy bowl.\nSecond line."
+      refute proposal.notes =~ "\r"
+      assert proposal.instructions == "Boil noodles.\nServe."
+      refute proposal.instructions =~ "\r"
+    end
+
     test "keeps generic phase sections inline instead of splitting" do
       json = """
       {
@@ -126,6 +144,147 @@ defmodule Mise.Recipes.ImporterTest do
     end
   end
 
+  describe "multi-recipe import" do
+    test "collects every Recipe node from a JSON-LD array" do
+      json = """
+      [
+        {
+          "@type": "Recipe",
+          "name": "First Soup",
+          "recipeIngredient": ["1 onion"],
+          "recipeInstructions": [{"@type": "HowToStep", "text": "Simmer."}]
+        },
+        {
+          "@type": "Recipe",
+          "name": "Second Soup",
+          "recipeIngredient": ["2 carrots"],
+          "recipeInstructions": [{"@type": "HowToStep", "text": "Roast."}]
+        }
+      ]
+      """
+
+      assert {:ok, [first, second]} = Importer.parse_many(html_with_json_ld(json))
+      assert first.title == "First Soup"
+      assert first.raw_ingredients == ["1 onion"]
+      assert second.title == "Second Soup"
+      assert second.raw_ingredients == ["2 carrots"]
+      assert {:ok, %{title: "First Soup"}} = Importer.parse(html_with_json_ld(json))
+    end
+
+    test "collects every Recipe node from a JSON-LD @graph" do
+      json = """
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {"@type": "WebPage", "name": "Page"},
+          {"@type": "Recipe", "name": "Graph One", "recipeIngredient": ["1 onion"]},
+          {"@type": "Recipe", "name": "Graph Two", "recipeIngredient": ["2 lemons"]}
+        ]
+      }
+      """
+
+      assert {:ok, [one, two]} = Importer.parse_many(html_with_json_ld(json))
+      assert one.title == "Graph One"
+      assert two.title == "Graph Two"
+      assert two.raw_ingredients == ["2 lemons"]
+    end
+
+    test "recovers raw control characters in JSON-LD strings" do
+      json = """
+      {
+        "@type": "Recipe",
+        "name": "Line Break Soup",
+        "description": "first line
+      second line",
+        "recipeIngredient": ["1 onion"],
+        "recipeInstructions": [{"@type": "HowToStep", "text": "Simmer."}]
+      }
+      """
+
+      html = """
+      <html><head><title>Wrong HTML Title</title></head>
+      <body>
+        <h1>Wrong HTML Title</h1>
+        <script type="application/ld+json">#{json}</script>
+      </body></html>
+      """
+
+      assert {:ok, proposal} = Importer.parse(html)
+      assert proposal.title == "Line Break Soup"
+      assert proposal.field_sources.title == :json_ld
+      assert proposal.raw_ingredients == ["1 onion"]
+      assert proposal.instructions =~ "Simmer."
+    end
+
+    test "does not reuse one recipe's HTML fallback for another JSON-LD recipe" do
+      json = """
+      [
+        {
+          "@type": "Recipe",
+          "name": "Has Fallback",
+          "recipeInstructions": [{"@type": "HowToStep", "text": "Cook."}]
+        },
+        {
+          "@type": "Recipe",
+          "name": "No Fallback",
+          "recipeInstructions": [{"@type": "HowToStep", "text": "Bake."}]
+        }
+      ]
+      """
+
+      html = """
+      <html><head><title>Has Fallback</title></head>
+      <body>
+        <h1>Has Fallback</h1>
+        <ul class="recipe-ingredients"><li>1 onion</li></ul>
+        <script type="application/ld+json">#{json}</script>
+      </body></html>
+      """
+
+      assert {:ok, [first, second]} = Importer.parse_many(html)
+      assert first.title == "Has Fallback"
+      assert first.raw_ingredients == ["1 onion"]
+      assert second.title == "No Fallback"
+      assert second.raw_ingredients == []
+      assert "ingredients missing" in second.warnings
+    end
+
+    test "returns no proposals for an empty page" do
+      assert {:ok, []} = Importer.parse_many("<html><body></body></html>")
+      assert {:error, :no_recipe} = Importer.parse("<html><body></body></html>")
+    end
+
+    test "splits the saved multi-recipe HTML fixture into three separate recipes" do
+      html = File.read!("test/fixtures/imports/weeknight-sample.html")
+      url = "https://www.joshuaweissman.com/recipes/easy-and-healthy-weeknight-meals-recipes"
+
+      assert {:ok, [steak, tikka, alfredo] = proposals} = Importer.parse_many(html, url)
+
+      assert Enum.map(proposals, & &1.title) == [
+               "Steak Gyro Wrap",
+               "Chicken Tikka Masala",
+               "Chicken Alfredo"
+             ]
+
+      assert Enum.map(proposals, &length(&1.ingredients)) == [24, 23, 11]
+      assert {steak.prep_minutes, steak.cook_minutes} == {20, 8}
+      assert {tikka.prep_minutes, tikka.cook_minutes} == {5, 25}
+      assert {alfredo.prep_minutes, alfredo.cook_minutes} == {10, 30}
+
+      assert steak.instructions =~ "Feta Garlic Sauce"
+      refute steak.instructions =~ "Chicken Alfredo"
+      refute Enum.any?(steak.raw_ingredients, &(&1 =~ "tagliatelle"))
+      assert Enum.any?(alfredo.raw_ingredients, &(&1 =~ "tagliatelle"))
+      refute Enum.any?(alfredo.raw_ingredients, &(&1 =~ "feta cheese"))
+
+      assert Enum.all?(proposals, &(&1.components == []))
+      assert Enum.all?(proposals, &(&1.field_sources.ingredients == :html))
+      assert Enum.all?(proposals, &("ingredients read from the HTML fallback" in &1.warnings))
+
+      assert {:ok, %{title: "Steak Gyro Wrap"}} = Importer.parse(html, url)
+    end
+  end
+
   describe "fallback import" do
     test "parses without JSON-LD and flags the heuristic" do
       html = """
@@ -160,6 +319,33 @@ defmodule Mise.Recipes.ImporterTest do
                )
 
       assert proposal.title == "Chicken Tikka Masala"
+    end
+
+    test "fetches and annotates multiple proposals" do
+      json = """
+      [
+        {"@type": "Recipe", "name": "Fetch One", "recipeIngredient": ["1 onion"]},
+        {"@type": "Recipe", "name": "Fetch Two", "recipeIngredient": ["2 carrots"]}
+      ]
+      """
+
+      Req.Test.stub(:recipe_import, fn conn ->
+        Req.Test.html(conn, html_with_json_ld(json))
+      end)
+
+      assert {:ok, [one, two]} =
+               Importer.fetch_many("https://example.com/multi",
+                 req_options: [plug: {Req.Test, :recipe_import}]
+               )
+
+      assert one.title == "Fetch One"
+      assert hd(one.ingredients).match
+      assert two.title == "Fetch Two"
+
+      assert {:ok, %{title: "Fetch One"}} =
+               Importer.fetch("https://example.com/multi",
+                 req_options: [plug: {Req.Test, :recipe_import}]
+               )
     end
 
     test "maps HTTP failures to an error" do

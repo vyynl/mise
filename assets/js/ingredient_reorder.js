@@ -25,17 +25,17 @@ const IngredientReorder = {
       row.classList.add("ingredient-dragging")
       event.dataTransfer.effectAllowed = "move"
       event.dataTransfer.setData("text/plain", row.dataset.ingredientIndex)
-      event.dataTransfer.setDragImage(row, 24, 24)
+      if (event.dataTransfer.setDragImage) event.dataTransfer.setDragImage(row, 24, 24)
     }
 
     this.onDragOver = (event) => {
       if (!this.dragged) return
 
-      const row = event.target.closest("tr[data-ingredient-row]")
+      const row = this.rowFromTarget(event.target)
       if (!row || row === this.dragged) return
 
       event.preventDefault()
-      event.dataTransfer.dropEffect = "move"
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move"
       this.setDropTarget(row, event.clientY)
     }
 
@@ -73,7 +73,7 @@ const IngredientReorder = {
       event.preventDefault()
 
       const under = document.elementFromPoint(event.clientX, event.clientY)
-      const row = under && under.closest("tr[data-ingredient-row]")
+      const row = this.rowFromTarget(under)
 
       if (row && row !== this.dragged) {
         this.setDropTarget(row, event.clientY)
@@ -102,6 +102,14 @@ const IngredientReorder = {
     this.el.addEventListener("pointermove", this.onPointerMove)
     this.el.addEventListener("pointerup", this.onPointerUp)
     this.el.addEventListener("pointercancel", this.onPointerCancel)
+  },
+
+  rowFromTarget(target) {
+    const tr = target && target.closest && target.closest("tr")
+    if (!tr) return null
+    if (tr.matches("tr[data-ingredient-row]")) return tr
+    const previous = tr.previousElementSibling
+    return previous && previous.matches("tr[data-ingredient-row]") ? previous : null
   },
 
   setDropTarget(row, clientY) {

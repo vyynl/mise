@@ -10,7 +10,7 @@ defmodule MiseWeb.Public.RecipeController do
   use MiseWeb, :controller
 
   alias Mise.Recipes
-  alias Mise.Recipes.JsonLd
+  alias Mise.Recipes.{IngredientSummary, Instructions, JsonLd}
 
   def show(conn, %{"slug" => slug}) do
     case Recipes.get_recipe_by_slug(slug) do
@@ -22,11 +22,14 @@ defmodule MiseWeb.Public.RecipeController do
       recipe ->
         recipe = Recipes.preload_recipe(recipe)
         json_ld = recipe |> Recipes.json_ld(MiseWeb.Endpoint.url()) |> JsonLd.script()
+        ingredients = Recipes.core_ingredients(recipe)
 
         render(conn, :show,
           recipe: recipe,
           json_ld: json_ld,
-          ingredients: Recipes.core_ingredients(recipe),
+          ingredients: ingredients,
+          ingredient_summary: IngredientSummary.summarize(ingredients),
+          sections: Instructions.sections(recipe.instructions, ingredients),
           components: Recipes.components(recipe),
           recommendations: Recipes.recommendations(recipe),
           parent: Recipes.parent(recipe)

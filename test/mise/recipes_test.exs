@@ -278,6 +278,58 @@ defmodule Mise.RecipesTest do
       assert Enum.all?(components, &(&1.recipe.parent_recipe_id == recipe.id))
     end
 
+    test "commits several selected proposals as separate recipes in one transaction", %{
+      user: user
+    } do
+      proposals = [
+        %{
+          title: "First Soup",
+          instructions: "Simmer the first soup.",
+          raw_ingredients: ["1 onion"]
+        },
+        %{
+          title: "Second Soup",
+          instructions: "Simmer the second soup.",
+          raw_ingredients: ["2 carrots", "1 tsp salt"]
+        }
+      ]
+
+      assert {:ok, [first, second]} = Recipes.commit_import_many(proposals, user)
+      assert first.title == "First Soup"
+      assert second.title == "Second Soup"
+      assert first.id != second.id
+      assert length(Recipes.core_ingredients(first)) == 1
+      assert length(Recipes.core_ingredients(second)) == 2
+      assert Recipes.components(first) == []
+      assert Recipes.components(second) == []
+
+      assert Recipes.list_recipes() |> Enum.map(& &1.title) |> Enum.sort() == [
+               "First Soup",
+               "Second Soup"
+             ]
+    end
+
+    test "rolls back every selected recipe when one proposal is invalid", %{user: user} do
+      proposals = [
+        %{title: "Valid Soup", raw_ingredients: ["1 onion"]},
+        %{title: "", raw_ingredients: ["1 carrot"]}
+      ]
+
+      assert {:error, %Ecto.Changeset{}} = Recipes.commit_import_many(proposals, user)
+      assert Recipes.list_recipes() == []
+    end
+
+    test "stores the imported description in recipe notes", %{user: user} do
+      proposal = %{
+        title: "Described Soup",
+        notes: "A bright, herby bowl.",
+        raw_ingredients: ["1 onion"]
+      }
+
+      assert {:ok, recipe} = Recipes.commit_import(proposal, user)
+      assert recipe.notes == "A bright, herby bowl."
+    end
+
     test "commits the active-minute override from the import review", %{user: user} do
       proposal = %{
         title: "Hands-on soup",
