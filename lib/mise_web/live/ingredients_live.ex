@@ -461,8 +461,10 @@ defmodule MiseWeb.IngredientsLive do
             <caption class="sr-only">Ingredient catalog</caption>
             <thead>
               <tr>
-                <th scope="col" class="align-top"><span class="block">Ingredient</span></th>
-                <th scope="col" class="min-w-36 align-top">
+                <th scope="col" class="align-top text-center">
+                  <span class="block">Ingredient</span>
+                </th>
+                <th scope="col" class="min-w-36 align-top text-center">
                   <span class="block">Category</span>
                   <select
                     name="filter[category]"
@@ -480,7 +482,7 @@ defmodule MiseWeb.IngredientsLive do
                     </option>
                   </select>
                 </th>
-                <th scope="col" class="min-w-40 align-top">
+                <th scope="col" class="min-w-40 align-top text-center">
                   <span class="block">Purchase unit</span>
                   <select
                     name="filter[unit]"
@@ -502,11 +504,13 @@ defmodule MiseWeb.IngredientsLive do
                     </option>
                   </select>
                 </th>
-                <th scope="col" class="align-top">
+                <th scope="col" class="align-top text-center">
                   <span class="block">Servings / container</span>
                 </th>
-                <th scope="col" class="align-top"><span class="block">Purchase weight</span></th>
-                <th scope="col" class="min-w-32 align-top">
+                <th scope="col" class="align-top text-center">
+                  <span class="block">Purchase weight</span>
+                </th>
+                <th scope="col" class="min-w-32 align-top text-center">
                   <span class="block">Perishable</span>
                   <select
                     name="filter[perishable]"
@@ -519,7 +523,7 @@ defmodule MiseWeb.IngredientsLive do
                     <option value="no" selected={@filter_perishable == "no"}>Shelf-stable</option>
                   </select>
                 </th>
-                <th scope="col" class="min-w-36 align-top">
+                <th scope="col" class="min-w-36 align-top text-center">
                   <span class="block">Source</span>
                   <select
                     name="filter[source]"
@@ -539,19 +543,21 @@ defmodule MiseWeb.IngredientsLive do
                     </option>
                   </select>
                 </th>
-                <th scope="col" class="align-top"><span class="sr-only">Actions</span></th>
+                <th scope="col" class="align-top text-center">
+                  <span class="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
               <tr :for={ingredient <- @ingredients}>
-                <td class="align-top">
+                <td class="align-top text-center">
                   <p class="font-medium">{ingredient.canonical_name}</p>
                 </td>
-                <td class="align-top">{category_label(ingredient.category)}</td>
-                <td class="align-top">{ingredient.default_unit || "—"}</td>
-                <td class="align-top">{servings_per_container(ingredient)}</td>
-                <td class="align-top">{grams_per_unit(ingredient)}</td>
-                <td class="align-top">
+                <td class="align-top text-center">{category_label(ingredient.category)}</td>
+                <td class="align-top text-center">{ingredient.default_unit || "—"}</td>
+                <td class="align-top text-center">{servings_per_container(ingredient)}</td>
+                <td class="align-top text-center">{grams_per_unit(ingredient)}</td>
+                <td class="align-top text-center">
                   <input
                     type="checkbox"
                     class="checkbox checkbox-sm"
@@ -561,9 +567,9 @@ defmodule MiseWeb.IngredientsLive do
                     aria-label={"Toggle perishable for #{ingredient.canonical_name}"}
                   />
                 </td>
-                <td class="align-top text-xs">{source_label(ingredient.source)}</td>
-                <td class="align-top text-right">
-                  <div class="hidden items-center justify-end gap-1 sm:flex">
+                <td class="align-top text-center text-xs">{source_label(ingredient.source)}</td>
+                <td class="align-top text-center">
+                  <div class="hidden items-center justify-center gap-1 sm:flex">
                     <button
                       type="button"
                       class="btn btn-ghost btn-sm"

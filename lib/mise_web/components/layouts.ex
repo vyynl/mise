@@ -146,10 +146,31 @@ defmodule MiseWeb.Layouts do
     """
   end
 
+  attr :class, :any, default: nil
+
+  defp brand_mark(assigns) do
+    ~H"""
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 48 48"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="3"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      class={["text-primary", @class]}
+      aria-hidden="true"
+    >
+      <path d="M15 30.5C10 28 7 23 9 18C10 14 15 13 17 16C16 10 20 7 24 7C28 7 32 10 31 16C33 13 38 14 39 18C41 23 38 28 33 30.5" />
+      <path d="M15 30.5h18v7a2 2 0 0 1-2 2H17a2 2 0 0 1-2-2v-7Z" />
+    </svg>
+    """
+  end
+
   defp brand_link(assigns) do
     ~H"""
     <.link navigate="/" class="flex min-h-11 items-center gap-2 rounded-field">
-      <img src={~p"/images/logo.svg"} width="28" height="28" alt="" />
+      <.brand_mark class="size-7 -translate-y-0.5" />
       <span class="font-display text-xl font-semibold tracking-tight">Mise</span>
     </.link>
     """
@@ -313,7 +334,7 @@ defmodule MiseWeb.Layouts do
     <header class="border-b border-base-300">
       <div class={["page flex min-h-14 items-center justify-between gap-3", @wide && "max-w-none"]}>
         <.link navigate={~p"/"} class="flex min-h-11 items-center gap-2">
-          <img src={~p"/images/logo.svg"} width="26" height="26" alt="" />
+          <.brand_mark class="size-[26px] -translate-y-0.5" />
           <span class="font-display text-lg font-semibold">Mise</span>
         </.link>
         <nav class="flex items-center gap-1" aria-label="Public">
@@ -355,7 +376,7 @@ defmodule MiseWeb.Layouts do
       <div class="w-full max-w-md space-y-6">
         <div class="space-y-2 text-center">
           <div class="mx-auto flex justify-center">
-            <img src={~p"/images/logo.svg"} width="44" height="44" alt="Mise" />
+            <.brand_mark class="size-11 -translate-y-0.5" />
           </div>
           <h1 class="display-xl">Mise</h1>
           <p class="text-sm muted">Everything in its place.</p>

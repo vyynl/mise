@@ -12,7 +12,7 @@
  * - Everything else: not intercepted.
  */
 
-const VERSION = "mise-shell-v1";
+const VERSION = "mise-shell-v4";
 const OFFLINE_URL = "/offline.html";
 const SHELL = [
   OFFLINE_URL,

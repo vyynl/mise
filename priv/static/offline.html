@@ -26,9 +26,10 @@
         max-width: 26rem;
         text-align: center;
       }
-      img {
+      .brand-mark {
+        color: #ae390c;
         height: 48px;
-        width: auto;
+        width: 48px;
       }
       h1 {
         font-size: 1.35rem;
@@ -63,6 +64,9 @@
           background: #111827;
           color: #f3f4f6;
         }
+        .brand-mark {
+          color: #e57f4f;
+        }
         .queued {
           border-color: #374151;
         }
@@ -76,7 +80,10 @@
   </head>
   <body>
     <main>
-      <img src="/images/logo.svg" alt="" width="32" height="22" />
+      <svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M15 30.5C10 28 7 23 9 18C10 14 15 13 17 16C16 10 20 7 24 7C28 7 32 10 31 16C33 13 38 14 39 18C41 23 38 28 33 30.5"/>
+        <path d="M15 30.5h18v7a2 2 0 0 1-2 2H17a2 2 0 0 1-2-2v-7Z"/>
+      </svg>
       <h1>You are offline</h1>
       <p>
         This page is a static offline shell. It never contains your household's
