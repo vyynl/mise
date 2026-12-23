@@ -7,12 +7,13 @@
  *
  * - Navigation requests: network only. On failure the static, data-free
  *   `/offline.html` shell is served.
- * - `/assets/*`, the manifest and the icons: stale-while-revalidate, so the
- *   installed shell paints offline and updates on the next online load.
+ * - `/assets/*`, the manifest and the icons: network-first with a cache
+ *   fallback, so updated JS/CSS is picked up immediately online while the
+ *   installed shell still paints offline.
  * - Everything else: not intercepted.
  */
 
-const VERSION = "mise-shell-v4";
+const VERSION = "mise-shell-v6";
 const OFFLINE_URL = "/offline.html";
 const SHELL = [
   OFFLINE_URL,
@@ -68,7 +69,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (isShellAsset(url.pathname)) {
-    event.respondWith(staleWhileRevalidate(request));
+    event.respondWith(networkFirst(request));
   }
 });
 
@@ -82,16 +83,16 @@ function isShellAsset(pathname) {
   );
 }
 
-async function staleWhileRevalidate(request) {
+async function networkFirst(request) {
   const cache = await caches.open(VERSION);
-  const cached = await cache.match(request);
 
-  const network = fetch(request)
-    .then((response) => {
-      if (response && response.ok) cache.put(request, response.clone());
-      return response;
-    })
-    .catch(() => cached);
-
-  return cached || network;
+  try {
+    const response = await fetch(request);
+    if (response && response.ok) cache.put(request, response.clone());
+    return response;
+  } catch (_error) {
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    throw _error;
+  }
 }

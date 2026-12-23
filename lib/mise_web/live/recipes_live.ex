@@ -124,6 +124,9 @@ defmodule MiseWeb.RecipesLive do
             <span>{if @recipes.ok?, do: length(@recipes.result), else: "…"} recipe(s)</span>
           </:meta>
           <:actions>
+            <.link navigate={~p"/cookbooks"} class="btn btn-ghost btn-sm">
+              <.icon name="hero-rectangle-stack" class="size-4" /> Cookbooks
+            </.link>
             <.link navigate={~p"/recipes/import"} class="btn btn-outline btn-sm">
               <.icon name="hero-arrow-down-tray" class="size-4" /> Import
             </.link>
@@ -140,7 +143,7 @@ defmodule MiseWeb.RecipesLive do
               phx-change="search"
               phx-submit="search"
               phx-debounce="200"
-              class="flex min-w-0 flex-1 flex-wrap gap-2"
+              class="flex min-w-0 flex-1 flex-wrap items-end gap-2"
             >
               <.recipe_filter_fields
                 query={@query}
@@ -148,18 +151,21 @@ defmodule MiseWeb.RecipesLive do
                 meal_tag={@meal_tag}
                 cuisine={@cuisine}
               />
+              <div class="flex items-end gap-1">
+                <div class="space-y-1">
+                  <span class="block text-sm font-medium">View</span>
+                  <.view_toggle view={@view} />
+                </div>
+                <button
+                  :if={filters_active?(@query, @role, @meal_tag, @cuisine)}
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  phx-click="clear_filters"
+                >
+                  Clear filters
+                </button>
+              </div>
             </form>
-            <div class="flex items-center gap-1">
-              <button
-                :if={filters_active?(@query, @role, @meal_tag, @cuisine)}
-                type="button"
-                class="btn btn-ghost btn-sm"
-                phx-click="clear_filters"
-              >
-                Clear filters
-              </button>
-              <.view_toggle view={@view} />
-            </div>
           </.toolbar>
         </.section_card>
 
@@ -229,7 +235,7 @@ defmodule MiseWeb.RecipesLive do
               phx-change="search"
               phx-submit="search"
               phx-debounce="200"
-              class="flex min-w-0 flex-1 flex-wrap gap-2"
+              class="flex min-w-0 flex-1 flex-wrap items-end gap-2"
             >
               <.recipe_filter_fields
                 query={@query}
@@ -237,18 +243,21 @@ defmodule MiseWeb.RecipesLive do
                 meal_tag={@meal_tag}
                 cuisine={@cuisine}
               />
+              <div class="flex items-end gap-1">
+                <div class="space-y-1">
+                  <span class="block text-sm font-medium">View</span>
+                  <.view_toggle view={@view} />
+                </div>
+                <button
+                  :if={filters_active?(@query, @role, @meal_tag, @cuisine)}
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  phx-click="clear_filters"
+                >
+                  Clear filters
+                </button>
+              </div>
             </form>
-            <div class="flex items-center gap-1">
-              <button
-                :if={filters_active?(@query, @role, @meal_tag, @cuisine)}
-                type="button"
-                class="btn btn-ghost btn-sm"
-                phx-click="clear_filters"
-              >
-                Clear filters
-              </button>
-              <.view_toggle view={@view} />
-            </div>
           </div>
 
           <div
@@ -499,7 +508,7 @@ defmodule MiseWeb.RecipesLive do
     ~H"""
     <div
       id="recipe-view-toggle"
-      class="inline-flex items-center rounded-field border border-base-300 bg-base-200/60 p-0.5"
+      class="inline-flex h-8 items-center rounded-field border border-base-300 bg-base-200/60 p-0.5"
       role="group"
       aria-label="Recipe layout"
       phx-hook="ViewPreference"
