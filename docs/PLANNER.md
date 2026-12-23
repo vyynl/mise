@@ -37,7 +37,7 @@ The pool sends the week shape and a catalog summary to
 `Llm.propose_internal("plan.pool", ctx)`. The model may only reference a local
 `recipe_id`; it returns planning metadata:
 
-- `est_skill_required` (1–5) and `est_time_minutes` (elapsed); active minutes
+- `est_skill_required` (1-5) and `est_time_minutes` (elapsed); active minutes
   are derived from the recipe's `active_minutes`/fallback, not guessed by the
   model;
 - `cuisine`, `core_proteins`, `perishable_ingredients`.
@@ -88,7 +88,7 @@ shopping list counts the batch once. See
 
 The solver may propose a prep run for the first group of a consecutive
 same-slot-type run that accepts leftovers, capped at three days. The canonical
-case is Sunday lunch prep feeding Monday–Wednesday lunch. The run is subject to
+case is Sunday lunch prep feeding Monday-Wednesday lunch. The run is subject to
 the same meal-tag, skill, repeat, cuisine, soup, batch and day-budget rules; waste
 and surplus still dominate the score, and a prep session with too few consumers
 loses on surplus.

@@ -258,10 +258,10 @@ defmodule Mise.Recipes.Measurement do
 
         {value, rest, %{}}
 
-      # Numeric range: "1-2", "1–2", "1 to 2".
+      # Numeric range: "1-2", "1 to 2", or an en-dash range.
       match =
           Regex.run(
-            ~r/^(\d+(?:[.,]\d+)?)\s*(?:-|–|to)\s*(\d+(?:[.,]\d+)?)(?![0-9])\s*(.*)$/u,
+            ~r/^(\d+(?:[.,]\d+)?)\s*(?:-|\x{2013}|to)\s*(\d+(?:[.,]\d+)?)(?![0-9])\s*(.*)$/u,
             text
           ) ->
         [_, low, high, rest] = match

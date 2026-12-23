@@ -250,7 +250,7 @@ defmodule Mise.Recipes do
   Creates or updates a member's half-star rating and optional comment.
 
   `eaten_on` (or `rating_date`) selects the day the recipe was eaten and
-  defaults to today when omitted. Future dates and ratings outside 0.5–5.0 in
+  defaults to today when omitted. Future dates and ratings outside 0.5-5.0 in
   half-star steps are rejected by the changeset.
   """
   def rate_recipe(%Recipe{id: recipe_id}, %Mise.Accounts.User{id: user_id}, attrs)

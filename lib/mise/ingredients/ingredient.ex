@@ -134,7 +134,7 @@ defmodule Mise.Ingredients.Ingredient do
     |> validate_number(:default_grams_per_unit, greater_than: 0)
     |> validate_number(:grams_per_count_unit, greater_than: 0)
     |> validate_number(:count_per_purchase_unit, greater_than: 0)
-    |> validate_format(:barcode, ~r/^\d{8,14}$/, message: "must be an 8–14 digit GTIN/EAN")
+    |> validate_format(:barcode, ~r/^\d{8,14}$/, message: "must be an 8-14 digit GTIN/EAN")
     |> unique_constraint(:name_key)
     |> unique_constraint(:barcode)
   end

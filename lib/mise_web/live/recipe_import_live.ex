@@ -872,7 +872,7 @@ defmodule MiseWeb.RecipeImportLive do
                                   type="text"
                                   name={"import[ingredients][#{row.index}][quantity]"}
                                   value={decimal(row.quantity)}
-                                  placeholder="—"
+                                  placeholder="-"
                                   class="input input-bordered input-xs w-full"
                                   aria-label={"Quantity #{row.index + 1}"}
                                 />
@@ -901,7 +901,7 @@ defmodule MiseWeb.RecipeImportLive do
                                   type="text"
                                   name={"import[ingredients][#{row.index}][notes]"}
                                   value={row.notes}
-                                  placeholder="—"
+                                  placeholder="-"
                                   class="input input-bordered input-xs w-full"
                                   aria-label={"Notes #{row.index + 1}"}
                                 />
@@ -1521,9 +1521,9 @@ defmodule MiseWeb.RecipeImportLive do
 
   defp match_hint(_row), do: "no close match; a new generic ingredient will be created"
 
-  defp percent(nil), do: "—"
+  defp percent(nil), do: "-"
   defp percent(score) when is_number(score), do: "#{round(score * 100)}%"
-  defp percent(_score), do: "—"
+  defp percent(_score), do: "-"
 
   defp error_message(:invalid_scheme), do: "Only http(s) URLs can be imported."
   defp error_message(:invalid_url), do: "That URL is not valid."

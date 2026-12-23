@@ -28,8 +28,8 @@ any date to its Sunday and `Week.start?/1` replaces `Week.monday?/1`.
 household week, so an old Monday URL opens the same week instead of 404ing.
 
 **Migration.** Each existing slot is re-homed to the Sunday week that contains
-its date. An old Monday–Sunday plan therefore splits into the Sunday plan that
-owns Monday–Saturday and the next Sunday plan that owns the old Sunday; plans
+its date. An old Monday-Sunday plan therefore splits into the Sunday plan that
+owns Monday-Saturday and the next Sunday plan that owns the old Sunday; plans
 are merged when two old weeks contribute to the same Sunday week. A leftover
 link that would cross the new week boundary is cleared and the slot becomes an
 unassigned planned meal, so the plan asks for a new producer rather than keeping

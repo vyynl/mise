@@ -37,7 +37,7 @@ It is also, deliberately, a **portfolio artifact**: a demonstration of macro-lev
 a configurable port; TLS, DNS, tunnels and reverse proxies are the operator's
 responsibility and are not configured by the app. `PUBLIC_URL` is the only
 externally meaningful address and drives generated links, WebAuthn origin, OAuth
-callbacks and cookie security. SQLite (fine for 4–10 concurrent users) with a
+callbacks and cookie security. SQLite (fine for 4-10 concurrent users) with a
 persistent volume, a database-backed health probe, and a nightly verified
 logical backup to a mounted volume.
 
@@ -82,7 +82,7 @@ logical backup to a mounted volume.
 `User`: `id, email, display_name, role (admin|member), show_nutrition (default false), auth_methods[], created_at`.
 
 `PlanningProfile` (1:1 with User, optional, a user without one simply has no planning participation):
-- `skill_level` (1–5)
+- `skill_level` (1-5)
 - `default_availability`: per weekday, which slots (breakfast/lunch/dinner) they'll eat
 - `time_budget_minutes` per weekday
 - `variety_tunables` per meal-type: `non_repeat_window_days`, `cuisine_max_per_week` (map), `protein_variety_min`, `soup_max_per_month`, `batch_ok` (bool)
@@ -144,7 +144,7 @@ The chat is a **catch-all router**; the user never picks a flow. Every flow has 
 |---|---|---|---|---|
 | `shopping` | "add X", "check off Y", "we need Z for Sunday" | Parse item name; category lookup; commit `AddShoppingItem`/`CheckShoppingItem` | Only if category or ambiguity requires clarification | Item committed + short confirmation |
 | `import_recipe` | URL pasted | Fetch + parse (JSON-LD first, then readability + Floki); build Recipe + Ingredient stubs; propose splits for multi-dish | Cookbook photo OCR, ambiguous instruction parsing | Recipe(s) committed after confirm; user sees "imported" card |
-| `recipe_discovery` | "find me something for Tuesday", "Thai curry but faster" | Search local catalog; if insufficient, fetch via LLM-suggested URLs | LLM proposes 3–5 recipes with chef/origin tuning (authentic-first for non-American cuisines; time/ingredient optimizations offered separately) | User selects → `import_recipe` |
+| `recipe_discovery` | "find me something for Tuesday", "Thai curry but faster" | Search local catalog; if insufficient, fetch via LLM-suggested URLs | LLM proposes 3-5 recipes with chef/origin tuning (authentic-first for non-American cuisines; time/ingredient optimizations offered separately) | User selects → `import_recipe` |
 | `meal_plan` | "plan next week", "swap Tuesday dinner" | Constraint solver (§5) + ingredient-overlap optimization + waste audit | Pool generation from user preferences; narrative final plan | WeekPlan proposed → user approves → shopping list updated |
 | `availability` | "I'm cooking Tue/Thu", "skip breakfast Fri" | Update WeekPlan slots | None | Confirmed slots |
 | `preference_capture` | "let's set my dinner style", user profile → "start conversation" | Conversational scaffold; on completion emit `PreferenceStatement` | LLM runs the dialogue, synthesizes a compact statement, presents for **explicit user approval**, freezes into `preference_statement` | Frozen statement; editable later |

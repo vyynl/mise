@@ -5,7 +5,7 @@ defmodule Mise.Repo.Migrations.ShiftWeekPlansToSundayStart do
   Moves existing Monday-start plans to Sunday-start household weeks.
 
   Every slot is re-homed to the Sunday-start week that contains its date. An old
-  Monday–Sunday plan therefore splits into the Sunday plan that owns Monday–
+  Monday-Sunday plan therefore splits into the Sunday plan that owns Monday-
   Saturday and the next Sunday plan that owns the old Sunday. Plans are merged
   when two old weeks contribute to the same Sunday week.
 

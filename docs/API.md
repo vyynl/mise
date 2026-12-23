@@ -294,7 +294,7 @@ see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
 
 ### Planning and week plans
 
-- Profile fields: skill (1–5), per-weekday meal availability, per-weekday
+- Profile fields: skill (1-5), per-weekday meal availability, per-weekday
   dinner active cooking time budget, leftover preference, and per-meal-type
   variety tunables (repeat window, protein variety, cuisine caps, soup cap,
   batch cooking). An admin can select any household member on `/settings/planning`

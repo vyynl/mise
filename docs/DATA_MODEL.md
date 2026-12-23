@@ -31,7 +31,7 @@ text). See `priv/repo/migrations/` for the authoritative definitions.
 | `display_unit` | Preferred recipe display unit (`tsp`, `cup`, `g`, `each`). Optional. |
 | `grams_per_count_unit` | Optional cross-dimension factor for a count unit. Absent means macros and waste stay unknown for count amounts; the importer never invents a clove or breast weight. |
 | `count_per_purchase_unit` | Count units per purchase unit (`each` → 1). This is count-unit packaging, not a nutrition serving. Enables count-aware waste (`0.5 each` onion → buy 1, waste 0.5). The ingredient editor offers it when the purchase unit is countable packaging (a count noun such as `carton` or `each`) and always when a value is already stored. |
-| `barcode` | Unique when present (8–14 digit GTIN/EAN). |
+| `barcode` | Unique when present (8-14 digit GTIN/EAN). |
 
 `ingredient_unit_conversions` stores per-ingredient grams-per-unit factors for
 volume and count units (`unit`, `grams_per_unit`, `source`, unique
@@ -62,7 +62,7 @@ columns: a spice can display in teaspoons while its purchase unit is a jar.
 | Table | Key columns | Notes |
 |---|---|---|
 | `recipes` | `slug` (unique), `title`, `role`, `meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `active_minutes`, `passive_minutes`, `passive_note`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `last_cooked_on`, `created_by` | Every recipe has a public URL; `public` gates public listings. `notes` holds the Markdown short recipe description shown under the photo. `last_cooked_on` is a legacy recorded cooked date; the recipe page also reads past plan slots/prep sessions as a fallback. |
-| `recipe_ratings` | `recipe_id`, `user_id`, `rating` (decimal 0.5–5.0 in half-star steps), `comment` (text), `rating_date` (date; "Eaten on", defaults to today, no future dates) | Unique per `(recipe_id, user_id)`. Owned by `Mise.Recipes`; comments are nutrition-filtered when used as chat or planner taste context. |
+| `recipe_ratings` | `recipe_id`, `user_id`, `rating` (decimal 0.5-5.0 in half-star steps), `comment` (text), `rating_date` (date; "Eaten on", defaults to today, no future dates) | Unique per `(recipe_id, user_id)`. Owned by `Mise.Recipes`; comments are nutrition-filtered when used as chat or planner taste context. |
 | `recipe_ingredients` | `recipe_id`, `ingredient_id` (nullable), `raw_text`, `notes`, `group_name`, `quantity`, `unit`, `grams`, `amount_dimension`, `measurement_components` (JSON), `measurement_kind`, `conversion_source`, `match_confidence`, `match_reason`, `display_order` | `raw_text` is always preserved; the catalog link may be a pending stub. |
 | `recipe_links` | `from_recipe_id`, `to_type` (`recipe`/`ingredient`), `to_id`, `link_type`, `display_order` | Unique per `(from, to_type, to_id, link_type)`. |
 
@@ -142,7 +142,7 @@ gate (`mise-spec.md` §7 item 9). See [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.m
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `planning_profiles` | `user_id` (unique), `skill_level` (1–5), `availability` (JSON), `time_budget_minutes` (JSON), `leftover_preference` (`cook_own`/`eat_leftovers`), `goals_opt_in`, `goal`, `sex`, `age`, `height_cm`, `weight_kg`, `target_*` | Optional 1:1 with a user. A user without a profile takes no part in plan generation. |
+| `planning_profiles` | `user_id` (unique), `skill_level` (1-5), `availability` (JSON), `time_budget_minutes` (JSON), `leftover_preference` (`cook_own`/`eat_leftovers`), `goals_opt_in`, `goal`, `sex`, `age`, `height_cm`, `weight_kg`, `target_*` | Optional 1:1 with a user. A user without a profile takes no part in plan generation. |
 | `planning_variety_tunables` | `profile_id`, `meal_type` (unique together), `non_repeat_window_days`, `cuisine_max_per_week` (JSON), `protein_variety_min`, `soup_max_per_month`, `batch_ok` | One row per meal type; absent rows fall back to defaults. |
 | `planning_preference_statements` | `profile_id`, `body`, `source`, `approved_at`, `superseded_at` | Frozen statements. Immutable except `superseded_at`. |
 | `planning_fallback_meals` | `profile_id`, `meal_type` (`breakfast`/`lunch`/`dinner`/`snacks`), `name`, `kcal`, `protein_g`, `carbs_g`, `fat_g`, `enabled` | Assumed intake. Unique per `(profile, meal_type)`, no day dimension. Decimals; incomplete or disabled rows are ignored. |
@@ -150,7 +150,7 @@ gate (`mise-spec.md` §7 item 9). See [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.m
 **Availability and budgets.** Both are JSON objects covering all seven weekdays
 (`mon`..`sun`). `availability` maps a day to a list of meals
 (`breakfast`/`lunch`/`dinner`/`snack`); `time_budget_minutes` maps a day to
-0–600 minutes of **dinner** active cook time. Unknown weekdays and unknown meals
+0-600 minutes of **dinner** active cook time. Unknown weekdays and unknown meals
 are rejected rather than dropped. The default availability is
 breakfast/lunch/dinner only, so snack planning is opt-in per weekday.
 

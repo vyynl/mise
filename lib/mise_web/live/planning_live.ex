@@ -338,7 +338,7 @@ defmodule MiseWeb.PlanningLive do
               <div class="grid gap-3 sm:grid-cols-3">
                 <.field for="profile-goal" label="Goal (for the estimate)">
                   <select id="profile-goal" name="profile[goal]" class="select select-bordered w-full">
-                    <option value="" selected={@form.goal in [nil, ""]}>—</option>
+                    <option value="" selected={@form.goal in [nil, ""]}>-</option>
                     <option
                       :for={goal <- Profile.goal_values()}
                       value={goal}
@@ -350,7 +350,7 @@ defmodule MiseWeb.PlanningLive do
                 </.field>
                 <.field for="profile-sex" label="Sex (for the baseline estimate)">
                   <select id="profile-sex" name="profile[sex]" class="select select-bordered w-full">
-                    <option value="" selected={@form.sex in [nil, ""]}>—</option>
+                    <option value="" selected={@form.sex in [nil, ""]}>-</option>
                     <option
                       :for={sex <- Profile.sex_values()}
                       value={sex}

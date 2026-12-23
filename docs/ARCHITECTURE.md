@@ -26,12 +26,12 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.ShoppingList` | `shopping_lists`, `shopping_items`, `shopping_master_items` | Plan-derived, manual/rolling and master items; Pantry category moves go through `Ingredients.InternalApi`; offline replay through `replay_operation/2`/`replay_batch/2`; reads slots/approval through `WeekPlans.InternalApi` |
 | `Mise.Llm` (+ `Mise.Llm.Cache`) | `llm_cache` | The only provider caller; returns proposals, never writes domain tables |
 | `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
-| `Mise.Router.Handlers` | — | Production commit handlers for `plan.*`, `availability.*` and `shopping.*`, plus read-only recipe cards; no tables, no SQL |
-| `Mise.Nutrition` | — | Cross-cutting nutrition filter; no tables |
-| `Mise.Backup` | — | WAL-safe snapshots, retention and offline restore (SQLite file) |
-| `Mise.PublicUrl` | — | Validates `PUBLIC_URL`; derives endpoint, WebAuthn, OAuth and cookie settings |
-| `Mise.Admin` | — | First-admin provisioning through `Accounts` |
-| `Mise` (web) | — | Controllers, LiveViews, plugs; no direct table writes |
+| `Mise.Router.Handlers` | - | Production commit handlers for `plan.*`, `availability.*` and `shopping.*`, plus read-only recipe cards; no tables, no SQL |
+| `Mise.Nutrition` | - | Cross-cutting nutrition filter; no tables |
+| `Mise.Backup` | - | WAL-safe snapshots, retention and offline restore (SQLite file) |
+| `Mise.PublicUrl` | - | Validates `PUBLIC_URL`; derives endpoint, WebAuthn, OAuth and cookie settings |
+| `Mise.Admin` | - | First-admin provisioning through `Accounts` |
+| `Mise` (web) | - | Controllers, LiveViews, plugs; no direct table writes |
 
 `Mise.Repo` is shared infrastructure, not a boundary. A context must not query
 another context's schema; it calls the context module (reads) or its
@@ -214,7 +214,7 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   window width with a responsive section layout instead of a narrow reading
   column.
 - **Ratings and taste context.** `recipe_ratings` stores one half-star rating
-  plus optional comment per member and recipe (0.5–5.0 in 0.5 steps), with an
+  plus optional comment per member and recipe (0.5-5.0 in 0.5 steps), with an
   editable `Eaten on` date that defaults to today and rejects future dates. The
   signed-in recipe page shows the average rating, opens the full **All
   ratings** drawer from the rating summary or the **Rate this** button, previews

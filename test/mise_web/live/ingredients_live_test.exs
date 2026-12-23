@@ -574,6 +574,6 @@ defmodule MiseWeb.IngredientsLiveTest do
       |> form("form[phx-submit=lookup]", %{"barcode" => "123"})
       |> render_submit()
 
-    assert html =~ "Barcodes are 8–14 digits"
+    assert html =~ "Barcodes are 8-14 digits"
   end
 end

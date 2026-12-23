@@ -6,7 +6,7 @@ defmodule Mise.Ingredients.BarcodeTest do
   @barcode "3017620422003"
 
   describe "eligible barcodes" do
-    test "accepts 8–14 digits and rejects anything else" do
+    test "accepts 8-14 digits and rejects anything else" do
       assert Barcode.valid_barcode?("12345678")
       assert Barcode.valid_barcode?(@barcode)
       refute Barcode.valid_barcode?("1234")

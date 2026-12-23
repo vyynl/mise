@@ -216,7 +216,7 @@ defmodule Mise.Planning.PreferenceCapture do
 
   @doc """
   Compresses weekday keys into a human range: `[\"mon\", ..., \"fri\"]` becomes
-  `\"Mon–Fri\"`. Non-consecutive days are comma-separated.
+  `\"Mon-Fri\"`. Non-consecutive days are comma-separated.
   """
   def summarize_days(days) when is_list(days) do
     days
@@ -248,7 +248,7 @@ defmodule Mise.Planning.PreferenceCapture do
   defp run_label([single]), do: Week.day_label(single)
 
   defp run_label([first | _] = group),
-    do: "#{Week.day_label(first)}–#{Week.day_label(List.last(group))}"
+    do: "#{Week.day_label(first)}-#{Week.day_label(List.last(group))}"
 
   defp consecutive?(previous, day) do
     Enum.find_index(Week.days(), &(&1 == day)) ==

@@ -2,7 +2,7 @@
 
 **Status:** Accepted (2026-11-25)
 **Context:** `mise-spec.md` §2 and §7 specify SQLite (WAL) for a single-household
-deployment of 4–10 concurrent users on one node, with Oban background jobs and a
+deployment of 4-10 concurrent users on one node, with Oban background jobs and a
 nightly logical backup. The application is self-hosted under Portainer behind
 whatever networking the operator uses.
 

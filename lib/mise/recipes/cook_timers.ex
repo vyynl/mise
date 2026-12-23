@@ -7,7 +7,7 @@ defmodule Mise.Recipes.CookTimers do
   one-click choices and always allows a custom timer.
   """
 
-  @duration_regex ~r/(\d+(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?)\s*(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr)\b/iu
+  @duration_regex ~r/(\d+(?:\.\d+)?(?:\s*(?:-|\x{2013}|to)\s*\d+(?:\.\d+)?)?)\s*(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr)\b/iu
 
   @doc """
   Returns timer suggestions as `%{label: String.t(), seconds: pos_integer()}`.
@@ -77,7 +77,7 @@ defmodule Mise.Recipes.CookTimers do
 
   defp parse_match(full) do
     case Regex.run(
-           ~r/^\s*(\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*(\d+(?:\.\d+)?))?\s*([A-Za-z]+)\s*$/iu,
+           ~r/^\s*(\d+(?:\.\d+)?)(?:\s*(?:-|\x{2013}|to)\s*(\d+(?:\.\d+)?))?\s*([A-Za-z]+)\s*$/iu,
            full
          ) do
       [_, low, high, unit] ->

@@ -345,7 +345,7 @@ defmodule Mise.PlanningTest do
       draft = Planning.draft_statement(profile)
 
       assert draft =~ "skill level 3 of 5"
-      assert draft =~ "breakfast and dinner on Sun–Sat"
+      assert draft =~ "breakfast and dinner on Sun-Sat"
       assert draft =~ "leftovers"
       refute draft =~ "kcal"
       refute draft =~ "protein target"

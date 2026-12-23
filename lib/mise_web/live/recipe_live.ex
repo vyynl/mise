@@ -601,7 +601,7 @@ defmodule MiseWeb.RecipeLive do
             </div>
             <div>
               <dt class="eyebrow">Chef / origin</dt>
-              <dd>{@recipe.chef_or_origin || "—"}</dd>
+              <dd>{@recipe.chef_or_origin || "-"}</dd>
             </div>
             <div>
               <dt class="eyebrow">Time</dt>
@@ -1148,7 +1148,7 @@ defmodule MiseWeb.RecipeLive do
                         type="text"
                         name={"recipe[sections][#{index}][ingredients][#{row_index}][quantity]"}
                         value={decimal(row.quantity)}
-                        placeholder="—"
+                        placeholder="-"
                         class="input input-bordered input-xs w-full"
                       />
                     </.field>
@@ -1192,7 +1192,7 @@ defmodule MiseWeb.RecipeLive do
                         type="text"
                         name={"recipe[sections][#{index}][ingredients][#{row_index}][notes]"}
                         value={row.notes}
-                        placeholder="—"
+                        placeholder="-"
                         class="input input-bordered input-xs w-full"
                       />
                     </.field>
@@ -2274,9 +2274,9 @@ defmodule MiseWeb.RecipeLive do
     Instructions.numbering?(%Instructions.Section{title: Map.get(section, :title)})
   end
 
-  defp percent(nil), do: "—"
+  defp percent(nil), do: "-"
   defp percent(score) when is_number(score), do: "#{round(score * 100)}%"
-  defp percent(_score), do: "—"
+  defp percent(_score), do: "-"
 
   defp decimal(nil), do: ""
   defp decimal(%Decimal{} = value), do: Decimal.to_string(value)

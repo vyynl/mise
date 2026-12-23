@@ -35,7 +35,7 @@ defmodule MiseWeb.Uploads do
     "/uploads/#{folder}/#{filename}"
   end
 
-  @doc "Upload progress percentage (0–100)."
+  @doc "Upload progress percentage (0-100)."
   def progress(%{progress: progress}) when is_integer(progress), do: progress
   def progress(_entry), do: 0
 

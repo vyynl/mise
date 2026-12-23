@@ -145,7 +145,7 @@ defmodule MiseWeb.BarcodeLive do
               value={@barcode}
               inputmode="numeric"
               pattern="[0-9]{8,14}"
-              placeholder="8–14 digit GTIN / EAN"
+              placeholder="8-14 digit GTIN / EAN"
               required
               class="input input-bordered flex-1 font-mono"
               autofocus
@@ -381,7 +381,7 @@ defmodule MiseWeb.BarcodeLive do
 
   defp category_label(category), do: Categories.label(category)
 
-  defp error_message(:invalid_barcode), do: "Barcodes are 8–14 digits."
+  defp error_message(:invalid_barcode), do: "Barcodes are 8-14 digits."
   defp error_message(:not_found), do: "No match found. Enter the details manually."
 
   defp error_messages(%Ecto.Changeset{} = changeset) do

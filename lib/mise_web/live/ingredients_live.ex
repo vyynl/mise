@@ -575,7 +575,7 @@ defmodule MiseWeb.IngredientsLive do
                     |> open_drawer("ingredient-editor")
                   }
                 >
-                  {ingredient.default_unit || "—"}
+                  {ingredient.default_unit || "-"}
                 </td>
                 <td
                   class="pantry-cell-link align-middle text-center"
@@ -1108,12 +1108,12 @@ defmodule MiseWeb.IngredientsLive do
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(value), do: value
 
-  defp grams_per_unit(%{default_grams_per_unit: nil}), do: "—"
+  defp grams_per_unit(%{default_grams_per_unit: nil}), do: "-"
 
   defp grams_per_unit(%{default_grams_per_unit: grams}),
     do: "#{Decimal.round(grams, 1)} g"
 
-  defp servings_per_container(%{servings_per_container: nil}), do: "—"
+  defp servings_per_container(%{servings_per_container: nil}), do: "-"
 
   defp servings_per_container(%{servings_per_container: value}),
     do: value |> Decimal.normalize() |> Decimal.to_string(:normal)

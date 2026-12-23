@@ -938,7 +938,7 @@ defmodule MiseWeb.PlanLive do
             name="slot[leftover_of_slot_id]"
             class="select select-bordered w-full"
           >
-            <option value="" selected={is_nil(@slot.leftover_of_slot_id)}>—</option>
+            <option value="" selected={is_nil(@slot.leftover_of_slot_id)}>-</option>
             <option
               :for={candidate <- leftover_candidates(@slots, @slot)}
               value={candidate.id}
@@ -955,7 +955,7 @@ defmodule MiseWeb.PlanLive do
             name="slot[prep_session_id]"
             class="select select-bordered w-full"
           >
-            <option value="" selected={is_nil(@slot.prep_session_id)}>—</option>
+            <option value="" selected={is_nil(@slot.prep_session_id)}>-</option>
             <option
               :for={prep <- @prep_sessions}
               value={prep.id}
