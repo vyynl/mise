@@ -983,7 +983,12 @@ defmodule MiseWeb.CoreComponents do
 
   def drawer(assigns) do
     ~H"""
-    <dialog id={@id} class="modal overscroll-contain" aria-labelledby={"#{@id}-title"}>
+    <dialog
+      id={@id}
+      class="modal overscroll-contain"
+      aria-labelledby={"#{@id}-title"}
+      phx-mounted={JS.ignore_attributes("open")}
+    >
       <div class={[
         "modal-box flex max-h-[min(85dvh,calc(100dvh_-_2rem))] w-[min(38rem,calc(100vw_-_2rem))] flex-col overflow-hidden p-0",
         @class
