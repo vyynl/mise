@@ -194,7 +194,12 @@ defmodule MiseWeb.CookbooksLiveTest do
 
     {:ok, book} =
       Cookbooks.create_cookbook(
-        %{title: "Markdown Book", description: "**Welcome** to the book.", public: true},
+        %{
+          title: "Markdown Book",
+          author: "Logan",
+          description: "**Welcome** to the book.",
+          public: true
+        },
         user
       )
 
@@ -216,6 +221,7 @@ defmodule MiseWeb.CookbooksLiveTest do
     assert html =~ "<h3>Start here</h3>"
     assert html =~ ~s(<a href="https://example.com">link</a>)
     assert html =~ ~s(data-view="grid")
+    assert has_element?(view, "#cookbook-author", "Logan")
 
     assert html
            |> Floki.parse_document!()
@@ -306,5 +312,26 @@ defmodule MiseWeb.CookbooksLiveTest do
 
     assert has_element?(edit_view, "#new-chapter-title")
     assert has_element?(edit_view, "#new-chapter-description-markdown")
+    assert has_element?(edit_view, "#cookbook-edit-author")
+  end
+
+  test "cookbook editor saves author and public page shows the author section", %{conn: conn} do
+    user = user_fixture()
+    {:ok, book} = Cookbooks.create_cookbook(%{title: "Authored Book", public: true}, user)
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/cookbooks/authored-book/edit")
+
+    view
+    |> form("#cookbook-meta-form", %{
+      "cookbook[title]" => "Authored Book",
+      "cookbook[author]" => "Logan",
+      "cookbook[description]" => "Notes",
+      "cookbook[public]" => "true"
+    })
+    |> render_submit()
+
+    assert Cookbooks.get_cookbook(book.id).author == "Logan"
+
+    {:ok, show_view, _html} = live(conn, ~p"/cookbooks/authored-book")
+    assert has_element?(show_view, "#cookbook-author", "Logan")
   end
 end

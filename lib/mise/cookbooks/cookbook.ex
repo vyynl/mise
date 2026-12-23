@@ -7,6 +7,7 @@ defmodule Mise.Cookbooks.Cookbook do
   schema "cookbooks" do
     field :title, :string
     field :slug, :string
+    field :author, :string
     field :description, :string
     field :image_url, :string
     field :public, :boolean, default: false
@@ -19,9 +20,10 @@ defmodule Mise.Cookbooks.Cookbook do
 
   def changeset(cookbook, attrs) do
     cookbook
-    |> cast(attrs, [:title, :slug, :description, :image_url, :public])
+    |> cast(attrs, [:title, :slug, :author, :description, :image_url, :public])
     |> validate_required([:title, :slug, :public])
     |> validate_length(:title, min: 1, max: 200)
+    |> validate_length(:author, max: 200)
     |> validate_length(:description, max: 4000)
     |> validate_length(:image_url, max: 500)
     |> unique_constraint(:slug)

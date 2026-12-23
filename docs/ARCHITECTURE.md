@@ -177,7 +177,8 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   meta descriptions populate the existing `recipes.notes` field; line endings
   and stray control characters normalize on import and save.
 - **Cookbooks.** Recipes can belong to several public or private cookbooks.
-  Cookbooks have an optional cover image (URL or uploaded image), a Markdown
+  Cookbooks have an optional author byline (shown as an author section on the
+  cookbook page), a cover image (URL or uploaded image), a Markdown
   introduction, and a table of contents that nests each chapter's recipes and
   jumps to both; chapters have optional Markdown notes and may be text-only
   (for example an introduction chapter with no recipes). The whole book renders top to bottom

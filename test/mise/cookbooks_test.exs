@@ -125,13 +125,14 @@ defmodule Mise.CookbooksTest do
     assert Recipes.get_recipe(r3.id).public
   end
 
-  test "cookbooks store an optional cover image URL", %{user: user} do
+  test "cookbooks store an optional cover image URL and author", %{user: user} do
     {:ok, book} =
       Cookbooks.create_cookbook(
-        %{title: "Cover Book", image_url: "/uploads/cookbooks/cover.jpg"},
+        %{title: "Cover Book", author: "Logan", image_url: "/uploads/cookbooks/cover.jpg"},
         user
       )
 
+    assert book.author == "Logan"
     assert book.image_url == "/uploads/cookbooks/cover.jpg"
   end
 end

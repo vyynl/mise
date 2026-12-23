@@ -297,6 +297,7 @@ defmodule MiseWeb.CookbookLive do
   defp assign_edit_forms(socket, cookbook, contents) do
     meta_form = %{
       "title" => cookbook.title || "",
+      "author" => cookbook.author || "",
       "description" => cookbook.description || "",
       "image_url" => cookbook.image_url || "",
       "public" => to_string(cookbook.public)
@@ -322,7 +323,7 @@ defmodule MiseWeb.CookbookLive do
         %{} = values ->
           Map.merge(
             socket.assigns.meta_form,
-            Map.take(values, ["title", "description", "image_url", "public"])
+            Map.take(values, ["title", "author", "description", "image_url", "public"])
           )
 
         _other ->
@@ -357,6 +358,7 @@ defmodule MiseWeb.CookbookLive do
 
     attrs = %{
       title: meta["title"] |> to_string() |> String.trim(),
+      author: blank_to_nil(meta["author"]),
       description: blank_to_nil(meta["description"]),
       image_url: uploaded_url || blank_to_nil(meta["image_url"]),
       public: meta["public"] == "true"
@@ -539,6 +541,16 @@ defmodule MiseWeb.CookbookLive do
         class="index-card section-accent section-accent-primary p-4 sm:p-5"
       >
         <.markdown_body text={@cookbook.description} />
+      </section>
+
+      <section
+        :if={present?(@cookbook.author)}
+        id="cookbook-author"
+        class="index-card p-4 sm:p-5"
+        aria-labelledby="cookbook-author-heading"
+      >
+        <h2 id="cookbook-author-heading" class="eyebrow">Author</h2>
+        <p class="mt-1 font-medium">{@cookbook.author}</p>
       </section>
 
       <nav
@@ -745,6 +757,21 @@ defmodule MiseWeb.CookbookLive do
                   value={@meta_form["title"]}
                   required
                   maxlength="200"
+                  class="input input-bordered w-full"
+                />
+              </.field>
+              <.field
+                for="cookbook-edit-author"
+                label="Author"
+                hint="Optional. Shown as the cookbook author."
+              >
+                <input
+                  id="cookbook-edit-author"
+                  type="text"
+                  name="cookbook[author]"
+                  value={@meta_form["author"]}
+                  maxlength="200"
+                  placeholder="Your name or household"
                   class="input input-bordered w-full"
                 />
               </.field>

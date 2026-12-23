@@ -322,7 +322,7 @@ breakfast/lunch/dinner only, so snack planning is opt-in per weekday.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `cookbooks` | `title`, `slug` (unique), `description`, `image_url`, `public` | Named collections. `description` is Markdown; `image_url` is an optional cover (URL or `/uploads/cookbooks/...`). `public` gates anonymous `/cookbooks` and `/cookbooks/:slug` visibility; publishing cascades `public: true` to member recipes. |
+| `cookbooks` | `title`, `slug` (unique), `author`, `description`, `image_url`, `public` | Named collections. `author` is an optional byline shown as an author section on the cookbook page; `description` is Markdown; `image_url` is an optional cover (URL or `/uploads/cookbooks/...`). `public` gates anonymous `/cookbooks` and `/cookbooks/:slug` visibility; publishing cascades `public: true` to member recipes. |
 | `cookbook_chapters` | `cookbook_id`, `title`, `description`, `position` | Ordered chapters inside one cookbook. `description` is Markdown; a chapter may have no recipes (text-only introduction). Deleting a chapter keeps its recipes in the cookbook as unassigned. |
 | `cookbook_recipes` | `cookbook_id`, `chapter_id` (nullable), `recipe_id`, `position` | Membership join; unique per `(cookbook_id, recipe_id)`, so one recipe can sit in several cookbooks. |
 

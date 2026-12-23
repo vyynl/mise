@@ -20,7 +20,7 @@ defmodule MiseWeb.CookbooksLive do
       socket
       |> assign(:page_title, "Cookbooks")
       |> assign(:active, :cookbooks)
-      |> assign(:form, %{title: "", description: "", image_url: "", public: "false"})
+      |> assign(:form, %{title: "", author: "", description: "", image_url: "", public: "false"})
       |> assign(:form_errors, [])
       |> allow_upload(:image, MiseWeb.Uploads.image_options())
 
@@ -42,6 +42,7 @@ defmodule MiseWeb.CookbooksLive do
 
         attrs = %{
           title: params["title"] |> to_string() |> String.trim(),
+          author: blank_to_nil(params["author"]),
           description: blank_to_nil(params["description"]),
           image_url: uploaded_url || blank_to_nil(params["image_url"]),
           public: params["public"] == "true"
@@ -112,6 +113,21 @@ defmodule MiseWeb.CookbooksLive do
                   required
                   maxlength="200"
                   placeholder="Weeknight favorites"
+                  class="input input-bordered w-full"
+                />
+              </.field>
+              <.field
+                for="cookbook-author"
+                label="Author"
+                hint="Optional. Shown as the cookbook author."
+              >
+                <input
+                  id="cookbook-author"
+                  type="text"
+                  name="cookbook[author]"
+                  value={@form.author}
+                  maxlength="200"
+                  placeholder="Your name or household"
                   class="input input-bordered w-full"
                 />
               </.field>
@@ -242,6 +258,9 @@ defmodule MiseWeb.CookbooksLive do
           <.badge :if={@cookbook.public} tone={:success}>public</.badge>
           <.badge :if={!@cookbook.public} tone={:muted}>private</.badge>
         </div>
+        <p :if={present?(@cookbook.author)} class="mt-1 text-sm muted">
+          By {@cookbook.author}
+        </p>
         <p :if={present?(@cookbook.description)} class="mt-2 line-clamp-3 text-sm opacity-75">
           {MiseWeb.Markdown.plain_text(@cookbook.description)}
         </p>
@@ -268,6 +287,7 @@ defmodule MiseWeb.CookbooksLive do
   defp merge_form(form, params) do
     %{
       title: params["title"] || form.title,
+      author: params["author"] || form.author,
       description: params["description"] || form.description,
       image_url: params["image_url"] || form.image_url,
       public: params["public"] || form.public
