@@ -256,13 +256,68 @@ defmodule Mise.ShoppingList do
   def update_item(%Item{} = item, attrs, %User{} = user) do
     with {:ok, user} <- authorize(user) do
       item
-      |> Item.changeset(attrs)
-      |> Repo.update()
+      |> update_item_with_category(attrs)
       |> announce(user)
     end
   end
 
   def update_item(_item, _attrs, _user), do: {:error, :forbidden}
+
+  defp update_item_with_category(%Item{} = item, attrs) do
+    Repo.transaction(fn -> persist_item_update(item, attrs) end)
+  end
+
+  defp persist_item_update(item, attrs) do
+    case item |> Item.changeset(attrs) |> Repo.update() do
+      {:ok, updated} -> sync_linked_or_rollback(item, updated)
+      {:error, changeset} -> Repo.rollback(changeset)
+    end
+  end
+
+  defp sync_linked_or_rollback(item, updated) do
+    case sync_linked_category(item, updated) do
+      {:ok, updated} -> updated
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  # Dragging a linked shopping row changes the catalog category too; an
+  # unlinked manual row only updates its own row. Pantry writes go through the
+  # Ingredients boundary, never this context's SQL.
+  defp sync_linked_category(%Item{category: same}, %Item{category: same} = updated),
+    do: {:ok, updated}
+
+  defp sync_linked_category(%Item{} = before, %Item{category: category} = updated) do
+    with :ok <- update_linked_ingredient(before, category) do
+      update_master_category(updated, category)
+      {:ok, updated}
+    end
+  end
+
+  defp update_linked_ingredient(%Item{ingredient_id: nil}, _category), do: :ok
+
+  defp update_linked_ingredient(%Item{ingredient_id: ingredient_id}, category) do
+    case IngredientsApi.update_category(ingredient_id, category) do
+      {:ok, _ingredient} -> :ok
+      {:error, :not_found} -> :ok
+      {:error, _reason} -> {:error, :ingredient_category_failed}
+    end
+  end
+
+  defp update_master_category(%Item{name: name, ingredient_id: ingredient_id}, category) do
+    key = name_key(name)
+
+    query = from(m in MasterItem, where: m.name_key == ^key)
+
+    query =
+      if is_nil(ingredient_id) do
+        query
+      else
+        from(m in query, or_where: m.ingredient_id == ^ingredient_id)
+      end
+
+    Repo.update_all(query, set: [category: category, updated_at: now()])
+  end
 
   @doc "Checks or unchecks an item. Recording the checker is idempotent."
   def check_item(%Item{checked: checked} = item, %User{} = user, checked) do
@@ -619,22 +674,22 @@ defmodule Mise.ShoppingList do
   end
 
   defp update_replayed_item(item, fields) do
-    changeset = Item.changeset(item, replay_update_attrs(fields))
+    attrs = replay_update_attrs(fields)
+    changeset = Item.changeset(item, attrs)
 
     if changeset.changes == %{} do
       {:ok, :unchanged, item}
     else
-      safely_update_item(changeset)
+      safely_apply(fn -> apply_replay_update(item, attrs) end)
     end
   end
 
-  defp safely_update_item(changeset) do
-    safely_apply(fn ->
-      case Repo.update(changeset) do
-        {:ok, updated} -> {:ok, :applied, updated}
-        {:error, changeset} -> {:error, changeset}
-      end
-    end)
+  defp apply_replay_update(item, attrs) do
+    case update_item_with_category(item, attrs) do
+      {:ok, updated} -> {:ok, :applied, updated}
+      {:error, %Ecto.Changeset{} = changeset} -> {:error, changeset}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   defp replay_delete(%Replay{uuid: uuid}, user) do

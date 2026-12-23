@@ -590,7 +590,9 @@ shopping_items ── source: plan_generated | rolling | manual | chat
   list. Every category is rendered, including empty "Nothing yet." sections;
   items are always alphabetical within a category. Manual/rolling items can be
   dragged to another category to recategorize them (offline moves queue as the
-  existing `update` outbox op). Categories are reordered by dragging their
+  existing `update` outbox op); when the row is linked to a catalog ingredient,
+  the Pantry ingredient and its master row move with it through the Ingredients
+  boundary. Categories are reordered by dragging their
   header; the order is a per-member client preference kept in `localStorage`,
   like the recipe view toggle.
 - **Master list.** The *Master* tab after *All* lists every catalog ingredient

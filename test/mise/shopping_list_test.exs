@@ -78,6 +78,22 @@ defmodule Mise.ShoppingListTest do
       assert [remaining] = ShoppingList.list_items()
       assert remaining.id == milk.id
     end
+
+    test "recategorizing a linked item updates the Pantry ingredient and master row", %{
+      user: user
+    } do
+      onion = Mise.Ingredients.get_by_name("onion")
+      master = Enum.find(ShoppingList.list_master_items(), &(&1.ingredient_id == onion.id))
+      assert {:ok, :added, item} = ShoppingList.toggle_master_item(master.id, user)
+      assert item.category == :produce
+
+      assert {:ok, moved} = ShoppingList.update_item(item, %{category: :cold}, user)
+      assert moved.category == :cold
+      assert Mise.Ingredients.get_ingredient(onion.id).category == :cold
+
+      updated_master = Enum.find(ShoppingList.list_master_items(), &(&1.id == master.id))
+      assert updated_master.category == :cold
+    end
   end
 
   describe "grouped_by_category/1" do

@@ -42,4 +42,22 @@ defmodule Mise.Ingredients.InternalApi do
 
   @doc "Planner macros, with spices zeroed. Returns `{:ok, macros}` or `:unknown`."
   def planner_macros(%Ingredient{} = ingredient), do: Ingredient.planner_macros(ingredient)
+
+  @doc """
+  Updates a catalog ingredient's category.
+
+  Used when a linked shopping-list row is dragged to another category so the
+  Pantry record and future shopping rows use the same category.
+  """
+  def update_category(ingredient_id, category) when is_integer(ingredient_id) do
+    case Ingredients.get_ingredient(ingredient_id) do
+      nil ->
+        {:error, :not_found}
+
+      %Ingredient{} = ingredient ->
+        Ingredients.update_ingredient(ingredient, %{category: category})
+    end
+  end
+
+  def update_category(_ingredient_id, _category), do: {:error, :not_found}
 end
