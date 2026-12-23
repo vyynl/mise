@@ -20,8 +20,9 @@ defmodule MiseWeb.CookbooksLive do
       socket
       |> assign(:page_title, "Cookbooks")
       |> assign(:active, :cookbooks)
-      |> assign(:form, %{title: "", description: "", public: "false"})
+      |> assign(:form, %{title: "", description: "", image_url: "", public: "false"})
       |> assign(:form_errors, [])
+      |> allow_upload(:image, MiseWeb.Uploads.image_options())
 
     {:ok,
      assign_async(socket, :cookbooks, fn ->
@@ -37,9 +38,12 @@ defmodule MiseWeb.CookbooksLive do
   def handle_event("create", %{"cookbook" => params}, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, user} ->
+        uploaded_url = MiseWeb.Uploads.consume_image(socket, :image, "cookbooks")
+
         attrs = %{
           title: params["title"] |> to_string() |> String.trim(),
           description: blank_to_nil(params["description"]),
+          image_url: uploaded_url || blank_to_nil(params["image_url"]),
           public: params["public"] == "true"
         }
 
@@ -111,18 +115,26 @@ defmodule MiseWeb.CookbooksLive do
                   class="input input-bordered w-full"
                 />
               </.field>
+              <.image_upload_field
+                id="cookbook-image"
+                name="cookbook[image_url]"
+                label="Cover image URL"
+                value={@form.image_url}
+                upload={@uploads.image}
+                hint="Paste an image URL or upload a cover image (JPEG, PNG, or WebP, up to 8 MB)."
+              />
               <.field
                 for="cookbook-description"
                 label="Introduction"
-                hint="Optional. Shown above the cookbook page when filled in."
+                hint="Optional. Markdown supported. Shown above the cookbook page when filled in."
               >
-                <textarea
+                <.markdown_textarea
                   id="cookbook-description"
                   name="cookbook[description]"
-                  rows="3"
+                  value={@form.description}
+                  rows={4}
                   placeholder="What belongs in this cookbook?"
-                  class="textarea textarea-bordered w-full"
-                >{@form.description}</textarea>
+                />
               </.field>
               <.checkbox_field
                 id="cookbook-public"
@@ -214,6 +226,14 @@ defmodule MiseWeb.CookbooksLive do
       >
         <span class="sr-only">Open {@cookbook.title}</span>
       </.link>
+      <div :if={present?(@cookbook.image_url)} class="h-36 bg-base-200">
+        <img
+          src={@cookbook.image_url}
+          alt=""
+          loading="lazy"
+          class="h-full w-full object-cover"
+        />
+      </div>
       <div class="pointer-events-none relative z-10 flex h-full flex-col p-5">
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="font-display text-xl font-semibold">
@@ -223,7 +243,7 @@ defmodule MiseWeb.CookbooksLive do
           <.badge :if={!@cookbook.public} tone={:muted}>private</.badge>
         </div>
         <p :if={present?(@cookbook.description)} class="mt-2 line-clamp-3 text-sm opacity-75">
-          {@cookbook.description}
+          {MiseWeb.Markdown.plain_text(@cookbook.description)}
         </p>
         <div
           :if={@signed_in}
@@ -249,6 +269,7 @@ defmodule MiseWeb.CookbooksLive do
     %{
       title: params["title"] || form.title,
       description: params["description"] || form.description,
+      image_url: params["image_url"] || form.image_url,
       public: params["public"] || form.public
     }
   end

@@ -25,9 +25,15 @@ defmodule MiseWeb.CookbookLive do
      |> assign(:cookbook, nil)
      |> assign(:contents, %{cookbook: nil, chapters: [], unassigned: []})
      |> assign(:available_recipes, [])
-     |> assign(:meta_form, %{"title" => "", "description" => "", "public" => "false"})
+     |> assign(:meta_form, %{
+       "title" => "",
+       "description" => "",
+       "image_url" => "",
+       "public" => "false"
+     })
      |> assign(:chapter_forms, %{})
-     |> assign(:view, "grid")}
+     |> assign(:view, "grid")
+     |> allow_upload(:image, MiseWeb.Uploads.image_options())}
   end
 
   @impl true
@@ -265,6 +271,7 @@ defmodule MiseWeb.CookbookLive do
     meta_form = %{
       "title" => cookbook.title || "",
       "description" => cookbook.description || "",
+      "image_url" => cookbook.image_url || "",
       "public" => to_string(cookbook.public)
     }
 
@@ -288,7 +295,7 @@ defmodule MiseWeb.CookbookLive do
         %{} = values ->
           Map.merge(
             socket.assigns.meta_form,
-            Map.take(values, ["title", "description", "public"])
+            Map.take(values, ["title", "description", "image_url", "public"])
           )
 
         _other ->
@@ -319,10 +326,12 @@ defmodule MiseWeb.CookbookLive do
 
   defp save_changes(socket) do
     meta = socket.assigns.meta_form
+    uploaded_url = MiseWeb.Uploads.consume_image(socket, :image, "cookbooks")
 
     attrs = %{
       title: meta["title"] |> to_string() |> String.trim(),
       description: blank_to_nil(meta["description"]),
+      image_url: uploaded_url || blank_to_nil(meta["image_url"]),
       public: meta["public"] == "true"
     }
 
@@ -490,35 +499,80 @@ defmodule MiseWeb.CookbookLive do
         </:actions>
       </.page_header>
 
+      <section :if={present?(@cookbook.image_url)} class="index-card overflow-hidden">
+        <img
+          src={@cookbook.image_url}
+          alt={@cookbook.title}
+          class="max-h-96 w-full object-cover"
+        />
+      </section>
+
       <section
         :if={present?(@cookbook.description)}
         class="index-card section-accent section-accent-primary p-4 sm:p-5"
       >
-        <p class="whitespace-pre-line leading-relaxed">{@cookbook.description}</p>
+        <.markdown_body text={@cookbook.description} />
       </section>
 
-      <div :if={@contents.chapters != [] or @contents.unassigned != []} class="flex justify-end">
-        <.view_toggle
-          id="cookbook-view-toggle"
-          view={@view}
-          view_key="cookbooks"
-          label="Cookbook layout"
-        />
-      </div>
+      <nav
+        :if={@contents.chapters != [] or @contents.unassigned != []}
+        id="cookbook-contents"
+        class="index-card p-4 sm:p-5"
+        aria-label="Cookbook contents"
+      >
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="min-w-0">
+            <h2 class="eyebrow">Contents</h2>
+            <ol class="mt-2 space-y-1 text-sm">
+              <li :for={{entry, index} <- Enum.with_index(@contents.chapters, 1)}>
+                <a
+                  href={"#cookbook-chapter-view-#{entry.chapter.id}"}
+                  class="inline-flex items-center gap-2 rounded-field px-2 py-1 hover:bg-base-200"
+                >
+                  <span class="w-5 text-right text-xs tabular-nums muted">{index}.</span>
+                  <span class="font-medium">{entry.chapter.title}</span>
+                  <span :if={entry.recipes == []} class="text-xs muted">text</span>
+                </a>
+              </li>
+              <li :if={@contents.unassigned != []}>
+                <a
+                  href="#cookbook-recipes"
+                  class="inline-flex items-center gap-2 rounded-field px-2 py-1 hover:bg-base-200"
+                >
+                  <span class="w-5 text-right text-xs tabular-nums muted">•</span>
+                  <span class="font-medium">Recipes</span>
+                </a>
+              </li>
+            </ol>
+          </div>
+
+          <.view_toggle
+            id="cookbook-view-toggle"
+            view={@view}
+            view_key="cookbooks"
+            label="Cookbook layout"
+          />
+        </div>
+      </nav>
 
       <div :if={@contents.chapters != []} class="space-y-10">
         <section
           :for={entry <- @contents.chapters}
           id={"cookbook-chapter-view-#{entry.chapter.id}"}
-          class="space-y-4"
+          class="scroll-mt-24 space-y-4"
         >
           <header class="space-y-1">
             <h2 class="font-display text-2xl font-semibold">{entry.chapter.title}</h2>
-            <p
+            <.markdown_body
               :if={present?(entry.chapter.description)}
-              class="whitespace-pre-line text-sm opacity-75"
+              text={entry.chapter.description}
+              class="text-sm opacity-85"
+            />
+            <p
+              :if={entry.recipes == [] and not present?(entry.chapter.description)}
+              class="text-sm muted"
             >
-              {entry.chapter.description}
+              No recipes in this chapter yet.
             </p>
           </header>
           <.recipe_collection
@@ -529,7 +583,7 @@ defmodule MiseWeb.CookbookLive do
         </section>
       </div>
 
-      <section :if={@contents.unassigned != []} class="space-y-4">
+      <section :if={@contents.unassigned != []} id="cookbook-recipes" class="scroll-mt-24 space-y-4">
         <h2
           :if={@contents.chapters != []}
           class="font-display text-2xl font-semibold"
@@ -586,6 +640,7 @@ defmodule MiseWeb.CookbookLive do
         layout={@view}
         mode={if @signed_in?, do: :app, else: :public}
         heading_level={3}
+        show_public_badge={false}
       />
     </div>
     """
@@ -642,17 +697,25 @@ defmodule MiseWeb.CookbookLive do
                   class="input input-bordered w-full"
                 />
               </.field>
+              <.image_upload_field
+                id="cookbook-edit-image"
+                name="cookbook[image_url]"
+                label="Cover image URL"
+                value={@meta_form["image_url"]}
+                upload={@uploads.image}
+                hint="Paste an image URL or upload a cover image (JPEG, PNG, or WebP, up to 8 MB)."
+              />
               <.field
                 for="cookbook-edit-description"
                 label="Introduction"
-                hint="Optional. Shown above the cookbook list when filled in."
+                hint="Optional. Markdown supported. Shown above the cookbook chapters."
               >
-                <textarea
+                <.markdown_textarea
                   id="cookbook-edit-description"
                   name="cookbook[description]"
-                  rows="4"
-                  class="textarea textarea-bordered w-full"
-                >{@meta_form["description"]}</textarea>
+                  value={@meta_form["description"]}
+                  rows={4}
+                />
               </.field>
               <.checkbox_field
                 id="cookbook-edit-public"
@@ -783,7 +846,7 @@ defmodule MiseWeb.CookbookLive do
                   id={"chapter-form-#{entry.chapter.id}"}
                   phx-change="edit_changed"
                   phx-submit="save_changes"
-                  class="grid min-w-0 flex-1 gap-2 sm:grid-cols-2"
+                  class="min-w-0 flex-1 space-y-3"
                 >
                   <.field for={"chapter-title-#{entry.chapter.id}"} label="Chapter title">
                     <input
@@ -798,25 +861,35 @@ defmodule MiseWeb.CookbookLive do
                       class="input input-bordered input-sm w-full font-semibold"
                     />
                   </.field>
-                  <div class="sm:col-span-2">
-                    <.field
-                      for={"chapter-description-#{entry.chapter.id}"}
-                      label="Chapter note"
-                      hint="Optional. Shown under the chapter heading when filled in."
-                    >
-                      <textarea
-                        id={"chapter-description-#{entry.chapter.id}"}
-                        name={"chapters[#{entry.chapter.id}][description]"}
-                        rows="2"
-                        class="textarea textarea-bordered textarea-sm w-full"
-                      >{chapter_value(
-                        @chapter_forms,
-                        entry.chapter.id,
-                        "description",
-                        entry.chapter.description
-                      )}</textarea>
-                    </.field>
-                  </div>
+                  <.field
+                    for={"chapter-description-#{entry.chapter.id}"}
+                    label="Chapter note"
+                    hint="Optional. Markdown supported. Shown under the chapter heading."
+                  >
+                    <.markdown_textarea
+                      id={"chapter-description-#{entry.chapter.id}"}
+                      name={"chapters[#{entry.chapter.id}][description]"}
+                      value={
+                        chapter_value(
+                          @chapter_forms,
+                          entry.chapter.id,
+                          "description",
+                          entry.chapter.description
+                        )
+                      }
+                      rows={3}
+                      tools={[
+                        :bold,
+                        :italic,
+                        :heading,
+                        :bullet_list,
+                        :ordered_list,
+                        :link,
+                        :quote,
+                        :table
+                      ]}
+                    />
+                  </.field>
                 </form>
               </div>
 
@@ -827,7 +900,7 @@ defmodule MiseWeb.CookbookLive do
           <form
             id="new-chapter-form"
             phx-submit="create_chapter"
-            class="mt-4 grid gap-2 rounded-box border border-dashed border-base-300 bg-base-200/20 p-3 sm:grid-cols-2"
+            class="mt-4 space-y-3 rounded-box border border-dashed border-base-300 bg-base-200/20 p-3"
           >
             <.field for="new-chapter-title" label="New chapter title">
               <input
@@ -840,16 +913,19 @@ defmodule MiseWeb.CookbookLive do
                 class="input input-bordered input-sm w-full"
               />
             </.field>
-            <.field for="new-chapter-description" label="Chapter note">
-              <textarea
+            <.field
+              for="new-chapter-description"
+              label="Chapter note"
+              hint="Optional. Markdown supported. Leave the title to add an introduction chapter."
+            >
+              <.markdown_textarea
                 id="new-chapter-description"
                 name="chapter[description]"
-                rows="2"
+                rows={3}
                 placeholder="Optional note shown under the chapter heading"
-                class="textarea textarea-bordered textarea-sm w-full"
-              ></textarea>
+              />
             </.field>
-            <div class="form-actions sm:col-span-2">
+            <div class="form-actions">
               <button type="submit" class="btn btn-outline btn-sm" phx-disable-with="Adding…">
                 <.icon name="hero-plus" class="size-4" /> Add chapter
               </button>

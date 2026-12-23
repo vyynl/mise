@@ -186,4 +186,91 @@ defmodule MiseWeb.CookbooksLiveTest do
     assert {:error, {:redirect, %{to: "/login"}}} =
              live(conn, ~p"/cookbooks/#{book.slug}/edit")
   end
+
+  test "cookbook page renders markdown, contents navigation, and text-only chapters", %{
+    conn: conn
+  } do
+    user = user_fixture()
+
+    {:ok, book} =
+      Cookbooks.create_cookbook(
+        %{title: "Markdown Book", description: "**Welcome** to the book.", public: true},
+        user
+      )
+
+    {:ok, intro} =
+      Cookbooks.create_chapter(book, %{
+        title: "Introduction",
+        description: "## Start here\n\nA text-only chapter with a [link](https://example.com)."
+      })
+
+    {:ok, recipes} = Cookbooks.create_chapter(book, %{title: "Weeknights"})
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Public Pasta", public: true}, user)
+    {:ok, _} = Cookbooks.add_recipe(book, recipe.id, recipes.id)
+
+    {:ok, view, html} = live(conn, ~p"/cookbooks/markdown-book")
+
+    assert html =~ "<strong>Welcome</strong>"
+    assert html =~ ~s(id="cookbook-chapter-view-#{intro.id}")
+    assert html =~ ~s(href="#cookbook-chapter-view-#{intro.id}")
+    assert html =~ "<h3>Start here</h3>"
+    assert html =~ ~s(<a href="https://example.com">link</a>)
+    assert html =~ ~s(data-view="grid")
+
+    assert html
+           |> Floki.parse_document!()
+           |> Floki.find("#cookbook-chapter-view-#{intro.id} h2")
+           |> Floki.text() == "Introduction"
+
+    card_badges =
+      html
+      |> Floki.parse_document!()
+      |> Floki.find(".recipe-card .badge")
+      |> Enum.map(&Floki.text/1)
+
+    refute "public" in card_badges
+    assert has_element?(view, ~s(a[href="#cookbook-chapter-view-#{intro.id}"]))
+  end
+
+  test "creates a cookbook with an uploaded cover image", %{conn: conn} do
+    user = user_fixture()
+    conn = log_in(conn, user)
+    {:ok, view, _html} = live(conn, ~p"/cookbooks")
+
+    photo =
+      file_input(view, "#new-cookbook-form", :image, [
+        %{name: "cover.png", content: <<0x89, 0x50, 0x4E, 0x47>>, type: "image/png"}
+      ])
+
+    render_upload(photo, "cover.png")
+
+    view
+    |> form("#new-cookbook-form", %{
+      "cookbook[title]" => "Cover Cookbook",
+      "cookbook[description]" => "A **book** with a cover.",
+      "cookbook[public]" => "false"
+    })
+    |> render_submit()
+
+    book = Cookbooks.get_cookbook_by_slug("cover-cookbook")
+    assert book.image_url =~ ~r"^/uploads/cookbooks/[^/]+\.png$"
+
+    uploaded_path =
+      Path.join([:code.priv_dir(:mise), "static", String.trim_leading(book.image_url, "/")])
+
+    assert File.exists?(uploaded_path)
+    on_exit(fn -> File.rm(uploaded_path) end)
+
+    {:ok, edit_view, edit_html} = live(conn, ~p"/cookbooks/#{book.slug}/edit")
+    assert edit_html =~ "Cover image URL"
+    assert has_element?(edit_view, "#cookbook-edit-image")
+
+    assert has_element?(
+             edit_view,
+             "#cookbook-edit-description-markdown [data-markdown-command='bold']"
+           )
+
+    assert has_element?(edit_view, "#new-chapter-title")
+    assert has_element?(edit_view, "#new-chapter-description-markdown")
+  end
 end

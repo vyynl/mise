@@ -8,6 +8,7 @@ defmodule Mise.Cookbooks.Cookbook do
     field :title, :string
     field :slug, :string
     field :description, :string
+    field :image_url, :string
     field :public, :boolean, default: false
 
     has_many :chapters, Mise.Cookbooks.Chapter, preload_order: [asc: :position, asc: :id]
@@ -18,10 +19,11 @@ defmodule Mise.Cookbooks.Cookbook do
 
   def changeset(cookbook, attrs) do
     cookbook
-    |> cast(attrs, [:title, :slug, :description, :public])
+    |> cast(attrs, [:title, :slug, :description, :image_url, :public])
     |> validate_required([:title, :slug, :public])
     |> validate_length(:title, min: 1, max: 200)
     |> validate_length(:description, max: 4000)
+    |> validate_length(:image_url, max: 500)
     |> unique_constraint(:slug)
   end
 end

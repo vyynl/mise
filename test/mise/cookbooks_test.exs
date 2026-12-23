@@ -97,4 +97,41 @@ defmodule Mise.CookbooksTest do
     assert {:error, :invalid_order} = Cookbooks.reorder_chapters(book, [999_999])
     assert {:error, :invalid_chapter} = Cookbooks.add_recipe(book, recipe.id, chapter.id)
   end
+
+  test "publishing a cookbook cascades public to contained recipes", %{user: user} do
+    {:ok, book} = Cookbooks.create_cookbook(%{title: "Publishing Book"}, user)
+    {:ok, r1} = Recipes.create_recipe(%{title: "Recipe One", public: false}, user)
+    {:ok, r2} = Recipes.create_recipe(%{title: "Recipe Two", public: false}, user)
+    {:ok, _} = Cookbooks.add_recipe(book, r1.id)
+    {:ok, _} = Cookbooks.add_recipe(book, r2.id)
+
+    refute Recipes.get_recipe(r1.id).public
+    refute Recipes.get_recipe(r2.id).public
+
+    assert {:ok, published} = Cookbooks.update_cookbook(book, %{public: true})
+    assert published.public
+    assert Recipes.get_recipe(r1.id).public
+    assert Recipes.get_recipe(r2.id).public
+
+    # Adding a recipe to an already public cookbook publishes it too.
+    {:ok, r3} = Recipes.create_recipe(%{title: "Recipe Three", public: false}, user)
+    {:ok, _} = Cookbooks.add_recipe(published, r3.id)
+    assert Recipes.get_recipe(r3.id).public
+
+    # Unpublishing is one-way: recipes stay public.
+    assert {:ok, unpublished} = Cookbooks.update_cookbook(published, %{public: false})
+    refute unpublished.public
+    assert Recipes.get_recipe(r1.id).public
+    assert Recipes.get_recipe(r3.id).public
+  end
+
+  test "cookbooks store an optional cover image URL", %{user: user} do
+    {:ok, book} =
+      Cookbooks.create_cookbook(
+        %{title: "Cover Book", image_url: "/uploads/cookbooks/cover.jpg"},
+        user
+      )
+
+    assert book.image_url == "/uploads/cookbooks/cover.jpg"
+  end
 end

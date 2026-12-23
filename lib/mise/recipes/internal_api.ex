@@ -20,6 +20,9 @@ defmodule Mise.Recipes.InternalApi do
   @doc "Updates a recipe through its changeset and structured ingredient rows."
   def update_recipe(recipe, attrs), do: Recipes.update_recipe(recipe, attrs)
 
+  @doc "Marks the given recipe ids public (cookbook publish cascade)."
+  def publish_recipes(ids), do: Recipes.publish_recipes(ids)
+
   @doc "Adds a composition or recommendation link from a recipe."
   def add_link(recipe, attrs), do: Recipes.add_link(recipe, attrs)
 

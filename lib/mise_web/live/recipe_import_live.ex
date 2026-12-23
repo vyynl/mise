@@ -685,12 +685,12 @@ defmodule MiseWeb.RecipeImportLive do
                   />
                 </.field>
                 <.field for="import-notes" label="Description">
-                  <textarea
+                  <.markdown_textarea
                     id="import-notes"
                     name="import[notes]"
-                    rows="3"
-                    class="textarea textarea-bordered w-full"
-                  >{@proposal.notes}</textarea>
+                    value={@proposal.notes}
+                    rows={3}
+                  />
                 </.field>
                 <div class="grid gap-3 sm:grid-cols-2">
                   <.field for="import-role" label="Culinary role">
@@ -1013,13 +1013,22 @@ defmodule MiseWeb.RecipeImportLive do
                         for={"import-section-#{section_index}-instructions"}
                         label="Steps"
                       >
-                        <textarea
+                        <.markdown_textarea
                           id={"import-section-#{section_index}-instructions"}
                           name={"import[sections][#{section_index}][instructions]"}
-                          rows="5"
-                          class="textarea textarea-bordered w-full"
+                          value={section.instructions}
+                          rows={5}
                           placeholder="No steps in this section."
-                        >{section.instructions}</textarea>
+                          tools={[
+                            :bold,
+                            :italic,
+                            :heading,
+                            :bullet_list,
+                            :ordered_list,
+                            :link,
+                            :quote
+                          ]}
+                        />
                       </.field>
                     </div>
                   </section>

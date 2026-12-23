@@ -185,6 +185,30 @@ defmodule Mise.Recipes do
     end)
   end
 
+  @doc """
+  Marks every recipe in `ids` public.
+
+  Used when a cookbook is published so public cookbooks can show their member
+  recipes in public listings without per-recipe visibility banners. This is a
+  one-way cascade; unpublishing a cookbook leaves recipes public.
+  """
+  def publish_recipes(ids) when is_list(ids) do
+    ids = ids |> Enum.filter(&is_integer/1) |> Enum.uniq()
+
+    if ids != [] do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      Repo.update_all(
+        from(r in Recipe, where: r.id in ^ids),
+        set: [public: true, updated_at: now]
+      )
+    end
+
+    :ok
+  end
+
+  def publish_recipes(_ids), do: :ok
+
   def delete_recipe(%Recipe{} = recipe) do
     Repo.transaction(fn ->
       Repo.delete_all(

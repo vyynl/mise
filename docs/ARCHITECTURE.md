@@ -19,7 +19,7 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Accounts` | `users`, `passkeys`, `identities`, `user_tokens` | Public read/session API; `MiseWeb.UserAuth` and `MiseWeb.Auth` consume it |
 | `Mise.Ingredients` | `ingredients` | `Mise.Ingredients.InternalApi` for recipes/planner |
 | `Mise.Recipes` | `recipes`, `recipe_ingredients`, `recipe_links`, `recipe_ratings` | `Mise.Recipes.InternalApi` for planner/shopping |
-| `Mise.Cookbooks` | `cookbooks`, `cookbook_chapters`, `cookbook_recipes` | Cookbook metadata, chapters, recipe ordering/membership, and public read-only cookbook pages; reads recipes through `Mise.Recipes.InternalApi` |
+| `Mise.Cookbooks` | `cookbooks`, `cookbook_chapters`, `cookbook_recipes` | Cookbook metadata, cover images, Markdown chapters, recipe ordering/membership, and public read-only cookbook pages; reads recipes and cascades publish state through `Mise.Recipes.InternalApi` |
 | `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements`, `planning_fallback_meals` | `Mise.Planning.InternalApi` (reads) for planner |
 | `Mise.WeekPlans` | `week_plans`, `week_plan_slots`, `week_plan_prep_sessions` | `Mise.WeekPlans.InternalApi` for planner/shopping; Sunday-start weeks and typed prep producers |
 | `Mise.Planner` | `planner_waste_acknowledgements` | Pool, solver, waste audit, approval gate, narrative; slot writes go through `WeekPlans.InternalApi` |
@@ -177,12 +177,22 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   meta descriptions populate the existing `recipes.notes` field; line endings
   and stray control characters normalize on import and save.
 - **Cookbooks.** Recipes can belong to several public or private cookbooks.
-  Cookbooks and chapters have optional descriptions (hidden when blank), default
-  to newest-first recipe order, and support drag reordering across chapters.
-  Public cookbook pages reuse the recipe card/list-grid styling with read-only
-  links; signed-in users edit membership, chapters, and notes from
-  `/cookbooks/:slug/edit`. Drag reorder works from anywhere on a row except
-  interactive controls such as inputs and buttons.
+  Cookbooks have an optional cover image (URL or uploaded image), a Markdown
+  introduction, and a table of contents that jumps to each chapter; chapters
+  have optional Markdown notes and may be text-only (for example an
+  introduction chapter with no recipes). The whole book renders top to bottom
+  and recipe grids default to grid view. Publishing a cookbook cascades
+  `public: true` to its member recipes through `Recipes.InternalApi`; per-recipe
+  public/private badges are hidden inside the cookbook interface. Recipes
+  default to newest-first order and support drag reordering across chapters;
+  signed-in users edit membership, chapters, and notes from
+  `/cookbooks/:slug/edit`, where the new-chapter title and note are stacked on
+  separate rows. Drag reorder works from anywhere on a row except interactive
+  controls such as inputs and buttons. Markdown text areas share a live block
+  editor: unfocused blocks render formatted Markdown (including pipe tables,
+  which stay rendered with editable cells), focused blocks expose raw Markdown
+  with formatting buttons, list continuation/increment, and indentation
+  helpers.
 - **Preview, Edit and Cook modes.** Clicking a recipe opens the preview at
   `/recipes/:id`. `/recipes/:id/edit` is the sectioned editor, where sections
   and ingredient rows can be added, removed, and drag-reordered. Each section
@@ -526,8 +536,12 @@ a native `<details>` user menu. Configure combines the planning profile and
 Security as tabs. Mobile has four bottom tabs (Home / Plan / Shop / Recipes) and
 a checkbox-driven More drawer; both are instant local UI and need no server
 round-trip. The theme toggle is a named three-button group whose
-`aria-pressed` state follows `data-theme`. Every page chooses `page` (wide) or
-`page-reading`; the layout no longer forces a single `max-w-3xl`.
+`aria-pressed` state follows `data-theme`; theme changes wipe over the page from
+the clicked option using the View Transitions API (skipped for reduced motion).
+The animation layer ignores pointer events, and theme clicks during an active
+wave queue the next switch while the rest of the page stays interactive. Every
+page chooses `page` (wide) or `page-reading`; the layout no longer forces a
+single `max-w-3xl`.
 
 Shared primitives live in `MiseWeb.CoreComponents`: `page_header`,
 `section_card`, `empty_state`, `field`, `checkbox_field`, `toolbar`, `badge`,

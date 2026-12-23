@@ -29,6 +29,7 @@ defmodule MiseWeb.CoreComponents do
   use Phoenix.Component
   use Gettext, backend: MiseWeb.Gettext
 
+  alias MiseWeb.Markdown, as: MarkdownRenderer
   alias Phoenix.HTML.Form
   alias Phoenix.LiveView.JS
 
@@ -551,6 +552,150 @@ defmodule MiseWeb.CoreComponents do
         Security
       </.link>
     </nav>
+    """
+  end
+
+  @doc "Renders safe Markdown HTML inside the shared reading styles."
+  attr :text, :any, required: true
+  attr :class, :any, default: nil
+
+  def markdown_body(assigns) do
+    ~H"""
+    <div class={["markdown-body", @class]}>{MarkdownRenderer.to_html(@text)}</div>
+    """
+  end
+
+  @doc "Markdown textarea with format buttons for non-Markdown users."
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :value, :any, default: ""
+  attr :rows, :integer, default: 4
+  attr :placeholder, :string, default: nil
+  attr :required, :boolean, default: false
+  attr :class, :any, default: nil
+
+  attr :tools, :list,
+    default: [:bold, :italic, :heading, :bullet_list, :ordered_list, :link, :quote, :table]
+
+  def markdown_textarea(assigns) do
+    ~H"""
+    <div
+      id={"#{@id}-markdown"}
+      class="markdown-editor overflow-hidden rounded-field border border-base-300 bg-base-100 focus-within:border-primary/60"
+      phx-hook="MarkdownEditor"
+      data-markdown-target={@id}
+      data-markdown-placeholder={@placeholder || "Write here or use the toolbar."}
+    >
+      <div
+        class="flex flex-wrap items-center gap-1 border-b border-base-200 bg-base-200/50 px-1.5 py-1"
+        role="toolbar"
+        aria-label="Markdown formatting"
+      >
+        <button
+          :for={tool <- @tools}
+          type="button"
+          class="min-h-8 min-w-8 rounded-field px-2 py-1 text-xs font-semibold text-base-content/75 transition hover:bg-base-300 hover:text-base-content focus-visible:ring-2 focus-visible:ring-primary/40"
+          data-markdown-command={tool}
+          data-markdown-target={@id}
+          aria-label={markdown_tool_label(tool)}
+          title={markdown_tool_label(tool)}
+        >
+          {markdown_tool_text(tool)}
+        </button>
+      </div>
+      <div
+        id={"#{@id}-surface"}
+        class="markdown-body md-surface px-3 py-2"
+        data-markdown-surface
+        phx-update="ignore"
+        style={"min-height: #{@rows * 1.65}rem"}
+      >
+      </div>
+      <textarea
+        id={@id}
+        name={@name}
+        rows={@rows}
+        placeholder={@placeholder}
+        required={@required}
+        class={[
+          "md-source textarea w-full resize-y rounded-none border-0 bg-transparent focus:outline-none",
+          @class
+        ]}
+      >{@value}</textarea>
+    </div>
+    """
+  end
+
+  defp markdown_tool_label(:bold), do: "Bold"
+  defp markdown_tool_label(:italic), do: "Italic"
+  defp markdown_tool_label(:heading), do: "Heading"
+  defp markdown_tool_label(:bullet_list), do: "Bullet list"
+  defp markdown_tool_label(:ordered_list), do: "Numbered list"
+  defp markdown_tool_label(:link), do: "Link"
+  defp markdown_tool_label(:quote), do: "Quote"
+  defp markdown_tool_label(:table), do: "Table"
+  defp markdown_tool_label(other), do: to_string(other)
+
+  defp markdown_tool_text(:bold), do: "B"
+  defp markdown_tool_text(:italic), do: "I"
+  defp markdown_tool_text(:heading), do: "H2"
+  defp markdown_tool_text(:bullet_list), do: "• List"
+  defp markdown_tool_text(:ordered_list), do: "1. List"
+  defp markdown_tool_text(:link), do: "Link"
+  defp markdown_tool_text(:quote), do: "Quote"
+  defp markdown_tool_text(:table), do: "Table"
+  defp markdown_tool_text(other), do: to_string(other)
+
+  @doc "Image URL field with a matching single-image upload control and preview."
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :label, :string, default: "Image URL"
+  attr :value, :any, default: nil
+  attr :upload, :any, required: true
+  attr :placeholder, :string, default: "https://example.com/photo.jpg"
+
+  attr :hint, :string,
+    default: "Paste an image URL or upload a JPEG, PNG, or WebP image from this device."
+
+  def image_upload_field(assigns) do
+    ~H"""
+    <div>
+      <label for={@id} class="block text-[0.8125rem] font-medium">{@label}</label>
+      <div class="mt-1.5 flex flex-wrap items-start gap-2">
+        <input
+          id={@id}
+          type="url"
+          name={@name}
+          value={@value}
+          placeholder={@placeholder}
+          class="input input-bordered min-w-0 flex-1"
+        />
+        <label class="btn btn-outline btn-sm cursor-pointer">
+          <.icon name="hero-arrow-up-tray" class="size-4" />
+          <span>Upload image</span>
+          <.live_file_input upload={@upload} class="sr-only" />
+        </label>
+      </div>
+      <p class="mt-1 text-xs muted">{@hint}</p>
+      <p :for={error <- upload_errors(@upload)} class="mt-1 text-sm text-error">
+        {MiseWeb.Uploads.error_message(error)}
+      </p>
+      <ul :if={@upload.entries != []} class="mt-2 space-y-2">
+        <li
+          :for={entry <- @upload.entries}
+          class="flex items-center gap-3 rounded-field border border-base-200 bg-base-200/30 p-2 text-sm"
+        >
+          <.live_img_preview entry={entry} class="size-16 rounded-field object-cover" />
+          <div class="min-w-0 flex-1">
+            <p class="truncate font-medium">{entry.client_name}</p>
+            <p class="text-xs muted">{MiseWeb.Uploads.progress(entry)}% uploaded</p>
+          </div>
+        </li>
+      </ul>
+      <p :if={@value not in [nil, ""] and @upload.entries == []} class="mt-2">
+        <img src={@value} alt="" class="h-28 max-w-full rounded-field object-cover" />
+      </p>
+    </div>
     """
   end
 

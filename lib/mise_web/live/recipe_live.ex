@@ -60,11 +60,7 @@ defmodule MiseWeb.RecipeLive do
       |> assign(:last_cooked_on, nil)
       |> assign(:page_title, "New recipe")
       |> assign(:active, :recipes)
-      |> allow_upload(:image,
-        accept: ~w(.jpg .jpeg .png .webp image/jpeg image/png image/webp),
-        max_entries: 1,
-        max_file_size: 8_000_000
-      )
+      |> allow_upload(:image, MiseWeb.Uploads.image_options())
 
     {:ok, socket}
   end
@@ -473,7 +469,7 @@ defmodule MiseWeb.RecipeLive do
           aria-labelledby="recipe-description-heading"
         >
           <h2 id="recipe-description-heading" class="eyebrow mb-2">Description</h2>
-          <p class="whitespace-pre-line leading-relaxed">{@recipe.notes}</p>
+          <.markdown_body text={@recipe.notes} />
         </section>
 
         <details
@@ -544,7 +540,9 @@ defmodule MiseWeb.RecipeLive do
                     :if={Instructions.numbering?(section) and step.numbered}
                     class="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-primary/10 font-display text-sm font-semibold text-primary"
                   >{index}.</span>
-                  <p class="min-w-0 flex-1 leading-relaxed">{step.text}</p>
+                  <p class="min-w-0 flex-1 leading-relaxed">
+                    {MiseWeb.Markdown.inline_to_html(step.text)}
+                  </p>
                 </div>
               </div>
             </div>
@@ -901,62 +899,22 @@ defmodule MiseWeb.RecipeLive do
         <.field
           for="recipe-notes"
           label="Short description"
-          hint="Shown under the photo on the recipe page."
+          hint="Markdown supported. Shown under the photo on the recipe page."
         >
-          <textarea
+          <.markdown_textarea
             id="recipe-notes"
             name="recipe[notes]"
-            rows="3"
-            class="textarea textarea-bordered w-full"
-          >{field(@form, :notes)}</textarea>
+            value={field(@form, :notes)}
+            rows={3}
+          />
         </.field>
 
-        <div>
-          <label for="recipe-image" class="block text-[0.8125rem] font-medium">Image URL</label>
-          <div class="mt-1.5 flex flex-wrap items-start gap-2">
-            <input
-              id="recipe-image"
-              type="url"
-              name="recipe[image_url]"
-              value={field(@form, :image_url)}
-              placeholder="https://example.com/photo.jpg"
-              class="input input-bordered min-w-0 flex-1"
-            />
-            <label class="btn btn-outline btn-sm cursor-pointer">
-              <.icon name="hero-arrow-up-tray" class="size-4" />
-              <span>Upload image</span>
-              <.live_file_input upload={@uploads.image} class="sr-only" />
-            </label>
-          </div>
-          <p class="mt-1 text-xs muted">
-            Paste an image URL or upload a JPEG, PNG, or WebP image from this device.
-          </p>
-          <p :for={error <- upload_errors(@uploads.image)} class="mt-1 text-sm text-error">
-            {upload_error_message(error)}
-          </p>
-          <ul :if={@uploads.image.entries != []} class="mt-2 space-y-2">
-            <li
-              :for={entry <- @uploads.image.entries}
-              class="flex items-center gap-3 rounded-field border border-base-200 bg-base-200/30 p-2 text-sm"
-            >
-              <.live_img_preview entry={entry} class="size-16 rounded-field object-cover" />
-              <div class="min-w-0 flex-1">
-                <p class="truncate font-medium">{entry.client_name}</p>
-                <p class="text-xs muted">{upload_progress(entry)}% uploaded</p>
-              </div>
-            </li>
-          </ul>
-          <p
-            :if={field(@form, :image_url) not in [nil, ""] and @uploads.image.entries == []}
-            class="mt-2"
-          >
-            <img
-              src={field(@form, :image_url)}
-              alt=""
-              class="h-28 max-w-full rounded-field object-cover"
-            />
-          </p>
-        </div>
+        <.image_upload_field
+          id="recipe-image"
+          name="recipe[image_url]"
+          value={field(@form, :image_url)}
+          upload={@uploads.image}
+        />
       </fieldset>
 
       <fieldset class="space-y-3">
@@ -1347,13 +1305,14 @@ defmodule MiseWeb.RecipeLive do
             </div>
 
             <.field for={"recipe-section-#{index}-instructions"} label="Instructions">
-              <textarea
+              <.markdown_textarea
                 id={"recipe-section-#{index}-instructions"}
                 name={"recipe[sections][#{index}][instructions]"}
-                rows="4"
+                value={section.instructions}
+                rows={4}
                 placeholder="One step per line"
-                class="textarea textarea-bordered w-full"
-              >{section.instructions}</textarea>
+                tools={[:bold, :italic, :heading, :bullet_list, :ordered_list, :link, :quote]}
+              />
             </.field>
 
             <div
@@ -1370,7 +1329,9 @@ defmodule MiseWeb.RecipeLive do
                   <span class="w-5 shrink-0 text-right text-xs font-semibold muted">
                     {preview_marker(section, step, step_index)}
                   </span>
-                  <span class="min-w-0">{step.text}</span>
+                  <span class="min-w-0">
+                    {MiseWeb.Markdown.inline_to_html(step.text)}
+                  </span>
                 </li>
               </ol>
             </div>
@@ -1400,12 +1361,13 @@ defmodule MiseWeb.RecipeLive do
               >{field(@form, :raw_ingredients)}</textarea>
             </.field>
             <.field for="recipe-instructions" label="Raw instructions">
-              <textarea
+              <.markdown_textarea
                 id="recipe-instructions"
                 name="recipe[instructions]"
-                rows="5"
-                class="textarea textarea-bordered w-full"
-              >{field(@form, :instructions)}</textarea>
+                value={field(@form, :instructions)}
+                rows={5}
+                tools={[:bold, :italic, :heading, :bullet_list, :ordered_list, :link, :quote]}
+              />
             </.field>
           </div>
         </details>
@@ -1436,15 +1398,10 @@ defmodule MiseWeb.RecipeLive do
   # ---------------------------------------------------------------------------
 
   defp save(socket, user, params) do
-    uploaded_urls =
-      consume_uploaded_entries(socket, :image, fn %{path: path}, entry ->
-        {:ok, store_uploaded_image(path, entry)}
-      end)
-
     params =
-      case uploaded_urls do
-        [url | _] -> Map.put(params, "image_url", url)
-        [] -> params
+      case MiseWeb.Uploads.consume_image(socket, :image, "recipes") do
+        nil -> params
+        url -> Map.put(params, "image_url", url)
       end
 
     sections = sections_from_params(params["sections"], socket.assigns.edit_sections)
@@ -1575,41 +1532,6 @@ defmodule MiseWeb.RecipeLive do
   end
 
   defp parse_iso_date(_value), do: nil
-
-  defp store_uploaded_image(path, entry) do
-    directory = Path.join([:code.priv_dir(:mise), "static", "uploads", "recipes"])
-    File.mkdir_p!(directory)
-
-    extension = uploaded_image_extension(entry)
-    filename = "#{Ecto.UUID.generate()}#{extension}"
-    destination = Path.join(directory, filename)
-    File.cp!(path, destination)
-
-    "/uploads/recipes/#{filename}"
-  end
-
-  defp uploaded_image_extension(%{client_name: name, client_type: type}) do
-    extension = name |> to_string() |> Path.extname() |> String.downcase()
-
-    if extension in ~w(.jpg .jpeg .png .webp) do
-      extension
-    else
-      case type do
-        "image/jpeg" -> ".jpg"
-        "image/png" -> ".png"
-        "image/webp" -> ".webp"
-        _other -> ".jpg"
-      end
-    end
-  end
-
-  defp upload_progress(%{progress: progress}) when is_integer(progress), do: progress
-  defp upload_progress(_entry), do: 0
-
-  defp upload_error_message(:too_large), do: "That image is too large (maximum 8 MB)."
-  defp upload_error_message(:not_accepted), do: "Choose a JPEG, PNG, or WebP image."
-  defp upload_error_message(:too_many_files), do: "Choose one image at a time."
-  defp upload_error_message(_error), do: "That image could not be uploaded."
 
   defp recipe_attrs(params, raw_baseline, sections) do
     base = %{

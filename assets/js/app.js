@@ -25,6 +25,8 @@ import "./webauthn"
 import {ShoppingOutbox, ConnectionStatus} from "./offline"
 // Drag-to-reorder rows on the recipe import review.
 import IngredientReorder from "./ingredient_reorder"
+// Live Markdown block editor with formatting buttons and table blocks.
+import {MarkdownEditor} from "./markdown_editor"
 // Optional camera barcode scanning with a manual-entry fallback.
 import BarcodeScanner from "./barcode_scanner"
 // Service worker registration and sign-out cleanup of device-scoped state.
@@ -228,7 +230,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, BarcodeScanner, ChatScroll, CopyLink, ViewPreference, RatingPicker},
+  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, MarkdownEditor, BarcodeScanner, ChatScroll, CopyLink, ViewPreference, RatingPicker},
 })
 
 // Show progress bar on live navigation and form submits

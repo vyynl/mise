@@ -40,10 +40,24 @@ defmodule Mise.Cookbooks do
 
   def create_cookbook(_attrs, _user), do: {:error, :forbidden}
 
+  @doc """
+  Updates a cookbook. Publishing a cookbook cascades `public: true` down to
+  every recipe it contains through `Mise.Recipes.InternalApi`; unpublishing
+  leaves recipes public.
+  """
   def update_cookbook(%Cookbook{} = cookbook, attrs) do
-    cookbook
-    |> Cookbook.changeset(attrs)
-    |> Repo.update()
+    Repo.transaction(fn -> update_cookbook_in_transaction(cookbook, attrs) end)
+  end
+
+  defp update_cookbook_in_transaction(cookbook, attrs) do
+    case cookbook |> Cookbook.changeset(attrs) |> Repo.update() do
+      {:ok, updated} ->
+        maybe_publish_recipes(updated)
+        updated
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
+    end
   end
 
   def delete_cookbook(%Cookbook{} = cookbook), do: Repo.delete(cookbook)
@@ -135,6 +149,14 @@ defmodule Mise.Cookbooks do
 
     with {:ok, recipe} <- valid_recipe(recipe_id),
          :ok <- valid_chapter(cookbook, chapter_id) do
+      insert_membership(cookbook, recipe, chapter_id)
+    end
+  end
+
+  def add_recipe(_cookbook, _recipe_id, _chapter_id), do: {:error, :not_found}
+
+  defp insert_membership(cookbook, recipe, chapter_id) do
+    result =
       %CookbookRecipe{}
       |> CookbookRecipe.changeset(%{
         cookbook_id: cookbook.id,
@@ -143,10 +165,16 @@ defmodule Mise.Cookbooks do
         position: 0
       })
       |> Repo.insert(on_conflict: :nothing, conflict_target: [:cookbook_id, :recipe_id])
+
+    case result do
+      {:ok, membership} ->
+        maybe_publish_recipes(cookbook)
+        {:ok, membership}
+
+      {:error, _reason} = error ->
+        error
     end
   end
-
-  def add_recipe(_cookbook, _recipe_id, _chapter_id), do: {:error, :not_found}
 
   def remove_recipe(%Cookbook{} = cookbook, recipe_id) when is_integer(recipe_id) do
     {count, _} =
@@ -279,6 +307,14 @@ defmodule Mise.Cookbooks do
       set: [position: index]
     )
   end
+
+  defp maybe_publish_recipes(%Cookbook{public: true} = cookbook) do
+    cookbook
+    |> member_recipe_ids()
+    |> RecipesApi.publish_recipes()
+  end
+
+  defp maybe_publish_recipes(_cookbook), do: :ok
 
   defp valid_recipe(recipe_id) do
     case RecipesApi.get_recipe(recipe_id) do

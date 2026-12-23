@@ -79,6 +79,7 @@ defmodule MiseWeb.RecipeComponents do
   attr :cuisine, :string, default: ""
   attr :meta_cuisine, :boolean, default: true
   attr :heading_level, :integer, default: 2
+  attr :show_public_badge, :boolean, default: true
 
   def recipe_card(assigns) do
     assigns =
@@ -118,7 +119,9 @@ defmodule MiseWeb.RecipeComponents do
               <.card_heading level={@heading_level} class="font-medium">
                 {@recipe.title}
               </.card_heading>
-              <.badge :if={@recipe.public and @mode == :app} tone={:success}>public</.badge>
+              <.badge :if={@recipe.public and @mode == :app and @show_public_badge} tone={:success}>
+                public
+              </.badge>
               <.badge :if={@meal_tags == []} tone={:warning}>unplanned</.badge>
             </div>
             <p class="text-xs muted">
@@ -180,10 +183,14 @@ defmodule MiseWeb.RecipeComponents do
               >
                 {@recipe.title}
               </.card_heading>
-              <.badge :if={@recipe.public and @mode == :app} tone={:success}>public</.badge>
+              <.badge :if={@recipe.public and @mode == :app and @show_public_badge} tone={:success}>
+                public
+              </.badge>
               <.badge :if={@meal_tags == []} tone={:warning}>unplanned</.badge>
             </div>
-            <p :if={@recipe.notes} class="line-clamp-2 text-sm opacity-70">{@recipe.notes}</p>
+            <p :if={@recipe.notes} class="line-clamp-2 text-sm opacity-70">
+              {MiseWeb.Markdown.plain_text(@recipe.notes)}
+            </p>
             <p class="text-xs muted">
               {@recipe.servings} servings · {time_summary(@recipe)}<span :if={
                 @meta_cuisine and present?(@recipe.cuisine)

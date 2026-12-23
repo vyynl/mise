@@ -171,7 +171,9 @@ defmodule MiseWeb.HomeLive do
             <div class="flex flex-col justify-center gap-3 p-5 sm:p-8">
               <p class="eyebrow">Featured recipe</p>
               <h3 class="font-display text-3xl font-semibold leading-tight">{featured.title}</h3>
-              <p :if={featured.notes} class="line-clamp-3 text-sm opacity-75">{featured.notes}</p>
+              <p :if={featured.notes} class="line-clamp-3 text-sm opacity-75">
+                {MiseWeb.Markdown.plain_text(featured.notes)}
+              </p>
               <p class="text-sm opacity-70">
                 {time_summary(featured)} · {featured.servings} servings
                 <span :if={featured.cuisine}> · {featured.cuisine}</span>
@@ -201,7 +203,9 @@ defmodule MiseWeb.HomeLive do
                   {time_summary(recipe)} · {recipe.servings} servings
                   <span :if={recipe.cuisine}> · {recipe.cuisine}</span>
                 </p>
-                <p :if={recipe.notes} class="line-clamp-2 text-sm opacity-70">{recipe.notes}</p>
+                <p :if={recipe.notes} class="line-clamp-2 text-sm opacity-70">
+                  {MiseWeb.Markdown.plain_text(recipe.notes)}
+                </p>
               </div>
             </.link>
           </div>

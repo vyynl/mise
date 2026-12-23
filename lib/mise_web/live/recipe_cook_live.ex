@@ -594,7 +594,7 @@ defmodule MiseWeb.RecipeCookLive do
         class="index-card section-accent section-accent-primary p-4 sm:p-5"
       >
         <h2 class="eyebrow mb-2">Description</h2>
-        <p class="whitespace-pre-line leading-relaxed">{@recipe.notes}</p>
+        <.markdown_body text={@recipe.notes} />
       </section>
 
       <section class="index-card p-4 sm:p-5" id="cook-progress">
@@ -823,7 +823,7 @@ defmodule MiseWeb.RecipeCookLive do
                   "min-w-0 flex-1 leading-relaxed",
                   step_checked?(@checked, section_index, step_index) && "line-through"
                 ]}>
-                  {step.text}
+                  {MiseWeb.Markdown.inline_to_html(step.text)}
                 </span>
               </button>
             </div>

@@ -571,6 +571,32 @@ defmodule MiseWeb.RecipesLiveTest do
     assert html =~ "text-primary"
   end
 
+  test "renders markdown descriptions, tables, and instruction emphasis", %{conn: conn} do
+    user = user_fixture()
+
+    {:ok, recipe} =
+      Recipes.create_recipe(
+        %{
+          title: "Markdown Dinner",
+          notes: "**Weeknight** favorite.\n\n| Item | Qty |\n| --- | --- |\n| Onion | 1 |",
+          instructions: "1. Simmer **gently** with [herbs](https://example.com)."
+        },
+        user
+      )
+
+    {:ok, _view, html} = live(log_in(conn, user), ~p"/recipes/#{recipe.id}")
+
+    assert html =~ "<strong>Weeknight</strong>"
+    assert html =~ "<table>"
+    assert html =~ "<strong>gently</strong>"
+    assert html =~ ~s(<a href="https://example.com">herbs</a>)
+
+    {:ok, _new_view, new_html} = live(log_in(build_conn(), user), ~p"/recipes/new")
+    assert new_html =~ "markdown-editor"
+    assert new_html =~ ~s(data-markdown-command="bold")
+    assert new_html =~ ~s(data-markdown-command="table")
+  end
+
   test "shows the description, combined ingredient summary, and aligned sections", %{
     conn: conn
   } do

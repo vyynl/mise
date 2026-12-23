@@ -61,7 +61,7 @@ columns: a spice can display in teaspoons while its purchase unit is a jar.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `recipes` | `slug` (unique), `title`, `role`, `meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `active_minutes`, `passive_minutes`, `passive_note`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `last_cooked_on`, `created_by` | Every recipe has a public URL; `public` gates public listings. `notes` holds the short recipe description shown under the photo. `last_cooked_on` is a legacy recorded cooked date; the recipe page also reads past plan slots/prep sessions as a fallback. |
+| `recipes` | `slug` (unique), `title`, `role`, `meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `active_minutes`, `passive_minutes`, `passive_note`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `last_cooked_on`, `created_by` | Every recipe has a public URL; `public` gates public listings. `notes` holds the Markdown short recipe description shown under the photo. `last_cooked_on` is a legacy recorded cooked date; the recipe page also reads past plan slots/prep sessions as a fallback. |
 | `recipe_ratings` | `recipe_id`, `user_id`, `rating` (decimal 0.5–5.0 in half-star steps), `comment` (text), `rating_date` (date; "Eaten on", defaults to today, no future dates) | Unique per `(recipe_id, user_id)`. Owned by `Mise.Recipes`; comments are nutrition-filtered when used as chat or planner taste context. |
 | `recipe_ingredients` | `recipe_id`, `ingredient_id` (nullable), `raw_text`, `notes`, `group_name`, `quantity`, `unit`, `grams`, `amount_dimension`, `measurement_components` (JSON), `measurement_kind`, `conversion_source`, `match_confidence`, `match_reason`, `display_order` | `raw_text` is always preserved; the catalog link may be a pending stub. |
 | `recipe_links` | `from_recipe_id`, `to_type` (`recipe`/`ingredient`), `to_id`, `link_type`, `display_order` | Unique per `(from, to_type, to_id, link_type)`. |
@@ -322,8 +322,8 @@ breakfast/lunch/dinner only, so snack planning is opt-in per weekday.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `cookbooks` | `title`, `slug` (unique), `description`, `public` | Named collections. `public` gates anonymous `/cookbooks` and `/cookbooks/:slug` visibility. |
-| `cookbook_chapters` | `cookbook_id`, `title`, `description`, `position` | Ordered chapters inside one cookbook. Deleting a chapter keeps its recipes in the cookbook as unassigned. |
+| `cookbooks` | `title`, `slug` (unique), `description`, `image_url`, `public` | Named collections. `description` is Markdown; `image_url` is an optional cover (URL or `/uploads/cookbooks/...`). `public` gates anonymous `/cookbooks` and `/cookbooks/:slug` visibility; publishing cascades `public: true` to member recipes. |
+| `cookbook_chapters` | `cookbook_id`, `title`, `description`, `position` | Ordered chapters inside one cookbook. `description` is Markdown; a chapter may have no recipes (text-only introduction). Deleting a chapter keeps its recipes in the cookbook as unassigned. |
 | `cookbook_recipes` | `cookbook_id`, `chapter_id` (nullable), `recipe_id`, `position` | Membership join; unique per `(cookbook_id, recipe_id)`, so one recipe can sit in several cookbooks. |
 
 **Invariants**
