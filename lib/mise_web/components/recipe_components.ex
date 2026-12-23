@@ -446,22 +446,37 @@ defmodule MiseWeb.RecipeComponents do
     """
   end
 
-  @doc "Household ratings and comments list."
+  @doc "Household ratings list with optional moderation controls."
   attr :ratings, :list, required: true
   attr :users_by_id, :map, required: true
-  attr :heading, :string, default: "All comments"
+  attr :can_delete_rating, :boolean, default: false
+  attr :heading, :string, default: "All ratings"
   attr :class, :any, default: nil
 
   def rating_comments(assigns) do
     ~H"""
     <div class={["border-t border-base-200 pt-4", @class]}>
       <h3 class="font-display text-lg font-semibold">{@heading}</h3>
-      <p :if={@ratings == []} class="mt-1 text-sm muted">No ratings or comments yet.</p>
+      <p :if={@ratings == []} class="mt-1 text-sm muted">No ratings yet.</p>
       <ul :if={@ratings != []} class="mt-2 divide-y divide-base-200">
-        <li :for={rating <- @ratings} class="py-3">
+        <li :for={rating <- @ratings} id={"recipe-rating-#{rating.id}"} class="py-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="font-medium">{user_name(rating.user_id, @users_by_id)}</span>
-            <span class="text-xs muted">{format_date(rating.rating_date)}</span>
+            <div class="flex items-center gap-1">
+              <span class="text-xs muted">{format_date(rating.rating_date)}</span>
+              <button
+                :if={@can_delete_rating}
+                type="button"
+                class="btn btn-ghost btn-xs h-6 w-6 min-h-0 min-w-0 p-0"
+                phx-click="delete_rating"
+                phx-value-id={rating.id}
+                data-confirm="Delete this rating?"
+                aria-label={"Delete rating by #{user_name(rating.user_id, @users_by_id)}"}
+                title="Delete rating"
+              >
+                <.icon name="hero-x-mark" class="size-3.5" />
+              </button>
+            </div>
           </div>
           <div class="mt-1 flex items-center gap-2">
             <.rating_stars rating={rating.rating} />

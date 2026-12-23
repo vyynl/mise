@@ -15,6 +15,7 @@ defmodule Mise.Recipes do
 
   import Ecto.Query
 
+  alias Mise.Accounts
   alias Mise.Ingredients.InternalApi, as: IngredientsApi
   alias Mise.Nutrition
 
@@ -266,6 +267,32 @@ defmodule Mise.Recipes do
       value ->
         value
     end
+  end
+
+  @doc """
+  Deletes a rating from a recipe.
+
+  Only the recipe's owner (`created_by`) or an administrator may remove a
+  rating. Returns `{:ok, deleted}` or an error.
+  """
+  def delete_rating(rating_id, %Mise.Accounts.User{} = user) when is_integer(rating_id) do
+    with %RecipeRating{} = rating <- Repo.get(RecipeRating, rating_id),
+         %Recipe{} = recipe <- get_recipe(rating.recipe_id),
+         :ok <- authorize_rating_deletion(recipe, user) do
+      Repo.delete(rating)
+    else
+      nil -> {:error, :not_found}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  def delete_rating(_rating_id, _user), do: {:error, :forbidden}
+
+  defp authorize_rating_deletion(%Recipe{created_by: user_id}, %Mise.Accounts.User{id: user_id}),
+    do: :ok
+
+  defp authorize_rating_deletion(%Recipe{}, %Mise.Accounts.User{} = user) do
+    if Accounts.admin?(user), do: :ok, else: {:error, :forbidden}
   end
 
   @doc "Marks a recipe as cooked on `date` (today by default)."

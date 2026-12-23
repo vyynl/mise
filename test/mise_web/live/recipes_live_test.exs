@@ -361,6 +361,8 @@ defmodule MiseWeb.RecipesLiveTest do
 
     assert has_element?(view, ~s(button[aria-label="Open ratings and comments"]))
     assert has_element?(view, "#recipe-ratings")
+    assert html =~ "All ratings"
+    refute html =~ "All comments"
     assert has_element?(view, ~s(#recipe-rating-eaten-on[value="#{Date.utc_today()}"]))
 
     view
@@ -425,6 +427,44 @@ defmodule MiseWeb.RecipesLiveTest do
     rating = Recipes.get_recipe_rating(recipe.id, user.id)
     assert Decimal.equal?(rating.rating, Decimal.new("5"))
     assert rating.rating_date == Date.utc_today()
+  end
+
+  test "recipe owner and admin see the delete-rating X; other members do not", %{conn: conn} do
+    owner = user_fixture()
+    partner = user_fixture()
+    admin = admin_fixture()
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Moderated Soup"}, owner)
+    {:ok, rating} = Recipes.rate_recipe(recipe, partner, %{"rating" => "3", "comment" => "Okay."})
+
+    {:ok, owner_view, owner_html} = live(log_in(conn, owner), ~p"/recipes/#{recipe.id}")
+    assert owner_html =~ "All ratings"
+    refute owner_html =~ "All comments"
+
+    assert has_element?(
+             owner_view,
+             ~s(#recipe-ratings button[phx-click="delete_rating"][phx-value-id="#{rating.id}"])
+           )
+
+    {:ok, admin_view, _admin_html} =
+      live(log_in(build_conn(), admin), ~p"/recipes/#{recipe.id}")
+
+    assert has_element?(
+             admin_view,
+             ~s(#recipe-ratings button[phx-click="delete_rating"][phx-value-id="#{rating.id}"])
+           )
+
+    {:ok, member_view, _member_html} =
+      live(log_in(build_conn(), partner), ~p"/recipes/#{recipe.id}")
+
+    refute has_element?(member_view, ~s(#recipe-ratings button[phx-click="delete_rating"]))
+
+    html = render_click(member_view, "delete_rating", %{"id" => to_string(rating.id)})
+    assert html =~ "Only the recipe owner or an admin can delete a rating."
+    assert length(Recipes.list_ratings(recipe.id)) == 1
+
+    html = render_click(owner_view, "delete_rating", %{"id" => to_string(rating.id)})
+    assert html =~ "Rating deleted."
+    assert Recipes.list_ratings(recipe.id) == []
   end
 
   test "creates a recipe with an uploaded image", %{conn: conn} do
@@ -688,11 +728,22 @@ defmodule MiseWeb.RecipesLiveTest do
     assert html =~ "Rating saved."
     assert html =~ "Cooked and rated."
     assert html =~ "Your rating: 4"
+    assert html =~ "All ratings"
 
     rating = Recipes.get_recipe_rating(recipe.id, user.id)
     assert rating.rating_date == eaten_on
     assert Decimal.equal?(rating.rating, Decimal.new("4"))
     assert rating.comment == "Cooked and rated."
+
+    assert has_element?(
+             view,
+             ~s(#cook-rating button[phx-click="delete_rating"][phx-value-id="#{rating.id}"])
+           )
+
+    html = render_click(view, "delete_rating", %{"id" => to_string(rating.id)})
+    assert html =~ "Rating deleted."
+    assert Recipes.list_ratings(recipe.id) == []
+    refute render(view) =~ "Cooked and rated."
   end
 
   test "cook mode requires authentication", %{conn: conn} do

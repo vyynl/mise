@@ -67,6 +67,7 @@ defmodule MiseWeb.RecipeLive do
       |> assign(:rating_comment, "")
       |> assign(:rating_date, Date.to_iso8601(Date.utc_today()))
       |> assign(:rating_errors, [])
+      |> assign(:can_delete_rating, false)
       |> assign(:last_cooked_on, nil)
       |> assign(:page_title, "New recipe")
       |> assign(:active, :recipes)
@@ -316,6 +317,17 @@ defmodule MiseWeb.RecipeLive do
     {:noreply, put_flash(socket, :error, "Choose a rating between 0.5 and 5 stars.")}
   end
 
+  def handle_event("delete_rating", %{"id" => id}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> delete_rating(socket, user, id)
+      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  def handle_event("delete_rating", _params, socket) do
+    {:noreply, put_flash(socket, :error, "Could not delete that rating.")}
+  end
+
   defp remove_section_at(sections, position) do
     sections =
       if is_integer(position) and position >= 0 and position < length(sections) do
@@ -391,6 +403,7 @@ defmodule MiseWeb.RecipeLive do
             rating_comment={@rating_comment}
             rating_date={@rating_date}
             rating_errors={@rating_errors}
+            can_delete_rating={@can_delete_rating}
             last_cooked_on={@last_cooked_on}
             plan_add_open={@plan_add_open}
             plan_form={@plan_form}
@@ -435,6 +448,7 @@ defmodule MiseWeb.RecipeLive do
   attr :rating_comment, :string, required: true
   attr :rating_date, :string, required: true
   attr :rating_errors, :list, required: true
+  attr :can_delete_rating, :boolean, required: true
   attr :last_cooked_on, :any, required: true
   attr :plan_add_open, :boolean, required: true
   attr :plan_form, :map, required: true
@@ -711,7 +725,11 @@ defmodule MiseWeb.RecipeLive do
           rating_date={@rating_date}
           rating_errors={@rating_errors}
         />
-        <.rating_comments ratings={@ratings} users_by_id={@users_by_id} />
+        <.rating_comments
+          ratings={@ratings}
+          users_by_id={@users_by_id}
+          can_delete_rating={@can_delete_rating}
+        />
       </div>
     </.drawer>
     """
@@ -2545,6 +2563,7 @@ defmodule MiseWeb.RecipeLive do
     |> assign(:rating_comment, (my_rating && my_rating.comment) || "")
     |> assign(:rating_date, Date.to_iso8601(rating_date))
     |> assign(:rating_errors, [])
+    |> assign(:can_delete_rating, Accounts.admin?(user) or recipe.created_by == user.id)
     |> assign(:last_cooked_on, last_cooked_on)
   end
 
@@ -2572,6 +2591,38 @@ defmodule MiseWeb.RecipeLive do
 
       _other ->
         {:noreply, put_flash(socket, :error, "That recipe no longer exists.")}
+    end
+  end
+
+  defp delete_rating(socket, user, id) do
+    case parse_id(id) do
+      {:ok, rating_id} ->
+        case Recipes.delete_rating(rating_id, user) do
+          {:ok, _deleted} ->
+            {:noreply, reload_after_rating_delete(socket) |> put_flash(:info, "Rating deleted.")}
+
+          {:error, :not_found} ->
+            {:noreply,
+             reload_after_rating_delete(socket)
+             |> put_flash(:error, "That rating no longer exists.")}
+
+          {:error, :forbidden} ->
+            {:noreply,
+             put_flash(socket, :error, "Only the recipe owner or an admin can delete a rating.")}
+
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "Could not delete that rating.")}
+        end
+
+      :error ->
+        {:noreply, put_flash(socket, :error, "Could not delete that rating.")}
+    end
+  end
+
+  defp reload_after_rating_delete(socket) do
+    case socket.assigns.recipe do
+      %Recipe{} = recipe -> load_rating_state(socket, recipe)
+      _other -> socket
     end
   end
 

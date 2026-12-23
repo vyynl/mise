@@ -95,6 +95,27 @@ defmodule Mise.Recipes.RatingTest do
     assert inspect(visible) =~ "500 calories"
   end
 
+  test "allows the recipe owner or an admin to delete a rating", %{
+    user: owner,
+    recipe: recipe
+  } do
+    partner = user_fixture()
+    stranger = user_fixture()
+    admin = admin_fixture()
+
+    {:ok, rating} = Recipes.rate_recipe(recipe, partner, %{"rating" => "4"})
+
+    assert {:error, :forbidden} = Recipes.delete_rating(rating.id, stranger)
+    assert {:error, :forbidden} = Recipes.delete_rating(rating.id, partner)
+    assert {:ok, _deleted} = Recipes.delete_rating(rating.id, owner)
+    assert Recipes.list_ratings(recipe.id) == []
+    assert {:error, :not_found} = Recipes.delete_rating(rating.id, owner)
+
+    {:ok, second} = Recipes.rate_recipe(recipe, partner, %{"rating" => "5"})
+    assert {:ok, _deleted} = Recipes.delete_rating(second.id, admin)
+    assert Recipes.list_ratings(recipe.id) == []
+  end
+
   test "marks the recipe cooked today and refuses future dates", %{user: user, recipe: recipe} do
     assert {:ok, updated} = Recipes.mark_cooked(recipe, user)
     assert updated.last_cooked_on == Date.utc_today()
