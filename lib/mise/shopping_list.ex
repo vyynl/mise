@@ -36,10 +36,23 @@ defmodule Mise.ShoppingList do
     * a re-sync is idempotent, keyed by `ingredient:<id>:<unit>` or
       `raw:<name>:<unit>`.
 
-  Quantities are whole purchase units when the ingredient has one
-  (`ceil(required_g / grams_per_unit)`), matching the planner's waste math;
-  otherwise grams or the line's own quantity/unit. A missing amount stays nil,
-  never a guessed weight.
+  Every resolved recipe amount converts through the ingredient conversion
+  pipeline (mass, volume via density or unit conversion, count via the count
+  factor) into grams before aggregation. Requirements for the same ingredient
+  are summed across all recipes and then rounded once to the ingredient's
+  default purchase unit (`ceil(required_g / default_grams_per_unit)`), matching
+  the planner's waste math. Only unconvertible lines fall back to their own
+  quantity/unit. A missing amount stays nil, never a guessed weight.
+
+  ## Master list
+
+  `shopping_master_items` is the household's recurring-item checklist: every
+  catalog ingredient and every manual item name ever logged, with a default
+  quantity and unit. Checking a master row adds a rolling shopping item with
+  that default; unchecking removes the rolling/manual rows. Master rows persist
+  after a shopping item is deleted, so "ever logged" survives cleanup. Plan
+  rows cannot be removed from the master toggle because plan reconciliation is
+  authoritative.
 
   ## Live co-edit and optimistic updates
 
@@ -76,9 +89,10 @@ defmodule Mise.ShoppingList do
   alias Mise.Accounts.User
   alias Mise.Ingredients.Categories
   alias Mise.Ingredients.Ingredient
+  alias Mise.Ingredients.InternalApi, as: IngredientsApi
   alias Mise.Recipes.InternalApi, as: RecipesApi
   alias Mise.Repo
-  alias Mise.ShoppingList.{Item, List, Replay}
+  alias Mise.ShoppingList.{Item, List, MasterItem, Replay}
   alias Mise.WeekPlans.InternalApi, as: WeekPlansApi
 
   @pubsub Mise.PubSub
@@ -139,6 +153,34 @@ defmodule Mise.ShoppingList do
 
   def plan_items(_plan), do: []
 
+  @doc "Every ingredient and item name ever logged, sorted for the Master view."
+  def list_master_items do
+    ensure_master_catalog()
+
+    Repo.all(
+      from m in MasterItem,
+        order_by: [asc: m.category, asc: m.name]
+    )
+  end
+
+  @doc "Master entries with whether each item is currently on the shopping list."
+  def list_master_entries do
+    items = list_items()
+
+    Enum.map(list_master_items(), fn item ->
+      matching = Enum.filter(items, &item_matches_master?(&1, item))
+
+      %{
+        item: item,
+        checked: matching != [],
+        plan_only: matching != [] and Enum.all?(matching, &(&1.source == :plan_generated))
+      }
+    end)
+  end
+
+  def get_master_item(id) when is_integer(id), do: Repo.get(MasterItem, id)
+  def get_master_item(_id), do: nil
+
   @doc """
   Groups items by category for rendering.
 
@@ -172,19 +214,26 @@ defmodule Mise.ShoppingList do
          {:ok, name} <- required_name(attrs[:name]) do
       category = category_for(attrs[:category], name)
 
-      %Item{}
-      |> Item.changeset(
-        Map.merge(attrs, %{
-          shopping_list_id: list.id,
-          uuid: Ecto.UUID.generate(),
-          name: name,
-          category: category,
-          source: :manual,
-          created_by_id: user.id
-        })
-      )
-      |> Repo.insert()
-      |> announce(user)
+      result =
+        %Item{}
+        |> Item.changeset(
+          Map.merge(attrs, %{
+            shopping_list_id: list.id,
+            uuid: Ecto.UUID.generate(),
+            name: name,
+            category: category,
+            source: :manual,
+            created_by_id: user.id
+          })
+        )
+        |> Repo.insert()
+
+      case result do
+        {:ok, item} -> ensure_master_from_item(item)
+        _other -> :ok
+      end
+
+      announce(result, user)
     end
   end
 
@@ -297,6 +346,93 @@ defmodule Mise.ShoppingList do
   end
 
   def clear_bought(_user), do: {:error, :forbidden}
+
+  @doc """
+  Updates a master item's default quantity and unit.
+
+  The default is used the next time the master checkbox adds the item to the
+  shopping list.
+  """
+  def update_master_item(id, attrs, %User{} = user) do
+    with {:ok, user} <- authorize(user),
+         {:ok, master} <- fetch_master(id) do
+      attrs = normalize_master_attrs(attrs)
+
+      case master |> MasterItem.changeset(attrs) |> Repo.update() do
+        {:ok, updated} ->
+          broadcast_change(user.id)
+          {:ok, updated}
+
+        {:error, _reason} = error ->
+          error
+      end
+    end
+  end
+
+  def update_master_item(_id, _attrs, _user), do: {:error, :forbidden}
+
+  @doc """
+  Adds or removes a master item on the current shopping list.
+
+  Checking adds a `:rolling` item with the master default quantity/unit;
+  unchecking removes the matching rolling/manual/chat rows. A row that exists
+  only because of an approved plan refuses removal with
+  `{:error, :plan_generated_item}`.
+  """
+  def toggle_master_item(id, %User{} = user) do
+    with {:ok, user} <- authorize(user),
+         {:ok, master} <- fetch_master(id),
+         {:ok, list} <- ensure_default_list() do
+      items = Repo.all(from i in Item, where: i.shopping_list_id == ^list.id)
+      matching = Enum.filter(items, &item_matches_master?(&1, master))
+      removable = Enum.reject(matching, &(&1.source == :plan_generated))
+
+      cond do
+        matching == [] ->
+          add_master_to_list(master, list, user)
+
+        removable == [] ->
+          {:error, :plan_generated_item}
+
+        true ->
+          ids = Enum.map(removable, & &1.id)
+          {count, _} = Repo.delete_all(from i in Item, where: i.id in ^ids)
+          broadcast_change(user.id)
+          {:ok, :removed, count}
+      end
+    end
+  end
+
+  def toggle_master_item(_id, _user), do: {:error, :forbidden}
+
+  @doc """
+  Adds a recipe's core ingredients to the active list at their master default
+  quantities and units.
+
+  Already-present master entries are skipped. New rows are `:rolling` items.
+  Returns `{:ok, %{added: n, skipped: n}}`.
+  """
+  def add_recipe_to_list(recipe_id, %User{} = user) when is_integer(recipe_id) do
+    with {:ok, user} <- authorize(user),
+         recipe when not is_nil(recipe) <- RecipesApi.get_recipe(recipe_id),
+         {:ok, list} <- ensure_default_list(),
+         {:ok, stats} <- add_recipe_transaction(list, recipe, user) do
+      announce_recipe_add(stats, user)
+      {:ok, stats}
+    else
+      nil -> {:error, :not_found}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  def add_recipe_to_list(_recipe_id, _user), do: {:error, :forbidden}
+
+  defp add_recipe_transaction(list, recipe, user) do
+    Repo.transaction(fn -> add_recipe_lines(list, recipe, user) end)
+  end
+
+  defp announce_recipe_add(%{added: added}, user) when added > 0, do: broadcast_change(user.id)
+  defp announce_recipe_add(_stats, _user), do: :ok
 
   # ---------------------------------------------------------------------------
   # Offline replay
@@ -417,8 +553,12 @@ defmodule Mise.ShoppingList do
       }
 
       case %Item{} |> Item.changeset(attrs) |> Repo.insert() do
-        {:ok, item} -> {:ok, :applied, item}
-        {:error, changeset} -> replay_insert_error(changeset, uuid)
+        {:ok, item} ->
+          ensure_master_from_item(item)
+          {:ok, :applied, item}
+
+        {:error, changeset} ->
+          replay_insert_error(changeset, uuid)
       end
     end
   end
@@ -674,17 +814,24 @@ defmodule Mise.ShoppingList do
   end
 
   defp insert_plan_item(list, plan, attrs) do
-    %Item{}
-    |> Item.changeset(
-      Map.merge(attrs, %{
-        shopping_list_id: list.id,
-        uuid: Ecto.UUID.generate(),
-        source: :plan_generated,
-        week_plan_id: plan.id,
-        checked: false
-      })
-    )
-    |> Repo.insert()
+    case %Item{}
+         |> Item.changeset(
+           Map.merge(attrs, %{
+             shopping_list_id: list.id,
+             uuid: Ecto.UUID.generate(),
+             source: :plan_generated,
+             week_plan_id: plan.id,
+             checked: false
+           })
+         )
+         |> Repo.insert() do
+      {:ok, item} ->
+        ensure_master_from_item(item)
+        {:ok, item}
+
+      {:error, _reason} = error ->
+        error
+    end
   end
 
   defp item_attrs(attrs) do
@@ -729,9 +876,11 @@ defmodule Mise.ShoppingList do
     |> Enum.reduce(acc, fn line, acc -> collect_line(line, batch, acc) end)
   end
 
-  # Ingredient requirements are accumulated in grams before purchase units are
-  # rounded, so two recipes needing 75 g each buy one onion, not two. That is
-  # the same order of operations as the planner's waste audit.
+  # Ingredient requirements convert to grams and accumulate before purchase
+  # units are rounded, so two recipes needing 75 g each buy one onion, and a
+  # count line and a gram line for the same ingredient become one row in that
+  # ingredient's default purchase unit. That is the same order of operations as
+  # the planner's waste audit.
   defp collect_line(%{ingredient: %Ingredient{} = ingredient} = line, batch, acc) do
     entry = ingredient_entry(ingredient, line, batch)
     Map.update(acc, entry.key, entry, &merge_entry(&1, entry))
@@ -763,67 +912,80 @@ defmodule Mise.ShoppingList do
 
   defp ingredient_entry(%Ingredient{} = ingredient, line, batch) do
     base = base_entry(ingredient, line)
-    grams = Map.get(line, :grams)
-    quantity = Map.get(line, :quantity)
+    quantity = multiplied(Map.get(line, :quantity), batch)
     line_unit = clean_text(Map.get(line, :unit))
+    grams = line_grams(ingredient, line, batch)
 
-    case entry_mode(ingredient, line) do
-      :count ->
+    if purchase_unit?(ingredient) and not is_nil(grams) do
+      purchase_entry(
+        base,
+        ingredient,
+        grams,
+        ingredient.default_unit,
+        ingredient.default_grams_per_unit
+      )
+    else
+      fallback_entry(base, ingredient, line, quantity, line_unit, grams)
+    end
+  end
+
+  defp fallback_entry(base, ingredient, line, quantity, line_unit, grams) do
+    cond do
+      count_amount?(line) ->
         count_entry(
           base,
           ingredient,
-          multiplied(quantity, batch),
+          quantity,
           line_unit || ingredient.default_unit,
           line
         )
 
-      :purchase_grams ->
+      purchase_quantity?(ingredient, line, line_unit) ->
         purchase_entry(
           base,
           ingredient,
-          multiplied(grams, batch),
+          Decimal.mult(quantity, ingredient.default_grams_per_unit),
           ingredient.default_unit,
           ingredient.default_grams_per_unit
         )
 
-      :purchase_quantity ->
-        purchase_entry(
-          base,
-          ingredient,
-          multiplied(quantity, batch)
-          |> Decimal.mult(ingredient.default_grams_per_unit),
-          ingredient.default_unit,
-          ingredient.default_grams_per_unit
-        )
-
-      :grams ->
-        grams_entry(base, ingredient, multiplied(grams, batch), line)
-
-      :line ->
-        line_entry(base, ingredient, multiplied(quantity, batch), line_unit, line)
-    end
-  end
-
-  defp entry_mode(ingredient, line) do
-    cond do
-      count_amount?(line) -> :count
-      purchase_unit?(ingredient) -> purchase_mode(ingredient, line)
-      not is_nil(Map.get(line, :grams)) -> :grams
-      true -> :line
-    end
-  end
-
-  defp purchase_mode(ingredient, line) do
-    cond do
-      not is_nil(Map.get(line, :grams)) ->
-        :purchase_grams
-
-      not is_nil(Map.get(line, :quantity)) and
-          same_unit?(clean_text(Map.get(line, :unit)), ingredient.default_unit) ->
-        :purchase_quantity
+      not is_nil(grams) ->
+        grams_entry(base, ingredient, grams, line)
 
       true ->
-        :line
+        line_entry(base, ingredient, quantity, line_unit, line)
+    end
+  end
+
+  defp purchase_quantity?(ingredient, line, line_unit) do
+    purchase_unit?(ingredient) and not is_nil(Map.get(line, :quantity)) and
+      same_unit?(line_unit, ingredient.default_unit)
+  end
+
+  # The recipe line usually already carries grams from the import/edit
+  # conversion pipeline. Older or manually inserted lines may not, so run the
+  # same pipeline here before falling back to the raw quantity.
+  defp line_grams(%Ingredient{} = ingredient, line, batch) do
+    case Map.get(line, :grams) do
+      nil ->
+        quantity = Map.get(line, :quantity)
+
+        if is_nil(quantity) do
+          nil
+        else
+          {grams, _source} =
+            IngredientsApi.grams_for(
+              ingredient,
+              quantity,
+              clean_text(Map.get(line, :unit)),
+              Map.get(line, :amount_dimension)
+            )
+
+          multiplied(grams, batch)
+        end
+
+      grams ->
+        multiplied(grams, batch)
     end
   end
 
@@ -995,6 +1157,203 @@ defmodule Mise.ShoppingList do
       nil -> create_default_list()
       list -> {:ok, list}
     end
+  end
+
+  defp fetch_master(id) do
+    case get_master_item(id) do
+      %MasterItem{} = master -> {:ok, master}
+      nil -> {:error, :not_found}
+    end
+  end
+
+  defp normalize_master_attrs(attrs) when is_map(attrs) do
+    attrs = Map.new(attrs)
+
+    %{
+      default_quantity: blank_to_nil(Map.get(attrs, :default_quantity)),
+      unit: clean_text(Map.get(attrs, :unit))
+    }
+  end
+
+  defp blank_to_nil(nil), do: nil
+
+  defp blank_to_nil(value) when is_binary(value),
+    do: if(String.trim(value) == "", do: nil, else: value)
+
+  defp blank_to_nil(value), do: value
+
+  defp add_master_to_list(%MasterItem{} = master, list, user) do
+    case insert_rolling_item(master, list, user) do
+      {:ok, item} ->
+        broadcast_change(user.id)
+        {:ok, :added, item}
+
+      {:error, changeset} ->
+        {:error, changeset}
+    end
+  end
+
+  defp insert_rolling_item(%MasterItem{} = master, list, user) do
+    attrs = %{
+      shopping_list_id: list.id,
+      uuid: Ecto.UUID.generate(),
+      name: master.name,
+      ingredient_id: master.ingredient_id,
+      category: master.category,
+      quantity: master.default_quantity,
+      unit: master.unit,
+      source: :rolling,
+      created_by_id: user.id
+    }
+
+    %Item{} |> Item.changeset(attrs) |> Repo.insert()
+  end
+
+  defp add_recipe_lines(list, recipe, user) do
+    items = Repo.all(from i in Item, where: i.shopping_list_id == ^list.id)
+
+    {added, skipped, _items, _seen} =
+      recipe
+      |> RecipesApi.core_ingredients()
+      |> Enum.reduce({0, 0, items, MapSet.new()}, fn line, acc ->
+        add_recipe_line(line, list, user, acc)
+      end)
+
+    %{added: added, skipped: skipped}
+  end
+
+  defp add_recipe_line(line, list, user, {added, skipped, items, seen}) do
+    case line_master(line) do
+      {:ok, master} ->
+        maybe_insert_recipe_master(master, list, user, {added, skipped, items, seen})
+
+      :skip ->
+        {added, skipped + 1, items, seen}
+    end
+  end
+
+  defp maybe_insert_recipe_master(master, list, user, {added, skipped, items, seen}) do
+    key = master.name_key
+
+    if MapSet.member?(seen, key) or Enum.any?(items, &item_matches_master?(&1, master)) do
+      {added, skipped + 1, items, seen}
+    else
+      insert_recipe_master(master, list, user, key, {added, skipped, items, seen})
+    end
+  end
+
+  defp insert_recipe_master(master, list, user, key, {added, skipped, items, seen}) do
+    case insert_rolling_item(master, list, user) do
+      {:ok, item} ->
+        {added + 1, skipped, [item | items], MapSet.put(seen, key)}
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
+    end
+  end
+
+  defp line_master(%{ingredient: %Ingredient{} = ingredient}) do
+    ensure_master_from_ingredient(ingredient)
+
+    case Repo.get_by(MasterItem, name_key: name_key(ingredient.canonical_name)) do
+      %MasterItem{} = master -> {:ok, master}
+      nil -> :skip
+    end
+  end
+
+  defp line_master(line) do
+    case clean_text(Map.get(line, :raw_text)) do
+      nil -> :skip
+      raw -> raw_master(raw, line)
+    end
+  end
+
+  defp raw_master(raw, line) do
+    key = name_key(raw)
+
+    case Repo.get_by(MasterItem, name_key: key) do
+      %MasterItem{} = master -> {:ok, master}
+      nil -> insert_raw_master(raw, line, key)
+    end
+  end
+
+  defp insert_raw_master(raw, line, key) do
+    attrs = %{
+      name: raw,
+      name_key: key,
+      category: Categories.infer(raw),
+      default_quantity: Map.get(line, :quantity) || Decimal.new(1),
+      unit: clean_text(Map.get(line, :unit))
+    }
+
+    case %MasterItem{} |> MasterItem.changeset(attrs) |> Repo.insert() do
+      {:ok, master} -> {:ok, master}
+      {:error, _changeset} -> :skip
+    end
+  end
+
+  defp ensure_master_catalog do
+    Enum.each(IngredientsApi.list_ingredients(), &ensure_master_from_ingredient/1)
+    Enum.each(list_items(), &ensure_master_from_item/1)
+  end
+
+  defp ensure_master_from_ingredient(%Ingredient{} = ingredient) do
+    upsert_master_item(%{
+      name: ingredient.canonical_name,
+      name_key: name_key(ingredient.canonical_name),
+      ingredient_id: ingredient.id,
+      category: category_for(ingredient.category, ingredient.canonical_name),
+      default_quantity: if(ingredient.default_unit, do: Decimal.new(1), else: nil),
+      unit: ingredient.default_unit
+    })
+  end
+
+  defp ensure_master_from_item(%Item{} = item) do
+    upsert_master_item(%{
+      name: item.name,
+      name_key: name_key(item.name),
+      ingredient_id: item.ingredient_id,
+      category: item.category,
+      default_quantity: item.quantity || if(item.unit, do: Decimal.new(1), else: nil),
+      unit: item.unit
+    })
+  end
+
+  defp upsert_master_item(attrs) do
+    case Repo.get_by(MasterItem, name_key: attrs.name_key) do
+      %MasterItem{} = existing ->
+        updates =
+          %{}
+          |> maybe_put_master(:ingredient_id, existing.ingredient_id, attrs[:ingredient_id])
+          |> maybe_put_master(:unit, existing.unit, attrs[:unit])
+          |> maybe_put_master(
+            :default_quantity,
+            existing.default_quantity,
+            attrs[:default_quantity]
+          )
+
+        if updates != %{} do
+          existing |> MasterItem.changeset(updates) |> Repo.update()
+        end
+
+        :ok
+
+      nil ->
+        %MasterItem{}
+        |> MasterItem.changeset(attrs)
+        |> Repo.insert(on_conflict: :nothing)
+
+        :ok
+    end
+  end
+
+  defp maybe_put_master(acc, _field, existing, _new) when not is_nil(existing), do: acc
+  defp maybe_put_master(acc, _field, _existing, nil), do: acc
+  defp maybe_put_master(acc, field, _existing, new), do: Map.put(acc, field, new)
+
+  defp item_matches_master?(%Item{} = item, %MasterItem{} = master) do
+    (not is_nil(master.ingredient_id) and item.ingredient_id == master.ingredient_id) or
+      name_key(item.name) == master.name_key
   end
 
   defp create_default_list do

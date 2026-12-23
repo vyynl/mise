@@ -122,7 +122,7 @@ defmodule MiseWeb.BarcodeLive do
         Scan a barcode
         <:subtitle>Lookup goes Open Food Facts → USDA → manual. You confirm before saving.</:subtitle>
         <:actions>
-          <.link navigate={~p"/ingredients"} class="btn btn-ghost btn-sm">Back to ingredients</.link>
+          <.link navigate={~p"/pantry"} class="btn btn-ghost btn-sm">Back to pantry</.link>
         </:actions>
       </.page_header>
 
@@ -260,7 +260,10 @@ defmodule MiseWeb.BarcodeLive do
             <%= if @current_user.show_nutrition do %>
               <%= if @form_category == "spices" and not @show_spice_nutrition do %>
                 <div class="space-y-2 rounded-field border border-base-300 bg-base-200/50 p-3 text-sm sm:col-span-3">
-                  <p>Spices are zeroed for planner math, so Nutrition Facts is hidden by default.</p>
+                  <p>
+                    Herbs and spices are zeroed for planner math, so Nutrition Facts is hidden by
+                    default.
+                  </p>
                   <button
                     type="button"
                     class="btn btn-ghost btn-xs"
@@ -376,7 +379,7 @@ defmodule MiseWeb.BarcodeLive do
   defp source_label(:usda), do: "USDA FDC"
   defp source_label(_), do: "manual"
 
-  defp category_label(category), do: category |> Atom.to_string() |> String.replace("_", " ")
+  defp category_label(category), do: Categories.label(category)
 
   defp error_message(:invalid_barcode), do: "Barcodes are 8–14 digits."
   defp error_message(:not_found), do: "No match found. Enter the details manually."

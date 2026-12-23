@@ -11,7 +11,7 @@ defmodule MiseWeb.IngredientsLive do
   use MiseWeb, :live_view
 
   alias Mise.Ingredients
-  alias Mise.Ingredients.{Ingredient, NutritionLabel}
+  alias Mise.Ingredients.{Categories, Ingredient, NutritionLabel}
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
@@ -19,7 +19,7 @@ defmodule MiseWeb.IngredientsLive do
   def mount(_params, _session, socket) do
     socket =
       socket
-      |> assign(:page_title, "Ingredients")
+      |> assign(:page_title, "Pantry")
       |> assign(:query, "")
       |> assign(:category, "")
       |> assign(:filter_unit, nil)
@@ -377,9 +377,9 @@ defmodule MiseWeb.IngredientsLive do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user} active={:ingredients}>
       <.page_header>
-        Ingredients
+        Pantry
         <:subtitle>
-          Per-100g records are the source of nutrition math. Spices are zeroed.
+          Pantry ingredients and per-100g records. Herbs and spices are zeroed.
         </:subtitle>
         <:meta>
           <span>{length(@ingredients)} shown</span>
@@ -414,7 +414,7 @@ defmodule MiseWeb.IngredientsLive do
       </section>
 
       <.section_card class="mt-4">
-        <.toolbar label="Filter ingredients">
+        <.toolbar label="Filter pantry">
           <form
             id="ingredient-search"
             phx-change="search"
@@ -619,8 +619,8 @@ defmodule MiseWeb.IngredientsLive do
 
         <.empty_state
           :if={@ingredients == []}
-          icon="hero-beaker"
-          title="No ingredients match"
+          icon="hero-archive-box"
+          title="No pantry items match"
         >
           Add one, or scan a barcode to start from a package.
           <:action>
@@ -902,7 +902,7 @@ defmodule MiseWeb.IngredientsLive do
       <%= if nutrition_hidden_for_spice?(@form_category, @show_spice_nutrition) do %>
         <div class="mt-2 space-y-2 rounded-field border border-base-300 bg-base-200/50 p-3 text-sm sm:col-span-2">
           <p>
-            Spices are zeroed for planner math, so Nutrition Facts is hidden by default.
+            Herbs and spices are zeroed for planner math, so Nutrition Facts is hidden by default.
           </p>
           <button
             type="button"
@@ -1095,7 +1095,7 @@ defmodule MiseWeb.IngredientsLive do
   defp source_label_filter("manual"), do: "manual"
   defp source_label_filter(value), do: value
 
-  defp category_label(category), do: category |> Atom.to_string() |> String.replace("_", " ")
+  defp category_label(category), do: Categories.label(category)
 
   defp error_messages(%Ecto.Changeset{} = changeset) do
     Enum.map(changeset.errors, fn {field, {message, _opts}} -> "#{field} #{message}" end)

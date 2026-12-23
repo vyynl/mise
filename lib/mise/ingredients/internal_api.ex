@@ -12,6 +12,9 @@ defmodule Mise.Ingredients.InternalApi do
   @doc "Returns an ingredient by id, or nil."
   def get_ingredient(id), do: Ingredients.get_ingredient(id)
 
+  @doc "All catalog ingredients, ordered by name. Read-only."
+  def list_ingredients, do: Ingredients.list_ingredients()
+
   @doc "Finds or generic-seeds an ingredient referenced by a recipe."
   def find_or_create_stub(name, opts \\ []), do: Ingredients.find_or_create_stub(name, opts)
 

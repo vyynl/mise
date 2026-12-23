@@ -67,6 +67,25 @@ defmodule Mise.Ingredients.Categories do
     ]
   end
 
+  @doc "Display label for a category. The stored enum value stays stable."
+  def label(:spices), do: "herbs and spices"
+
+  def label(category) when is_atom(category),
+    do: category |> Atom.to_string() |> String.replace("_", " ")
+
+  def label(category) when is_binary(category) do
+    case category_atom(category) do
+      nil -> String.replace(category, "_", " ")
+      atom -> label(atom)
+    end
+  end
+
+  def label(category), do: to_string(category) |> String.replace("_", " ")
+
+  defp category_atom(category) do
+    Enum.find(categories(), &(Atom.to_string(&1) == category))
+  end
+
   @doc "Best-effort category for a free-text ingredient name."
   def infer(name) when is_binary(name) do
     key = name |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_")

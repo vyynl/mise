@@ -32,12 +32,13 @@ defmodule MiseWeb.ShoppingLive do
 
   use MiseWeb, :live_view
 
+  alias Mise.Ingredients.Categories
   alias Mise.ShoppingList
   alias Mise.ShoppingList.Item
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
-  @filters %{"to_buy" => :to_buy, "bought" => :bought, "all" => :all}
+  @filters %{"to_buy" => :to_buy, "bought" => :bought, "all" => :all, "master" => :master}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -49,7 +50,8 @@ defmodule MiseWeb.ShoppingLive do
       |> assign(:categories, Item.categories())
       |> assign(:items, [])
       |> assign(:groups, [])
-      |> assign(:counts, %{to_buy: 0, bought: 0})
+      |> assign(:master_groups, [])
+      |> assign(:counts, %{to_buy: 0, bought: 0, master: 0})
       |> assign(:form, empty_form())
       |> assign(:form_errors, [])
 
@@ -108,6 +110,20 @@ defmodule MiseWeb.ShoppingLive do
     end
   end
 
+  def handle_event("toggle_master", %{"id" => id}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> toggle_master(socket, user, parse_id(id))
+      {:error, _} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("set_master_default", %{"master" => params}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> set_master_default(socket, user, params)
+      {:error, _} -> unauthenticated(socket)
+    end
+  end
+
   def handle_event("replay_outbox", %{"operations" => operations}, socket)
       when is_list(operations) do
     if length(operations) > 100 do
@@ -156,7 +172,8 @@ defmodule MiseWeb.ShoppingLive do
                   {label, value, atom, count} <- [
                     {"To buy", "to_buy", :to_buy, @counts.to_buy},
                     {"Bought", "bought", :bought, @counts.bought},
-                    {"All", "all", :all, @counts.to_buy + @counts.bought}
+                    {"All", "all", :all, @counts.to_buy + @counts.bought},
+                    {"Master", "master", :master, @counts.master}
                   ]
                 }
                 type="button"
@@ -192,7 +209,7 @@ defmodule MiseWeb.ShoppingLive do
           <ul id="outbox-pending" class="mt-1 space-y-0.5 text-xs"></ul>
         </div>
 
-        <section class="index-card sticky top-16 z-20 p-3 sm:p-4">
+        <section :if={@filter != :master} class="index-card sticky top-16 z-20 p-3 sm:p-4">
           <details open>
             <summary class="flex cursor-pointer list-none items-center justify-between">
               <h2 class="font-display text-lg font-semibold">Add an item</h2>
@@ -202,9 +219,9 @@ defmodule MiseWeb.ShoppingLive do
               id="add-item"
               phx-submit="add"
               data-outbox="add"
-              class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-6"
+              class="mt-3 grid items-end gap-2 sm:grid-cols-2 md:grid-cols-5"
             >
-              <label class="form-control lg:col-span-2">
+              <label class="form-control min-w-0">
                 <span class="label-text text-xs">Item</span>
                 <input
                   type="text"
@@ -213,10 +230,10 @@ defmodule MiseWeb.ShoppingLive do
                   required
                   maxlength="200"
                   placeholder="e.g. olive oil"
-                  class="input input-bordered input-sm"
+                  class="input input-bordered input-sm w-full"
                 />
               </label>
-              <label class="form-control">
+              <label class="form-control min-w-0">
                 <span class="label-text text-xs">Quantity</span>
                 <input
                   type="number"
@@ -224,10 +241,10 @@ defmodule MiseWeb.ShoppingLive do
                   value={@form.quantity}
                   min="0"
                   step="any"
-                  class="input input-bordered input-sm"
+                  class="input input-bordered input-sm w-full"
                 />
               </label>
-              <label class="form-control">
+              <label class="form-control min-w-0">
                 <span class="label-text text-xs">Unit</span>
                 <input
                   type="text"
@@ -235,12 +252,12 @@ defmodule MiseWeb.ShoppingLive do
                   value={@form.unit}
                   maxlength="24"
                   placeholder="each"
-                  class="input input-bordered input-sm"
+                  class="input input-bordered input-sm w-full"
                 />
               </label>
-              <label class="form-control">
+              <label class="form-control min-w-0">
                 <span class="label-text text-xs">Category</span>
-                <select name="item[category]" class="select select-bordered select-sm">
+                <select name="item[category]" class="select select-bordered select-sm w-full">
                   <option value="" selected={@form.category == ""}>Auto</option>
                   <option
                     :for={category <- @categories}
@@ -251,110 +268,204 @@ defmodule MiseWeb.ShoppingLive do
                   </option>
                 </select>
               </label>
-              <button type="submit" class="btn btn-primary btn-sm self-end">Add</button>
+              <button type="submit" class="btn btn-primary btn-sm w-full">Add</button>
             </form>
 
             <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
           </details>
         </section>
 
-        <div :if={@items == []} class="index-card">
-          <.empty_state icon="hero-shopping-cart" title="The list is empty">
-            Add an item above, or approve a week plan to pull in its core ingredients.
-            <:action>
-              <.link navigate={~p"/plans"} class="btn btn-primary btn-sm">Open week plans</.link>
-            </:action>
-          </.empty_state>
-        </div>
+        <%= if @filter == :master do %>
+          <p class="rounded-field bg-base-200 p-3 text-sm muted">
+            Master list. Every ingredient and item ever logged. Check an item to add it
+            with its default quantity; uncheck it to take it off the list. Default
+            quantities and units are saved here.
+          </p>
 
-        <p :if={@items != [] and @groups == []} class="rounded-field bg-base-200 p-3 text-sm muted">
-          Nothing in this view. Try “All”.
-        </p>
+          <section :for={{category, entries} <- @master_groups} class="index-card">
+            <header class="flex items-center justify-between border-b border-base-200 px-4 py-2">
+              <h2 class="text-sm font-semibold uppercase tracking-wide">
+                {category_label(category)}
+              </h2>
+              <span class="text-xs opacity-60">{length(entries)}</span>
+            </header>
 
-        <section :for={{category, items} <- @groups} class="index-card">
-          <header class="flex items-center justify-between border-b border-base-200 px-4 py-2">
-            <h2 class="text-sm font-semibold uppercase tracking-wide">
-              {category_label(category)}
-            </h2>
-            <span class="text-xs opacity-60">{length(items)}</span>
-          </header>
-
-          <ul class="divide-y divide-base-200">
-            <li
-              :for={item <- items}
-              id={"shopping-item-#{item.id}"}
-              data-item-uuid={item.uuid}
-              class="flex flex-wrap items-center gap-3 px-4 py-2"
-            >
-              <button
-                type="button"
-                phx-click="toggle"
-                phx-value-id={item.id}
-                data-outbox="check"
-                data-item-uuid={item.uuid}
-                data-checked={to_string(item.checked)}
-                aria-label={if item.checked, do: "Mark as to buy", else: "Mark as bought"}
-                class={[
-                  "btn btn-circle btn-md",
-                  item.checked && "btn-success",
-                  !item.checked && "btn-outline"
-                ]}
+            <ul class="divide-y divide-base-200">
+              <li
+                :for={entry <- entries}
+                id={"master-item-#{entry.item.id}"}
+                class="flex flex-wrap items-center gap-3 px-4 py-2"
               >
-                <.icon :if={item.checked} name="hero-check" class="size-5" />
-              </button>
+                <button
+                  type="button"
+                  phx-click="toggle_master"
+                  phx-value-id={entry.item.id}
+                  data-offline-requires-network
+                  aria-label={
+                    if entry.checked,
+                      do: "Remove #{entry.item.name} from the list",
+                      else: "Add #{entry.item.name} to the list"
+                  }
+                  class={[
+                    "btn btn-circle btn-xs flex h-6 w-6 min-h-0 min-w-0 shrink-0 items-center justify-center rounded-full p-0",
+                    entry.checked && "btn-success",
+                    !entry.checked && "btn-outline"
+                  ]}
+                >
+                  <.icon :if={entry.checked} name="hero-check" class="size-3" />
+                </button>
 
-              <div class="min-w-0 flex-1">
-                <p class={["truncate", item.checked && "line-through opacity-60"]}>
-                  {item.name}
-                </p>
-                <p class="text-xs opacity-60">
-                  <span :if={item.quantity}>{format_quantity(item.quantity)}</span>
-                  <span :if={item.unit}>{item.unit}</span>
-                  <span :if={item.quantity == nil and item.notes} class="truncate">
-                    {item.notes}
-                  </span>
-                  <span :if={item.source == :plan_generated} class="ml-2 badge badge-ghost badge-xs">
-                    from plan
-                  </span>
-                </p>
-              </div>
+                <div class="min-w-0 flex-1">
+                  <p class="truncate">{entry.item.name}</p>
+                  <span :if={entry.plan_only} class="badge badge-ghost badge-xs">from plan</span>
+                </div>
 
-              <form
-                :if={item.source != :plan_generated}
-                id={"move-item-#{item.id}"}
-                phx-change="move_category"
-                data-outbox="update"
+                <form
+                  id={"master-default-#{entry.item.id}"}
+                  phx-change="set_master_default"
+                  phx-submit="set_master_default"
+                  class="flex items-center gap-1"
+                >
+                  <input type="hidden" name="master[id]" value={entry.item.id} />
+                  <label for={"master-qty-#{entry.item.id}"} class="sr-only">
+                    Default quantity for {entry.item.name}
+                  </label>
+                  <input
+                    id={"master-qty-#{entry.item.id}"}
+                    type="number"
+                    name="master[quantity]"
+                    value={
+                      entry.item.default_quantity && format_quantity(entry.item.default_quantity)
+                    }
+                    min="0"
+                    step="any"
+                    placeholder="Qty"
+                    phx-debounce="400"
+                    class="input input-bordered input-xs w-20"
+                  />
+                  <label for={"master-unit-#{entry.item.id}"} class="sr-only">
+                    Default unit for {entry.item.name}
+                  </label>
+                  <input
+                    id={"master-unit-#{entry.item.id}"}
+                    type="text"
+                    name="master[unit]"
+                    value={entry.item.unit}
+                    maxlength="24"
+                    placeholder="unit"
+                    phx-debounce="400"
+                    class="input input-bordered input-xs w-24"
+                  />
+                </form>
+              </li>
+            </ul>
+          </section>
+        <% else %>
+          <div :if={@items == []} class="index-card">
+            <.empty_state icon="hero-shopping-cart" title="The list is empty">
+              Add an item above, or approve a week plan to pull in its core ingredients.
+              <:action>
+                <.link navigate={~p"/plans"} class="btn btn-primary btn-sm">Open week plans</.link>
+              </:action>
+            </.empty_state>
+          </div>
+
+          <p
+            :if={@items != [] and @groups == []}
+            class="rounded-field bg-base-200 p-3 text-sm muted"
+          >
+            Nothing in this view. Try “All”.
+          </p>
+
+          <section :for={{category, items} <- @groups} class="index-card">
+            <header class="flex items-center justify-between border-b border-base-200 px-4 py-2">
+              <h2 class="text-sm font-semibold uppercase tracking-wide">
+                {category_label(category)}
+              </h2>
+              <span class="text-xs opacity-60">{length(items)}</span>
+            </header>
+
+            <ul class="divide-y divide-base-200">
+              <li
+                :for={item <- items}
+                id={"shopping-item-#{item.id}"}
                 data-item-uuid={item.uuid}
-                class="flex items-center gap-1"
+                class="flex flex-wrap items-center gap-3 px-4 py-2"
               >
-                <input type="hidden" name="item[id]" value={item.id} />
-                <select name="item[category]" class="select select-bordered select-xs">
-                  <option
-                    :for={category <- @categories}
-                    value={category}
-                    selected={item.category == category}
+                <button
+                  type="button"
+                  phx-click="toggle"
+                  phx-value-id={item.id}
+                  data-outbox="check"
+                  data-item-uuid={item.uuid}
+                  data-checked={to_string(item.checked)}
+                  aria-label={if item.checked, do: "Mark as to buy", else: "Mark as bought"}
+                  class={[
+                    "btn btn-circle btn-xs flex h-6 w-6 min-h-0 min-w-0 shrink-0 items-center justify-center rounded-full p-0",
+                    item.checked && "btn-success",
+                    !item.checked && "btn-outline"
+                  ]}
+                >
+                  <.icon :if={item.checked} name="hero-check" class="size-3" />
+                </button>
+
+                <div class="min-w-0 flex-1">
+                  <p class={["truncate", item.checked && "line-through opacity-60"]}>
+                    {item.name}
+                  </p>
+                  <p class="text-xs opacity-60">
+                    <span :if={item.quantity}>{format_quantity(item.quantity)}</span>
+                    <span :if={item.unit}>{item.unit}</span>
+                    <span :if={item.quantity == nil and item.notes} class="truncate">
+                      {item.notes}
+                    </span>
+                    <span :if={item.source == :plan_generated} class="ml-2 badge badge-ghost badge-xs">
+                      from plan
+                    </span>
+                  </p>
+                </div>
+
+                <form
+                  :if={item.source != :plan_generated}
+                  id={"move-item-#{item.id}"}
+                  phx-change="move_category"
+                  data-outbox="update"
+                  data-item-uuid={item.uuid}
+                  class="flex items-center gap-1"
+                >
+                  <input type="hidden" name="item[id]" value={item.id} />
+                  <select
+                    name="item[category]"
+                    aria-label="Category"
+                    class="select select-bordered select-xs"
                   >
-                    {category_label(category)}
-                  </option>
-                </select>
-              </form>
+                    <option
+                      :for={category <- @categories}
+                      value={category}
+                      selected={item.category == category}
+                    >
+                      {category_label(category)}
+                    </option>
+                  </select>
+                </form>
 
-              <button
-                :if={item.source != :plan_generated}
-                type="button"
-                phx-click="delete"
-                phx-value-id={item.id}
-                data-outbox="delete"
-                data-item-uuid={item.uuid}
-                data-confirm="Remove this item?"
-                aria-label="Remove item"
-                class="btn btn-ghost btn-xs"
-              >
-                <.icon name="hero-x-mark" class="size-4" />
-              </button>
-            </li>
-          </ul>
-        </section>
+                <button
+                  :if={item.source != :plan_generated}
+                  type="button"
+                  phx-click="delete"
+                  phx-value-id={item.id}
+                  data-outbox="delete"
+                  data-item-uuid={item.uuid}
+                  data-confirm="Remove this item?"
+                  aria-label="Remove item"
+                  class="btn btn-ghost btn-xs"
+                >
+                  <.icon name="hero-x-mark" class="size-4" />
+                </button>
+              </li>
+            </ul>
+          </section>
+        <% end %>
       </div>
     </Layouts.app>
     """
@@ -371,13 +482,30 @@ defmodule MiseWeb.ShoppingLive do
   defp reload_items(socket) do
     items = socket.assigns.items
     filter = socket.assigns.filter
+    master_entries = ShoppingList.list_master_entries()
 
     socket
     |> assign(:groups, ShoppingList.grouped_by_category(filter_items(items, filter)))
+    |> assign(:master_groups, group_master_entries(master_entries))
     |> assign(:counts, %{
       to_buy: Enum.count(items, &(not &1.checked)),
-      bought: Enum.count(items, & &1.checked)
+      bought: Enum.count(items, & &1.checked),
+      master: length(master_entries)
     })
+  end
+
+  defp group_master_entries(entries) do
+    order =
+      Map.new(Enum.with_index(Categories.categories()), fn {category, index} ->
+        {category, index}
+      end)
+
+    entries
+    |> Enum.group_by(& &1.item.category)
+    |> Enum.sort_by(fn {category, _entries} -> Map.get(order, category, 99) end)
+    |> Enum.map(fn {category, entries} ->
+      {category, Enum.sort_by(entries, & &1.item.name)}
+    end)
   end
 
   defp assign_items(socket, items) do
@@ -387,6 +515,7 @@ defmodule MiseWeb.ShoppingLive do
   defp filter_items(items, :to_buy), do: Enum.reject(items, & &1.checked)
   defp filter_items(items, :bought), do: Enum.filter(items, & &1.checked)
   defp filter_items(items, :all), do: items
+  defp filter_items(_items, :master), do: []
 
   # ---------------------------------------------------------------------------
   # Writes
@@ -530,6 +659,48 @@ defmodule MiseWeb.ShoppingLive do
     end
   end
 
+  defp toggle_master(socket, user, id) do
+    case ShoppingList.toggle_master_item(id, user) do
+      {:ok, :added, _item} ->
+        {:noreply, socket |> load() |> put_flash(:info, "Added to the list.")}
+
+      {:ok, :removed, _count} ->
+        {:noreply, socket |> load() |> put_flash(:info, "Removed from the list.")}
+
+      {:error, :plan_generated_item} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "That item comes from an approved plan. Edit or unapprove the plan to remove it."
+         )}
+
+      {:error, :not_found} ->
+        {:noreply, socket |> load() |> put_flash(:error, "That master item no longer exists.")}
+
+      {:error, _reason} ->
+        {:noreply, socket |> load() |> put_flash(:error, "Could not update the list.")}
+    end
+  end
+
+  defp set_master_default(socket, user, params) do
+    attrs = %{default_quantity: params["quantity"], unit: params["unit"]}
+
+    case ShoppingList.update_master_item(parse_id(params["id"]), attrs, user) do
+      {:ok, _item} ->
+        {:noreply, load(socket)}
+
+      {:error, %Ecto.Changeset{}} ->
+        {:noreply,
+         socket
+         |> load()
+         |> put_flash(:error, "Enter a valid default quantity.")}
+
+      {:error, _reason} ->
+        {:noreply, socket |> load() |> put_flash(:error, "Could not save that default.")}
+    end
+  end
+
   # ---------------------------------------------------------------------------
   # Offline replay
   # ---------------------------------------------------------------------------
@@ -623,7 +794,7 @@ defmodule MiseWeb.ShoppingLive do
   defp format_quantity(other), do: to_string(other)
 
   defp category_label(category) do
-    category |> to_string() |> String.replace("_", " ") |> String.capitalize()
+    category |> Categories.label() |> String.capitalize()
   end
 
   @max_id 9_007_199_254_740_991

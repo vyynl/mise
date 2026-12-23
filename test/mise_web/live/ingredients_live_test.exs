@@ -12,6 +12,15 @@ defmodule MiseWeb.IngredientsLiveTest do
     assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/ingredients/scan")
   end
 
+  test "renders the pantry route with the Pantry nav label and icon", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, view, html} = live(conn, ~p"/pantry")
+
+    assert html =~ "Pantry"
+    assert has_element?(view, ~s(a[href="/pantry"]))
+    assert has_element?(view, ~s(a[href="/pantry"] .hero-archive-box))
+  end
+
   test "creates an ingredient with a purchase unit", %{conn: conn} do
     conn = log_in(conn, user_fixture())
     {:ok, view, _html} = live(conn, ~p"/ingredients")
@@ -296,7 +305,7 @@ defmodule MiseWeb.IngredientsLiveTest do
     html = render(view)
     assert html =~ "Edit Cumin"
     assert html =~ "Ingredient details"
-    assert html =~ "Spices are zeroed for planner math"
+    assert html =~ "Herbs and spices are zeroed for planner math"
     assert html =~ "Show nutrition fields"
     refute html =~ "Amount per serving"
 
@@ -313,7 +322,7 @@ defmodule MiseWeb.IngredientsLiveTest do
       |> render_change(%{"ingredient" => %{"category" => "produce"}})
 
     assert html =~ "Cumin Nutrition Facts"
-    refute html =~ "Spices are zeroed for planner math"
+    refute html =~ "Herbs and spices are zeroed for planner math"
 
     # Changing back hides it again.
     html =
@@ -321,7 +330,7 @@ defmodule MiseWeb.IngredientsLiveTest do
       |> element("select[name='ingredient[category]']")
       |> render_change(%{"ingredient" => %{"category" => "spices"}})
 
-    assert html =~ "Spices are zeroed for planner math"
+    assert html =~ "Herbs and spices are zeroed for planner math"
     refute html =~ "Cumin Nutrition Facts"
     refute html =~ "Amount per serving"
   end

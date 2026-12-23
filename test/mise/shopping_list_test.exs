@@ -152,6 +152,58 @@ defmodule Mise.ShoppingListTest do
       assert item.quantity == Decimal.new(1)
     end
 
+    test "aggregates mixed recipe units into one purchase-unit row", %{
+      user: user,
+      plan: plan
+    } do
+      first = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+      second = recipe_fixture(user, %{servings: 1}, ["1 each onion"])
+      planned_slot(plan, first, user, %{date: plan.week_start_date, slot_type: :dinner})
+
+      planned_slot(plan, second, user, %{
+        date: Date.add(plan.week_start_date, 1),
+        slot_type: :dinner
+      })
+
+      {:ok, approved} = Planner.approve(plan, user)
+      assert {:ok, %{added: 1}} = ShoppingList.sync_for_plan(approved)
+
+      assert [item] = ShoppingList.plan_items(approved)
+      assert item.name == "onion"
+      assert item.unit == "each"
+      assert item.quantity == Decimal.new(2)
+    end
+
+    test "converts a line with no stored grams through the ingredient pipeline", %{
+      user: user,
+      plan: plan
+    } do
+      recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+      onion = Mise.Ingredients.get_by_name("onion")
+
+      {:ok, _line} =
+        %RecipeIngredient{}
+        |> RecipeIngredient.changeset(%{
+          recipe_id: recipe.id,
+          ingredient_id: onion.id,
+          raw_text: "1 each onion",
+          quantity: Decimal.new(1),
+          unit: "each",
+          amount_dimension: :count,
+          display_order: 1
+        })
+        |> Repo.insert()
+
+      planned_slot(plan, recipe, user)
+      {:ok, approved} = Planner.approve(plan, user)
+      assert {:ok, %{added: 1}} = ShoppingList.sync_for_plan(approved)
+
+      assert [item] = ShoppingList.plan_items(approved)
+      assert item.name == "onion"
+      assert item.unit == "each"
+      assert item.quantity == Decimal.new(2)
+    end
+
     test "excludes pairings and includes spices", %{user: user, plan: plan} do
       main = recipe_fixture(user, %{servings: 1, title: "Main"}, ["150 g onion"])
       side = recipe_fixture(user, %{servings: 1, title: "Slaw"}, ["200 g cabbage"])
@@ -283,6 +335,102 @@ defmodule Mise.ShoppingListTest do
       assert length(ShoppingList.plan_items(approved)) == 1
       {:ok, _} = Mise.WeekPlans.delete_week_plan(approved)
       assert ShoppingList.list_items() == []
+    end
+  end
+
+  describe "recipe quick add" do
+    test "adds core ingredients at master defaults and skips existing rows", %{user: user} do
+      recipe =
+        recipe_fixture(user, %{servings: 1}, ["1 each onion", "1 each potato"])
+
+      onion = Enum.find(ShoppingList.list_master_items(), &(&1.name == "onion"))
+
+      assert {:ok, updated} =
+               ShoppingList.update_master_item(
+                 onion.id,
+                 %{default_quantity: "2", unit: "each"},
+                 user
+               )
+
+      assert Decimal.equal?(updated.default_quantity, Decimal.new(2))
+
+      assert {:ok, %{added: 2, skipped: 0}} = ShoppingList.add_recipe_to_list(recipe.id, user)
+
+      items = ShoppingList.list_items() |> Map.new(&{&1.name, &1})
+      assert items["onion"].source == :rolling
+      assert items["onion"].unit == "each"
+      assert Decimal.equal?(items["onion"].quantity, Decimal.new(2))
+
+      assert items["potato"].source == :rolling
+      assert items["potato"].unit == "each"
+      assert Decimal.equal?(items["potato"].quantity, Decimal.new(1))
+
+      assert {:ok, %{added: 0, skipped: 2}} = ShoppingList.add_recipe_to_list(recipe.id, user)
+      assert length(ShoppingList.list_items()) == 2
+    end
+  end
+
+  describe "master list" do
+    test "lists every catalog ingredient and manual item ever logged", %{user: user} do
+      {:ok, item} =
+        ShoppingList.add_item(%{name: "dish soap", quantity: "1", unit: "bottle"}, user)
+
+      {:ok, _deleted} = ShoppingList.delete_item(item, user)
+
+      entries = ShoppingList.list_master_entries()
+      names = Enum.map(entries, & &1.item.name)
+      assert "onion" in names
+      assert "dish soap" in names
+
+      soap = Enum.find(entries, &(&1.item.name == "dish soap"))
+      assert soap.item.unit == "bottle"
+      assert Decimal.equal?(soap.item.default_quantity, Decimal.new(1))
+      refute soap.checked
+    end
+
+    test "toggling a master item adds and removes a rolling item with the default quantity", %{
+      user: user
+    } do
+      onion = Enum.find(ShoppingList.list_master_items(), &(&1.name == "onion"))
+
+      assert {:ok, updated} =
+               ShoppingList.update_master_item(
+                 onion.id,
+                 %{default_quantity: "3", unit: "each"},
+                 user
+               )
+
+      assert Decimal.equal?(updated.default_quantity, Decimal.new(3))
+
+      assert {:ok, :added, item} = ShoppingList.toggle_master_item(onion.id, user)
+      assert item.source == :rolling
+      assert item.name == "onion"
+      assert item.unit == "each"
+      assert Decimal.equal?(item.quantity, Decimal.new(3))
+
+      onion_entry =
+        Enum.find(ShoppingList.list_master_entries(), &(&1.item.name == "onion"))
+
+      assert onion_entry.checked
+
+      assert {:ok, :removed, 1} = ShoppingList.toggle_master_item(onion.id, user)
+      refute Enum.any?(ShoppingList.list_items(), &(&1.name == "onion"))
+    end
+
+    test "plan-generated items cannot be removed from the master toggle", %{
+      user: user,
+      plan: plan
+    } do
+      recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+      planned_slot(plan, recipe, user)
+
+      {:ok, approved} = Planner.approve(plan, user)
+      {:ok, _stats} = ShoppingList.sync_for_plan(approved)
+
+      onion = Enum.find(ShoppingList.list_master_items(), &(&1.name == "onion"))
+
+      assert {:error, :plan_generated_item} = ShoppingList.toggle_master_item(onion.id, user)
+      assert Enum.any?(ShoppingList.list_items(), &(&1.name == "onion"))
     end
   end
 

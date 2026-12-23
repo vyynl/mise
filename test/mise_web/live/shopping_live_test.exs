@@ -151,6 +151,38 @@ defmodule MiseWeb.ShoppingLiveTest do
     assert ShoppingList.get_item(item.id).checked
   end
 
+  test "the Master tab lists items and toggles them on the list with default quantities", %{
+    conn: conn
+  } do
+    seed_ingredients()
+    user = user_fixture()
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/shopping")
+
+    html = render_click(view, "filter", %{"filter" => "master"})
+    assert html =~ "Master list"
+    assert html =~ "onion"
+
+    onion = Enum.find(ShoppingList.list_master_items(), &(&1.name == "onion"))
+
+    render_change(view, "set_master_default", %{
+      "master" => %{"id" => to_string(onion.id), "quantity" => "2", "unit" => "each"}
+    })
+
+    assert Decimal.equal?(ShoppingList.get_master_item(onion.id).default_quantity, Decimal.new(2))
+
+    html = render_click(view, "toggle_master", %{"id" => to_string(onion.id)})
+    assert html =~ "Added to the list."
+
+    assert [item] = ShoppingList.list_items()
+    assert item.name == "onion"
+    assert item.source == :rolling
+    assert item.unit == "each"
+    assert Decimal.equal?(item.quantity, Decimal.new(2))
+
+    render_click(view, "toggle_master", %{"id" => to_string(onion.id)})
+    assert ShoppingList.list_items() == []
+  end
+
   test "replays an outbox batch in order, broadcasts, and reloads the list", %{conn: conn} do
     user = user_fixture()
     {:ok, view, _html} = live(log_in(conn, user), ~p"/shopping")
