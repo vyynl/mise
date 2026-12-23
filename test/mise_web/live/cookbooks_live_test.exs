@@ -230,6 +230,40 @@ defmodule MiseWeb.CookbooksLiveTest do
 
     refute "public" in card_badges
     assert has_element?(view, ~s(a[href="#cookbook-chapter-view-#{intro.id}"]))
+    assert has_element?(view, ~s(a[href="#cookbook-recipe-#{recipe.id}"]))
+    assert has_element?(view, ~s(#cookbook-recipe-#{recipe.id}))
+  end
+
+  test "chapter add-recipe button opens a drawer preset to that chapter", %{conn: conn} do
+    user = user_fixture()
+    {:ok, book} = Cookbooks.create_cookbook(%{title: "Drawer Book"}, user)
+    {:ok, chapter} = Cookbooks.create_chapter(book, %{title: "Weeknights"})
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Drawer Pasta"}, user)
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/cookbooks/drawer-book/edit")
+
+    assert has_element?(view, ~s(button[aria-label="Add recipe to Weeknights"]))
+
+    render_click(view, "open_chapter_add", %{"chapter_id" => to_string(chapter.id)})
+
+    assert has_element?(view, "#chapter-add-recipe-select")
+    assert has_element?(view, "#chapter-add-recipe-form")
+
+    assert has_element?(
+             view,
+             ~s(#chapter-add-recipe-chapter option[value="#{chapter.id}"][selected])
+           )
+
+    view
+    |> form("#chapter-add-recipe-form", %{
+      "recipe_id" => to_string(recipe.id),
+      "chapter_id" => to_string(chapter.id)
+    })
+    |> render_submit()
+
+    contents = Cookbooks.contents(Cookbooks.get_cookbook(book.id))
+
+    assert Enum.find(contents.chapters, &(&1.chapter.id == chapter.id)).recipes
+           |> Enum.map(& &1.id) == [recipe.id]
   end
 
   test "creates a cookbook with an uploaded cover image", %{conn: conn} do

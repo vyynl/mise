@@ -32,6 +32,8 @@ defmodule MiseWeb.CookbookLive do
        "public" => "false"
      })
      |> assign(:chapter_forms, %{})
+     |> assign(:chapter_add_id, nil)
+     |> assign(:chapter_add_nonce, 0)
      |> assign(:view, "grid")
      |> allow_upload(:image, MiseWeb.Uploads.image_options())}
   end
@@ -165,6 +167,27 @@ defmodule MiseWeb.CookbookLive do
     end)
   end
 
+  def handle_event("open_chapter_add", %{"chapter_id" => id}, socket) do
+    authorize_event(socket, fn socket ->
+      case fetch_chapter(socket, id) do
+        {:ok, chapter} ->
+          {:noreply,
+           socket
+           |> assign(:chapter_add_id, chapter.id)
+           |> assign(:chapter_add_nonce, socket.assigns.chapter_add_nonce + 1)}
+
+        {:error, _reason} ->
+          {:noreply, put_flash(socket, :error, "That chapter no longer exists.")}
+      end
+    end)
+  end
+
+  def handle_event("close_chapter_add", _params, socket) do
+    authorize_event(socket, fn socket ->
+      {:noreply, assign(socket, :chapter_add_id, nil)}
+    end)
+  end
+
   def handle_event("delete_chapter", %{"id" => id}, socket) do
     authorize_event(socket, &delete_chapter(&1, id))
   end
@@ -187,7 +210,11 @@ defmodule MiseWeb.CookbookLive do
 
       case Cookbooks.add_recipe(socket.assigns.cookbook, parse_id(recipe_id), chapter) do
         {:ok, _membership} ->
-          {:noreply, socket |> reload() |> put_flash(:info, "Recipe added to cookbook.")}
+          {:noreply,
+           socket
+           |> assign(:chapter_add_id, nil)
+           |> reload()
+           |> put_flash(:info, "Recipe added to cookbook.")}
 
         {:error, _reason} ->
           {:noreply, put_flash(socket, :error, "Could not add that recipe.")}
@@ -533,6 +560,19 @@ defmodule MiseWeb.CookbookLive do
                   <span class="font-medium">{entry.chapter.title}</span>
                   <span :if={entry.recipes == []} class="text-xs muted">text</span>
                 </a>
+                <ul
+                  :if={entry.recipes != []}
+                  class="ml-7 space-y-0.5 border-l border-base-200 pl-3 text-xs"
+                >
+                  <li :for={recipe <- entry.recipes}>
+                    <a
+                      href={"#cookbook-recipe-#{recipe.id}"}
+                      class="inline-flex max-w-full rounded-field px-2 py-1 text-base-content/70 hover:bg-base-200 hover:text-base-content"
+                    >
+                      <span class="truncate">{recipe.title}</span>
+                    </a>
+                  </li>
+                </ul>
               </li>
               <li :if={@contents.unassigned != []}>
                 <a
@@ -542,6 +582,16 @@ defmodule MiseWeb.CookbookLive do
                   <span class="w-5 text-right text-xs tabular-nums muted">•</span>
                   <span class="font-medium">Recipes</span>
                 </a>
+                <ul class="ml-7 space-y-0.5 border-l border-base-200 pl-3 text-xs">
+                  <li :for={recipe <- @contents.unassigned}>
+                    <a
+                      href={"#cookbook-recipe-#{recipe.id}"}
+                      class="inline-flex max-w-full rounded-field px-2 py-1 text-base-content/70 hover:bg-base-200 hover:text-base-content"
+                    >
+                      <span class="truncate">{recipe.title}</span>
+                    </a>
+                  </li>
+                </ul>
               </li>
             </ol>
           </div>
@@ -636,6 +686,7 @@ defmodule MiseWeb.CookbookLive do
     >
       <.recipe_card
         :for={recipe <- @recipes}
+        id={"cookbook-recipe-#{recipe.id}"}
         recipe={recipe}
         layout={@view}
         mode={if @signed_in?, do: :app, else: :public}
@@ -746,50 +797,13 @@ defmodule MiseWeb.CookbookLive do
             <:actions>
               <.badge tone={:muted}>{length(@available_recipes)} available</.badge>
             </:actions>
-            <form id="add-recipe-form" phx-submit="add_recipe" class="space-y-3">
-              <.field for="add-recipe-select" label="Recipe">
-                <select
-                  id="add-recipe-select"
-                  name="recipe_id"
-                  required
-                  class="select select-bordered select-sm w-full"
-                >
-                  <option value="">Choose a recipe…</option>
-                  <option :for={recipe <- @available_recipes} value={recipe.id}>
-                    {recipe.title}
-                  </option>
-                </select>
-              </.field>
-              <.field for="add-recipe-chapter" label="Chapter">
-                <select
-                  id="add-recipe-chapter"
-                  name="chapter_id"
-                  class="select select-bordered select-sm w-full"
-                >
-                  <option value="">Unassigned</option>
-                  <option :for={entry <- @contents.chapters} value={entry.chapter.id}>
-                    {entry.chapter.title}
-                  </option>
-                </select>
-              </.field>
-              <div class="form-actions">
-                <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Adding…">
-                  <.icon name="hero-plus" class="size-4" /> Add to cookbook
-                </button>
-              </div>
-              <div class="flex flex-wrap items-center gap-2 border-t border-base-200 pt-3">
-                <span class="text-xs muted">Need a new recipe?</span>
-                <.link navigate={~p"/recipes/new"} class="btn btn-outline btn-sm">
-                  <.icon name="hero-plus" class="size-4" /> New recipe
-                </.link>
-                <.link navigate={~p"/recipes/import"} class="btn btn-ghost btn-sm">
-                  <.icon name="hero-arrow-down-tray" class="size-4" /> Import recipe
-                </.link>
-              </div>
-              <p :if={@available_recipes == []} class="text-xs muted">
-                Every recipe is already in this cookbook.
-              </p>
-            </form>
+            <.add_recipe_form
+              id="add-recipe-form"
+              recipe_select_id="add-recipe-select"
+              chapter_select_id="add-recipe-chapter"
+              available_recipes={@available_recipes}
+              chapters={@contents.chapters}
+            />
           </.section_card>
         </div>
 
@@ -820,17 +834,31 @@ defmodule MiseWeb.CookbookLive do
             >
               <div class="flex items-center justify-between gap-2 border-b border-base-200 pb-2">
                 <p class="eyebrow">Chapter {index + 1}</p>
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-xs text-error"
-                  phx-click="delete_chapter"
-                  phx-value-id={entry.chapter.id}
-                  data-confirm={"Delete chapter #{entry.chapter.title}? Its recipes stay in the cookbook."}
-                  aria-label={"Delete chapter #{entry.chapter.title}"}
-                  title="Delete chapter"
-                >
-                  <.icon name="hero-trash" class="size-3.5" /> Remove
-                </button>
+                <div class="flex items-center gap-1">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-xs"
+                    phx-click={
+                      JS.push("open_chapter_add", value: %{chapter_id: entry.chapter.id})
+                      |> open_drawer("chapter-add-recipe")
+                    }
+                    aria-label={"Add recipe to #{entry.chapter.title}"}
+                    title="Add recipe to this chapter"
+                  >
+                    <.icon name="hero-plus" class="size-3.5" /> Add recipe
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-xs text-error"
+                    phx-click="delete_chapter"
+                    phx-value-id={entry.chapter.id}
+                    data-confirm={"Delete chapter #{entry.chapter.title}? Its recipes stay in the cookbook."}
+                    aria-label={"Delete chapter #{entry.chapter.title}"}
+                    title="Delete chapter"
+                  >
+                    <.icon name="hero-trash" class="size-3.5" /> Remove
+                  </button>
+                </div>
               </div>
               <div class="flex items-start gap-2">
                 <span
@@ -954,9 +982,123 @@ defmodule MiseWeb.CookbookLive do
             Save changes
           </button>
         </div>
+
+        <.drawer id="chapter-add-recipe" title="Add a recipe">
+          <div
+            :if={@chapter_add_id}
+            id={"chapter-add-recipe-open-#{@chapter_add_nonce}"}
+            phx-mounted={open_drawer("chapter-add-recipe")}
+          >
+          </div>
+          <p
+            :if={@chapter_add_id}
+            class="mb-3 text-sm muted"
+          >
+            Adding to
+            <span class="font-medium text-base-content">
+              {chapter_add_title(@contents, @chapter_add_id)}
+            </span>
+          </p>
+          <p class="mb-3 text-sm muted">
+            Pick a recipe and optionally a chapter. Recipes can belong to several cookbooks.
+          </p>
+          <.add_recipe_form
+            id="chapter-add-recipe-form"
+            recipe_select_id="chapter-add-recipe-select"
+            chapter_select_id="chapter-add-recipe-chapter"
+            available_recipes={@available_recipes}
+            chapters={@contents.chapters}
+            selected_chapter_id={@chapter_add_id}
+            close_drawer_id="chapter-add-recipe"
+          />
+          <:footer>
+            <div class="flex justify-end gap-2">
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                phx-click={JS.push("close_chapter_add") |> close_drawer("chapter-add-recipe")}
+              >
+                Cancel
+              </button>
+            </div>
+          </:footer>
+        </.drawer>
       </div>
     </Layouts.app>
     """
+  end
+
+  attr :id, :string, required: true
+  attr :recipe_select_id, :string, required: true
+  attr :chapter_select_id, :string, required: true
+  attr :available_recipes, :list, required: true
+  attr :chapters, :list, required: true
+  attr :selected_chapter_id, :any, default: nil
+  attr :close_drawer_id, :string, default: nil
+
+  defp add_recipe_form(assigns) do
+    ~H"""
+    <form id={@id} phx-submit="add_recipe" class="space-y-3">
+      <.field for={@recipe_select_id} label="Recipe">
+        <select
+          id={@recipe_select_id}
+          name="recipe_id"
+          required
+          class="select select-bordered select-sm w-full"
+        >
+          <option value="">Choose a recipe…</option>
+          <option :for={recipe <- @available_recipes} value={recipe.id}>
+            {recipe.title}
+          </option>
+        </select>
+      </.field>
+      <.field for={@chapter_select_id} label="Chapter">
+        <select
+          id={@chapter_select_id}
+          name="chapter_id"
+          class="select select-bordered select-sm w-full"
+        >
+          <option value="">Unassigned</option>
+          <option
+            :for={entry <- @chapters}
+            value={entry.chapter.id}
+            selected={@selected_chapter_id == entry.chapter.id}
+          >
+            {entry.chapter.title}
+          </option>
+        </select>
+      </.field>
+      <div class="form-actions">
+        <button
+          type="submit"
+          class="btn btn-primary btn-sm"
+          phx-disable-with="Adding…"
+          phx-click={@close_drawer_id && close_drawer(@close_drawer_id)}
+        >
+          <.icon name="hero-plus" class="size-4" /> Add to cookbook
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 border-t border-base-200 pt-3">
+        <span class="text-xs muted">Need a new recipe?</span>
+        <.link navigate={~p"/recipes/new"} class="btn btn-outline btn-sm">
+          <.icon name="hero-plus" class="size-4" /> New recipe
+        </.link>
+        <.link navigate={~p"/recipes/import"} class="btn btn-ghost btn-sm">
+          <.icon name="hero-arrow-down-tray" class="size-4" /> Import recipe
+        </.link>
+      </div>
+      <p :if={@available_recipes == []} class="text-xs muted">
+        Every recipe is already in this cookbook.
+      </p>
+    </form>
+    """
+  end
+
+  defp chapter_add_title(contents, chapter_id) do
+    case Enum.find(contents.chapters, &(&1.chapter.id == chapter_id)) do
+      %{chapter: chapter} -> chapter.title
+      nil -> "chapter"
+    end
   end
 
   attr :recipes, :list, required: true

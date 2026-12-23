@@ -80,6 +80,7 @@ defmodule MiseWeb.RecipeComponents do
   attr :meta_cuisine, :boolean, default: true
   attr :heading_level, :integer, default: 2
   attr :show_public_badge, :boolean, default: true
+  attr :id, :string, default: nil
 
   def recipe_card(assigns) do
     assigns =
@@ -90,7 +91,10 @@ defmodule MiseWeb.RecipeComponents do
 
     ~H"""
     <%= if @layout == "list" do %>
-      <article class="recipe-card group relative flex flex-wrap items-center gap-3 rounded-field px-2 py-3">
+      <article
+        id={@id}
+        class="recipe-card group relative flex scroll-mt-24 flex-wrap items-center gap-3 rounded-field px-2 py-3"
+      >
         <.card_link
           mode={@mode}
           path={@open_path}
@@ -143,7 +147,7 @@ defmodule MiseWeb.RecipeComponents do
           </div>
         </div>
 
-        <div :if={@recipe.public and @mode == :app} class="relative z-20 flex items-center gap-1">
+        <div :if={@mode == :app} class="relative z-20 flex items-center gap-1">
           <a
             href={@external_path}
             target="_blank"
@@ -157,7 +161,10 @@ defmodule MiseWeb.RecipeComponents do
         </div>
       </article>
     <% else %>
-      <article class="recipe-card group relative flex h-full flex-col overflow-hidden rounded-box border border-base-300 bg-base-100 transition hover:border-primary/50">
+      <article
+        id={@id}
+        class="recipe-card group relative flex h-full scroll-mt-24 flex-col overflow-hidden rounded-box border border-base-300 bg-base-100 transition hover:border-primary/50"
+      >
         <.card_link
           mode={@mode}
           path={@open_path}
@@ -211,7 +218,7 @@ defmodule MiseWeb.RecipeComponents do
         </div>
 
         <a
-          :if={@recipe.public and @mode == :app}
+          :if={@mode == :app}
           href={@external_path}
           target="_blank"
           rel="noopener"

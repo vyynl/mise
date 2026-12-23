@@ -158,6 +158,7 @@ defmodule MiseWeb.RecipesLiveTest do
     assert has_element?(view, ~s(a[aria-label="Open #{lunch.title}"]))
     refute has_element?(view, ~s(a.btn[href="/recipes/#{lunch.id}"]))
     assert has_element?(view, ~s(a[href="/r/#{lunch.slug}"][target="_blank"]))
+    assert has_element?(view, ~s(a[href="/r/#{dessert.slug}"][target="_blank"]))
 
     view
     |> element(~s(button[phx-click="filter_meal"][phx-value-meal="lunch"]))

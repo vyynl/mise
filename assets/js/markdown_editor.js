@@ -518,11 +518,8 @@ export const MarkdownEditor = {
     const block = event.target.closest("[data-md-block]")
     if (!block) {
       if (this.active) return
-      if (this.blocks.length === 0) {
-        this.blocks = [""]
-        this.render()
-        this.startEditing(0)
-      }
+      event.preventDefault()
+      this.startEditingInBlankArea(event.clientY)
       return
     }
 
@@ -531,8 +528,41 @@ export const MarkdownEditor = {
     if (this.active && this.active.index === index) return
     if (isTableBlock(this.blocks[index] || "")) return
 
+    event.preventDefault()
     if (this.active) this.endActive(false)
     this.startEditing(index)
+  },
+
+  startEditingInBlankArea(clientY) {
+    if (this.blocks.length === 0) {
+      this.blocks = [""]
+      this.render()
+      this.startEditing(0, 0)
+      return
+    }
+
+    const blocks = [...this.surface.querySelectorAll("[data-md-block]")]
+    let nearestIndex = 0
+    let nearestDistance = Number.POSITIVE_INFINITY
+
+    blocks.forEach((block) => {
+      const rect = block.getBoundingClientRect()
+      const distance =
+        clientY < rect.top ? rect.top - clientY : clientY > rect.bottom ? clientY - rect.bottom : 0
+      const index = Number(block.dataset.mdBlock)
+      if (distance < nearestDistance) {
+        nearestDistance = distance
+        nearestIndex = index
+      }
+    })
+
+    if (isTableBlock(this.blocks[nearestIndex] || "")) {
+      this.blocks.splice(nearestIndex + 1, 0, "")
+      this.render()
+      this.startEditing(nearestIndex + 1, 0)
+    } else {
+      this.startEditing(nearestIndex)
+    }
   },
 
   handleSurfaceInput(event) {
@@ -598,7 +628,7 @@ export const MarkdownEditor = {
     this.sync(false)
   },
 
-  startEditing(index) {
+  startEditing(index, cursorPosition) {
     const block = this.surface.querySelector(`[data-md-block="${index}"]`)
     if (!block) return
 
@@ -613,7 +643,9 @@ export const MarkdownEditor = {
     this.active = { index, textarea: input }
     this.resizeInput(input)
     input.focus()
-    input.setSelectionRange(raw.length, raw.length)
+    const position =
+      typeof cursorPosition === "number" ? Math.max(0, Math.min(raw.length, cursorPosition)) : raw.length
+    input.setSelectionRange(position, position)
 
     input.addEventListener("input", () => {
       this.blocks[index] = input.value
@@ -634,12 +666,12 @@ export const MarkdownEditor = {
     if (!this.active) return
     const { index, textarea } = this.active
     this.active = null
-    const value = textarea.value
+    const parts = splitBlocks(textarea.value)
 
-    if (value.trim() === "") {
+    if (parts.length === 0) {
       this.blocks.splice(index, 1)
     } else {
-      this.blocks[index] = value
+      this.blocks.splice(index, 1, ...parts)
     }
 
     this.render()

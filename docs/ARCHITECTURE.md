@@ -178,9 +178,9 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   and stray control characters normalize on import and save.
 - **Cookbooks.** Recipes can belong to several public or private cookbooks.
   Cookbooks have an optional cover image (URL or uploaded image), a Markdown
-  introduction, and a table of contents that jumps to each chapter; chapters
-  have optional Markdown notes and may be text-only (for example an
-  introduction chapter with no recipes). The whole book renders top to bottom
+  introduction, and a table of contents that nests each chapter's recipes and
+  jumps to both; chapters have optional Markdown notes and may be text-only
+  (for example an introduction chapter with no recipes). The whole book renders top to bottom
   and recipe grids default to grid view. Publishing a cookbook cascades
   `public: true` to its member recipes through `Recipes.InternalApi`; per-recipe
   public/private badges are hidden inside the cookbook interface. Recipes
