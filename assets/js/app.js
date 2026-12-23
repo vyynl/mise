@@ -322,8 +322,6 @@ window.addEventListener("phx:close-menus", () => {
 
 // Native <dialog> drawers: JS.show does not call showModal, so bridge the
 // open/close commands explicitly. The browser keeps the focus trap and Escape.
-const openDialogs = new Set()
-
 const closeDialog = (dialog) => {
   if (dialog.open) {
     dialog.close()
@@ -339,8 +337,6 @@ const watchDialog = (dialog) => {
   if (dialog._dialogBindings) return
 
   dialog._dialogBindings = true
-  dialog.addEventListener("cancel", () => openDialogs.delete(dialog.id))
-  dialog.addEventListener("close", () => openDialogs.delete(dialog.id))
 
   // LiveView patches leave `open` alone via JS.ignore_attributes/1, so a
   // native close (backdrop click or Escape) is final. Treat any click outside
@@ -352,7 +348,6 @@ const watchDialog = (dialog) => {
     if (box && box.contains(event.target)) return
 
     event.preventDefault()
-    openDialogs.delete(dialog.id)
     closeDialog(dialog)
   })
 }
@@ -361,7 +356,6 @@ window.addEventListener("phx:open-dialog", (event) => {
   const dialog = document.getElementById(event.detail.id)
   if (!dialog) return
 
-  openDialogs.add(dialog.id)
   watchDialog(dialog)
   if (!dialog.open) dialog.showModal()
 })
@@ -370,25 +364,18 @@ window.addEventListener("phx:close-dialog", (event) => {
   const dialog = document.getElementById(event.detail.id)
   if (!dialog) return
 
-  openDialogs.delete(dialog.id)
   closeDialog(dialog)
 })
 
 // A navigation starts with a clean dialog state; an editor left open on the
 // previous recipe must not reopen on the next one.
 window.addEventListener("phx:page-loading-start", () => {
-  document.querySelectorAll("dialog").forEach((dialog) => {
-    openDialogs.delete(dialog.id)
-    closeDialog(dialog)
-  })
+  document.querySelectorAll("dialog").forEach((dialog) => closeDialog(dialog))
 })
 
 // Close an open slot-editor dialog only after the server confirmed the save.
 window.addEventListener("phx:slot-saved", () => {
-  document.querySelectorAll("dialog").forEach((dialog) => {
-    openDialogs.delete(dialog.id)
-    closeDialog(dialog)
-  })
+  document.querySelectorAll("dialog").forEach((dialog) => closeDialog(dialog))
 })
 
 // Flash countdowns: auto-dismiss after the bar drains, pause while hovered or

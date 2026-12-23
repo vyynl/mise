@@ -128,7 +128,9 @@ because of an approved plan refuse the uncheck (`:plan_generated_item`) because
 plan reconciliation owns them. The **Master List** view edits default
 quantity/unit inline, shares the per-member drag-reordered category order, and
 lets non-plan rows drag to another category; like a shopping-row move, that
-updates the linked Pantry ingredient and matching active shopping rows.
+updates the linked Pantry ingredient and matching non-plan shopping rows.
+Plan-only master rows refuse the move (`:plan_generated_item`), and matching
+plan-generated rows stay on the plan category until reconciliation updates them.
 
 ## Consequences
 

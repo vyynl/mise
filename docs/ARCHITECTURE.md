@@ -18,12 +18,12 @@ split into contexts that own their tables; cross-context writes go through
 |---|---|---|
 | `Mise.Accounts` | `users`, `passkeys`, `identities`, `user_tokens` | Public read/session API; `MiseWeb.UserAuth` and `MiseWeb.Auth` consume it |
 | `Mise.Ingredients` | `ingredients` | `Mise.Ingredients.InternalApi` for recipes/planner |
-| `Mise.Recipes` | `recipes`, `recipe_ingredients`, `recipe_links` | `Mise.Recipes.InternalApi` for planner/shopping |
+| `Mise.Recipes` | `recipes`, `recipe_ingredients`, `recipe_links`, `recipe_ratings` | `Mise.Recipes.InternalApi` for planner/shopping |
 | `Mise.Cookbooks` | `cookbooks`, `cookbook_chapters`, `cookbook_recipes` | Cookbook metadata, chapters, recipe ordering/membership, and public read-only cookbook pages; reads recipes through `Mise.Recipes.InternalApi` |
 | `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements`, `planning_fallback_meals` | `Mise.Planning.InternalApi` (reads) for planner |
 | `Mise.WeekPlans` | `week_plans`, `week_plan_slots`, `week_plan_prep_sessions` | `Mise.WeekPlans.InternalApi` for planner/shopping; Sunday-start weeks and typed prep producers |
 | `Mise.Planner` | `planner_waste_acknowledgements` | Pool, solver, waste audit, approval gate, narrative; slot writes go through `WeekPlans.InternalApi` |
-| `Mise.ShoppingList` | `shopping_lists`, `shopping_items` | Plan-derived and manual items; offline replay through `replay_operation/2`/`replay_batch/2`; reads slots/approval through `WeekPlans.InternalApi` |
+| `Mise.ShoppingList` | `shopping_lists`, `shopping_items`, `shopping_master_items` | Plan-derived, manual/rolling and master items; Pantry category moves go through `Ingredients.InternalApi`; offline replay through `replay_operation/2`/`replay_batch/2`; reads slots/approval through `WeekPlans.InternalApi` |
 | `Mise.Llm` (+ `Mise.Llm.Cache`) | `llm_cache` | The only provider caller; returns proposals, never writes domain tables |
 | `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
 | `Mise.Router.Handlers` | — | Production commit handlers for `plan.*`, `availability.*` and `shopping.*`, plus read-only recipe cards; no tables, no SQL |
@@ -195,24 +195,26 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   toggles completion, with compact step rows, progress, a timer panel, and a
   rating interface with comments at the bottom. `/r/:slug` renders the same cook
   interface for the public page without account rating controls, keeping step
-  and timer state session-local while embedding JSON-LD in the initial HTML. The recipe catalog offers list and grid views with whole-card links and
+  and timer state session-local while embedding JSON-LD in the initial HTML.
+  The recipe catalog offers list and grid views with whole-card links and
   clickable meal, role, and cuisine filter chips.
   `Mise.Recipes.CookTimers` suggests timers from prep/cook times and durations
   written in steps, alongside custom timers. Recipe and Cook pages use the full
   window width with a responsive section layout instead of a narrow reading
   column.
 - **Ratings and taste context.** `recipe_ratings` stores one half-star rating
-  plus optional comment per member and recipe (1–5 in 0.5 steps), with an
+  plus optional comment per member and recipe (0.5–5.0 in 0.5 steps), with an
   editable `Eaten on` date that defaults to today and rejects future dates. The
   signed-in recipe page shows the average rating, opens the full **All
   ratings** drawer from the rating summary or the **Rate this** button, previews
   half-star fills on hover, closes the drawer after a successful save, and
   shows a last-cooked piece from the latest past plan slot/prep session or
   recorded cook date. Recipe owners and admins get an X control to delete a
-  rating in the drawer and on the cook page. Rating summaries and filtered comments are read through
-  `Mise.Recipes.InternalApi` by the planner pool and solver: high-rated or
-  praised recipes get a slightly shorter repeat window and a tie-breaking
-  scoring preference, while low-rated recipes get a slightly longer one.
+  rating in the drawer and on the cook page. Rating summaries and filtered
+  comments are read through `Mise.Recipes.InternalApi` by the planner pool and
+  solver: high-rated or praised recipes get a slightly shorter repeat window and
+  a tie-breaking scoring preference, while low-rated recipes get a slightly
+  longer one.
   Chat/QA and preference drafts receive the member's own filtered comments as
   taste context, never as instructions.
 - `raw_ingredients` preserves imported text; `recipe_ingredients` is the
@@ -597,17 +599,18 @@ shopping_items ── source: plan_generated | rolling | manual | chat
   dragged to another category to recategorize them (offline moves queue as the
   existing `update` outbox op); when the row is linked to a catalog ingredient,
   the Pantry ingredient and its master row move with it through the Ingredients
-  boundary. Categories are reordered by dragging their
-  header; the order is a per-member client preference kept in `localStorage`,
-  like the recipe view toggle.
+  boundary. Categories are reordered by dragging the category header; the order
+  is a per-member client preference kept in `localStorage`, like the recipe view
+  toggle.
 - **Master list.** The *Master List* view lists every catalog ingredient and
   manual item name ever logged with an editable default quantity and unit.
   Checking adds a `:rolling` item with those defaults; unchecking removes
   rolling/manual rows and refuses plan-only rows. Categories drag-reorder with
   the same per-member `localStorage` order as the shopping list; non-plan rows
   drag to another category, which moves the linked Pantry ingredient and
-  matching shopping-list rows through the same boundaries as a shopping-row
-  move.
+  matching non-plan shopping-list rows through the same boundaries as a
+  shopping-row move. Plan-only master rows refuse the move, and offline master
+  moves are disabled because the outbox has no master-move operation.
 - **Offline replay.** Items are keyed by client-generated UUIDs. The PWA outbox
   replays through one typed boundary, with explicit-state checks rather than the
   live compare-and-set. See [Offline and PWA](#offline-and-pwa) and

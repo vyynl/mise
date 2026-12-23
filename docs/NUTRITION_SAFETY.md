@@ -30,6 +30,7 @@ claim is enforced and how it is tested.
 | Structured reads | Stored statement text is filtered on every read, not only on compose | `Planning.renderable_statement/2` |
 | Prompt inputs | Model prompts read `Planning.InternalApi.current_statement_text/1`, never the raw statement struct | `Planning.InternalApi` |
 | UI | Goal/metrics blocks are absent; goal fields are ignored server-side; values are not placed in assigns | `PlanningLive` and the planning templates |
+| Home dashboard | The nutrition overview and macro progress bars exist only when `Dashboard.summary/2` returns a block for an opted-in owner; hidden users get no values or bars | `Dashboard` + `HomeLive` |
 | Live updates | A flag change broadcasts on `planning:user:<id>` so idle sockets drop goal content | `Planning` + `PlanningLive` |
 | Planner page | The candidate pool is never rendered; the week summary is rendered on demand with the fresh flag, and a flag broadcast clears it | `PlanLive` + `Planner.Narrative` |
 | Assumed meals | Fallback macros are planner input only. The settings section and dashboard overview render only when `show_nutrition` is true; shared plan, shopping, chat and public views never receive them | `PlanningLive`, `Dashboard`, `Planner.AssumedIntake` |
@@ -145,6 +146,10 @@ print “weight unknown”.
 `test/mise_web/live/plan_live_test.exs` adds the rendered planner page: a hidden
 viewer's summary never shows a calories sentence, an opted-in viewer sees it,
 and flipping the flag while the page is open clears the rendered summary.
+
+`test/mise_web/live/home_live_test.exs` guards the dashboard overview: hidden
+users see no nutrition values or progress bars, opted-in users see macro bars
+with accessible target ratios, and an opt-out broadcast clears the block.
 
 `test/mise_web/live/chat_live_test.exs` adds the chat surface: a hidden-nutrition
 partner's Q&A answer is rewritten to drop the nutrition sentence, an opted-in
