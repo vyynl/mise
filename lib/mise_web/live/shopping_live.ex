@@ -17,9 +17,11 @@ defmodule MiseWeb.ShoppingLive do
   assigns so it can be grouped, filtered and optimistically updated as one
   snapshot. Move to a stream if a deployment can hold a few hundred items.
 
-  Plan-generated rows are check-only: the category override and delete controls
-  are hidden for them because reconciliation would revert or re-create the row.
-  Remove them by unapproving or editing the week plan.
+  Plan-generated rows are check-only per row: the category override and delete
+  controls are hidden for them because reconciliation would revert or re-create
+  the row. **Clear bought** removes checked rows from the active list, including
+  checked plan rows; editing or unapproving the week plan removes unchecked plan
+  rows.
 
   ## Offline replay
 
@@ -57,7 +59,7 @@ defmodule MiseWeb.ShoppingLive do
       |> assign(:items, [])
       |> assign(:groups, [])
       |> assign(:master_groups, [])
-      |> assign(:counts, %{to_buy: 0, bought: 0, master: 0})
+      |> assign(:bought_count, 0)
       |> assign(:form, empty_form())
       |> assign(:form_errors, [])
 
@@ -204,7 +206,7 @@ defmodule MiseWeb.ShoppingLive do
               </button>
             </div>
             <button
-              :if={@filter == :list and @counts.bought > 0}
+              :if={@filter == :list and @bought_count > 0}
               type="button"
               phx-click="clear_bought"
               data-offline-requires-network
@@ -459,13 +461,6 @@ defmodule MiseWeb.ShoppingLive do
             </.empty_state>
           </div>
 
-          <p
-            :if={@items != [] and not Enum.any?(@groups, fn {_category, items} -> items != [] end)}
-            class="rounded-field bg-base-200 p-3 text-sm muted"
-          >
-            Nothing in this view. Try “All”.
-          </p>
-
           <div
             :if={@items != [] and Enum.any?(@groups, fn {_category, items} -> items != [] end)}
             id="shopping-categories"
@@ -620,15 +615,12 @@ defmodule MiseWeb.ShoppingLive do
     items = socket.assigns.items
     filter = socket.assigns.filter
     master_entries = ShoppingList.list_master_entries()
+    grouped_items = if filter == :list, do: items, else: []
 
     socket
-    |> assign(:groups, ShoppingList.grouped_by_category(filter_items(items, filter)))
+    |> assign(:groups, ShoppingList.grouped_by_category(grouped_items))
     |> assign(:master_groups, group_master_entries(master_entries))
-    |> assign(:counts, %{
-      to_buy: Enum.count(items, &(not &1.checked)),
-      bought: Enum.count(items, & &1.checked),
-      master: length(master_entries)
-    })
+    |> assign(:bought_count, Enum.count(items, & &1.checked))
   end
 
   defp group_master_entries(entries) do
@@ -648,9 +640,6 @@ defmodule MiseWeb.ShoppingLive do
   defp assign_items(socket, items) do
     socket |> assign(:items, items) |> reload_items()
   end
-
-  defp filter_items(items, :list), do: items
-  defp filter_items(_items, :master), do: []
 
   # ---------------------------------------------------------------------------
   # Writes
@@ -758,6 +747,14 @@ defmodule MiseWeb.ShoppingLive do
       case ShoppingList.move_master_item(parse_id(item_id), category, user) do
         {:ok, _master} ->
           {:noreply, load(socket)}
+
+        {:error, :plan_generated_item} ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Plan items follow the approved plan category. Edit or unapprove the plan to change it."
+           )}
 
         {:error, :not_found} ->
           {:noreply, socket |> load() |> put_flash(:error, "That master item no longer exists.")}

@@ -438,8 +438,10 @@ defmodule Mise.ShoppingList do
   Moves a master item to another category.
 
   Linked catalog ingredients move with it through the Ingredients boundary and
-  matching rows on the active shopping list follow the new category so both
-  views stay in sync.
+  matching non-plan rows on the active shopping list follow the new category so
+  both views stay in sync. A master item whose active rows are all
+  plan-generated refuses the move with `{:error, :plan_generated_item}`; plan
+  rows stay on their plan category until reconciliation updates them.
   """
   def move_master_item(id, category, %User{} = user) do
     with {:ok, user} <- authorize(user),
@@ -467,14 +469,29 @@ defmodule Mise.ShoppingList do
 
   defp move_master_transaction(%MasterItem{} = master, category) do
     Repo.transaction(fn ->
-      with {:ok, updated} <- update_master_category_row(master, category),
-           :ok <- update_master_ingredient_category(master, category) do
-        update_matching_item_categories(master, category)
-        updated
+      matching = active_matching_items(master)
+
+      if plan_only?(matching) do
+        Repo.rollback(:plan_generated_item)
       else
-        {:error, reason} -> Repo.rollback(reason)
+        persist_master_move(master, category, matching)
       end
     end)
+  end
+
+  defp plan_only?([_ | _] = matching),
+    do: Enum.all?(matching, &(&1.source == :plan_generated))
+
+  defp plan_only?(_matching), do: false
+
+  defp persist_master_move(master, category, matching) do
+    with {:ok, updated} <- update_master_category_row(master, category),
+         :ok <- update_master_ingredient_category(master, category) do
+      update_matching_item_categories(matching, category)
+      updated
+    else
+      {:error, reason} -> Repo.rollback(reason)
+    end
   end
 
   defp update_master_category_row(%MasterItem{} = master, category) do
@@ -493,28 +510,33 @@ defmodule Mise.ShoppingList do
     end
   end
 
-  defp update_matching_item_categories(%MasterItem{} = master, category) do
+  defp active_matching_items(%MasterItem{} = master) do
     case default_list() do
       nil ->
-        :ok
+        []
 
       list ->
-        ids =
-          Item
-          |> where([i], i.shopping_list_id == ^list.id)
-          |> Repo.all()
-          |> Enum.filter(&item_matches_master?(&1, master))
-          |> Enum.map(& &1.id)
-
-        if ids != [] do
-          Repo.update_all(
-            from(i in Item, where: i.id in ^ids),
-            set: [category: category, updated_at: now()]
-          )
-        end
-
-        :ok
+        Item
+        |> where([i], i.shopping_list_id == ^list.id)
+        |> Repo.all()
+        |> Enum.filter(&item_matches_master?(&1, master))
     end
+  end
+
+  defp update_matching_item_categories(items, category) do
+    ids =
+      items
+      |> Enum.reject(&(&1.source == :plan_generated))
+      |> Enum.map(& &1.id)
+
+    if ids != [] do
+      Repo.update_all(
+        from(i in Item, where: i.id in ^ids),
+        set: [category: category, updated_at: now()]
+      )
+    end
+
+    :ok
   end
 
   @doc """

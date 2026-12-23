@@ -510,6 +510,41 @@ defmodule Mise.ShoppingListTest do
       assert {:error, :plan_generated_item} = ShoppingList.toggle_master_item(onion.id, user)
       assert Enum.any?(ShoppingList.list_items(), &(&1.name == "onion"))
     end
+
+    test "plan-only master rows refuse category moves", %{user: user, plan: plan} do
+      recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+      planned_slot(plan, recipe, user)
+      {:ok, approved} = Planner.approve(plan, user)
+      {:ok, _stats} = ShoppingList.sync_for_plan(approved)
+      [plan_item] = ShoppingList.plan_items(approved)
+      master = Enum.find(ShoppingList.list_master_items(), &(&1.name == "onion"))
+
+      assert {:error, :plan_generated_item} =
+               ShoppingList.move_master_item(master.id, "cold", user)
+
+      assert ShoppingList.get_master_item(master.id).category == :produce
+      assert Mise.Ingredients.get_by_name("onion").category == :produce
+      assert ShoppingList.get_item(plan_item.id).category == :produce
+    end
+
+    test "moving a mixed master row leaves matching plan rows on their category", %{
+      user: user,
+      plan: plan
+    } do
+      recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+      planned_slot(plan, recipe, user)
+      {:ok, approved} = Planner.approve(plan, user)
+      {:ok, _stats} = ShoppingList.sync_for_plan(approved)
+      [plan_item] = ShoppingList.plan_items(approved)
+      {:ok, manual} = ShoppingList.add_item(%{name: "onion", category: "produce"}, user)
+      master = Enum.find(ShoppingList.list_master_items(), &(&1.name == "onion"))
+
+      assert {:ok, moved} = ShoppingList.move_master_item(master.id, "cold", user)
+      assert moved.category == :cold
+      assert Mise.Ingredients.get_by_name("onion").category == :cold
+      assert ShoppingList.get_item(manual.id).category == :cold
+      assert ShoppingList.get_item(plan_item.id).category == :produce
+    end
   end
 
   # ---------------------------------------------------------------------------

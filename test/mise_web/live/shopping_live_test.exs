@@ -113,6 +113,43 @@ defmodule MiseWeb.ShoppingLiveTest do
     assert ShoppingList.get_item(item.id).category == item.category
   end
 
+  test "dragging a plan-only master row refuses a category move", %{conn: conn} do
+    seed_ingredients()
+    user = user_fixture()
+    profile_fixture(user)
+    plan = week_plan_fixture()
+    recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+
+    slot_fixture(plan, user, %{
+      date: plan.week_start_date,
+      slot_type: :dinner,
+      source: :planned,
+      recipe_id: recipe.id,
+      cook_user_id: user.id,
+      batch_size: 1
+    })
+
+    {:ok, approved} = Planner.approve(plan, user)
+    {:ok, _stats} = ShoppingList.sync_for_plan(approved)
+    master = Enum.find(ShoppingList.list_master_items(), &(&1.name == "onion"))
+
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/shopping")
+    render_click(view, "filter", %{"filter" => "master"})
+
+    assert has_element?(view, "#master-item-#{master.id}[data-reorder-disabled='true']")
+    refute has_element?(view, "#master-item-#{master.id} [data-drag-handle]")
+
+    html =
+      render_click(view, "move_master_item_category", %{
+        "item_id" => to_string(master.id),
+        "category_id" => "cold"
+      })
+
+    assert html =~ "Plan items follow the approved plan category"
+    assert ShoppingList.get_master_item(master.id).category == :produce
+    assert Mise.Ingredients.get_by_name("onion").category == :produce
+  end
+
   test "rejects an empty name", %{conn: conn} do
     conn = log_in(conn, user_fixture())
     {:ok, view, _html} = live(conn, ~p"/shopping")
