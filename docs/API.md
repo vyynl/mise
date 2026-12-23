@@ -18,10 +18,17 @@ Unauthenticated probe for the container and orchestrator. It runs SQLite's
 otherwise. Responses are `Cache-Control: no-store`. The Docker image and the
 Portainer stack use this endpoint.
 
+## Public home and recipes: `GET /`, `GET /recipes`
+
+Unauthenticated visitors get a read-only public home with a recipe spotlight at
+`/` and a published-only recipe catalog at `/recipes`. Signed-in visitors get
+the household dashboard and full recipe catalog at the same paths. Public
+responses never include unpublished recipes or household data.
+
 ## Public recipe page: `GET /r/:slug`
 
 Returns HTML containing schema.org `Recipe` JSON-LD plus a human-readable page.
-Every recipe has a URL, whether or not it is listed in `/browse`.
+Every recipe has a URL, whether or not it is listed in the public catalog.
 
 **Access:** unauthenticated, GET only. Rate limited to 120 requests/minute per
 client by socket peer address. Forwarded headers are not trusted. Writes to this
@@ -194,12 +201,13 @@ against the database; every write also re-reads the live row.
 |---|---|
 | `recipe.discover` | Local search by default over titles, cuisines, and raw ingredient text. When the message says "online", "web" or "internet", it asks the model for up to three recipe URLs, validates them as public http(s) links, and links each to the import review. Read-only: nothing is fetched or saved from chat. |
 | `recipe.adapt` | Scales a recipe's ingredient amounts to a requested serving count. Read-only: returns a card and writes nothing. |
-| `recipe.import_url` | Validates the URL and returns a link into the import review. Nothing is fetched from chat. |
-| `recipe.import_photo` | Returns a link to the import page's photo section. The file is chosen and reviewed there. |
+| `recipe.import_url` | Validates the URL and returns a link into the import review. Nothing is fetched from chat; a multi-recipe page shows a chooser on the import page. |
+| `recipe.import_photo` | Returns a link to the import page's photo section. Up to five photos are chosen and reviewed there. |
 | `recipe.edit` | Renames or changes servings for one resolved recipe through `Recipes.update_recipe/2`. Ambiguous names clarify. |
 | `recipe.split` | Creates component recipes and `component_of` links in one transaction. |
 | `recipe.pair` | Adds a pairing, served-with, or substitute link to a recipe or catalog ingredient. |
 | `profile.prefs_capture` | Drafts a frozen-statement candidate from the message and current settings. Freezing needs the card's explicit approval. |
+| `profile.goals_set` | Sets the profile goal and opts into planner targets when the profile already has body metrics or all four manual targets. Otherwise clarifies and points at the planning page. Refused for hidden nutrition. |
 | `plan.propose` | Loads or starts the week, returns a `Planner.propose/2` preview. **Assigns no slots** (opening a new week creates the plan row and its slots). |
 | `plan.propose` (`apply: true`) | Applies the server-held proposal through `Planner.apply/3`. Only a rule-classified confirmation may set the flag; a model-classified turn clarifies. |
 | `plan.approve` | `Planner.approve/2` only; blocked plans clarify with the readiness/waste rows, then `ShoppingList.sync_for_plan/1`. |
@@ -211,9 +219,9 @@ against the database; every write also re-reads the live row.
 | `shopping.check` | Idempotent check through the `toggle_item/3` compare-and-set. |
 | `shopping.remove` / `shopping.move_category` | Manual rows only; plan-generated rows clarify. |
 
-`profile.goals_set` and `admin.*` have no production chat handler and clarify
-with `:handler_unavailable`; goals remain on the planning page. See
-[`ADRs/0009-chat-surface.md`](ADRs/0009-chat-surface.md).
+Every chat intent has a production handler; `admin.*` is UI-only by spec and
+not a chat intent. An unmapped intent still clarifies with
+`:handler_unavailable`. See [`ADRs/0009-chat-surface.md`](ADRs/0009-chat-surface.md).
 
 The transcript lives in socket assigns only, newest first, capped at 40 messages,
 and the `router_turns` table records intent/path/latency/cost/outcome without
@@ -254,10 +262,13 @@ exists.
 | Route | Purpose |
 |---|---|
 | `/` | Signed-in landing page. |
-| `/ingredients`, `/ingredients/scan` | Catalog curation and barcode confirmation. The scan page offers optional camera scanning when the browser supports it; manual entry is the fallback. |
-| `/recipes`, `/recipes/import` | Recipe catalog, manual creation, URL import and cookbook-photo import. Every import is reviewed before saving. |
+| `/pantry`, `/pantry/scan` | Pantry ingredient curation and barcode confirmation. The old `/ingredients` paths remain aliases. The scan page offers optional camera scanning when the browser supports it; manual entry is the fallback. |
+| `/recipes`, `/recipes/import` | Recipe catalog, manual creation, URL import and cookbook-photo import (up to five photos per recipe, including mobile camera/photo library). Multi-recipe pages show a chooser and can import selected recipes as separate recipes in one transaction. The import review groups ingredients and steps by editable section title. Every import is reviewed before saving. |
+| `/recipes/:id` | Recipe preview with description, combined ingredients, sectioned ingredients and steps, *Cook* and *Edit* links, *Add to meal plan* (today or later, overwrites the slot and locks it), *Add to shopping list* (core ingredients at master default quantities), and delete. |
+| `/recipes/:id/edit` | Sectioned recipe editor: edit the title, description, times, tags, and add/remove sections. Each section has a title, structured ingredient rows (quantity, measure, ingredient, notes, existing match or new ingredient), and steps. Advanced raw text remains available. |
+| `/recipes/:id/cook` | Read-only Cook mode using the full-width recipe layout: checkable step checkboxes, cooking progress, section ingredients, and a timer panel with suggested durations from recipe times and step text plus custom timers. |
 | `/plans` | Week-plan list and "start a week". |
-| `/plans/:week_start` | Slot grid, prep sessions, planner propose/apply, waste panel, approval, week summary (any date resolves to its Sunday). |
+| `/plans/:week_start` | Calendar preview with manual schedule blocks (one-off or repeating every 1 to 4 weeks), agenda, prep sessions, planner propose/apply, waste panel, approval, week summary (any date resolves to its Sunday). Schedule blocks reduce the cook's dinner active-minute budget on blocked days. |
 | `/shopping` | Rolling + plan-generated shopping list with live co-edit. |
 | `/chat` | Household chat: typed plan/shopping actions, filtered Q&A, clarifications. |
 | `/settings/planning` | Planning profile and preference-statement capture. |
@@ -273,8 +284,10 @@ see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
 ### Planning and week plans
 
 - Profile fields: skill (1–5), per-weekday meal availability, per-weekday
-  cooking time budget, leftover preference, and per-meal-type variety tunables
-  (repeat window, protein variety, cuisine caps, soup cap, batch cooking).
+  dinner active cooking time budget, leftover preference, and per-meal-type
+  variety tunables (repeat window, protein variety, cuisine caps, soup cap,
+  batch cooking). An admin can select any household member on `/settings/planning`
+  to configure their cooking and availability defaults; members edit their own.
 - Goals are opt-in per user and applied silently. The goals block is only
   rendered for `show_nutrition: true`, but `Planning.macro_targets/1` keeps
   producing targets after the flag is turned off, so hiding nutrition never
@@ -306,8 +319,11 @@ see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
 
 ## Shopping list
 
-- The list is one household store with *To buy*, *Bought* and *All* views,
-  grouped by category. A manual item can be added, checked, moved between
+- The list is one household store with *To buy*, *Bought*, *All* and *Master*
+  views, grouped by category. *Master* lists every catalog ingredient and manual
+  item name ever logged with an editable default quantity and unit; checking a
+  master row adds a rolling item with those defaults and unchecking removes it
+  (plan-only rows refuse). A manual item can be added, checked, moved between
   categories, or removed. Plan-generated rows can be checked; they are removed
   by unapproving or editing the plan, not by a per-row delete or category
   override (reconciliation is authoritative).

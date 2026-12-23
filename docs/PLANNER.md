@@ -98,12 +98,13 @@ loses on surplus.
 - **Meal tags.** `Recipe.slot_compatible?/2` checks the slot type's meal tag
   (`meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`). A recipe with
   no tags is never auto-planned. `role` still drives pairings and presentation.
-- The cook's skill and the **day-level active-minute budget**. For each cook and
-  date, active minutes of every planned producer and prep session are summed;
-  exceeding the weekday budget rejects the action. Batch time is counted once
-  per producer/session. Elapsed oven/simmer time is not capacity. An existing
-  `cook_user_id` is respected; without one the solver picks an eater with a
-  profile, preferring higher skill.
+- The cook's skill and the **dinner active-minute budget**. For each cook and
+  date, active minutes of the planned dinner producer are summed; exceeding the
+  weekday dinner budget rejects the action. Breakfast, lunch, snacks and prep
+  sessions do not consume this budget. Batch time is counted once per producer.
+  Elapsed oven/simmer time is not capacity. An existing `cook_user_id` is
+  respected; without one the solver picks an eater with a profile, preferring
+  higher skill.
 - `batch_ok`: no multi-batch cooking when any eater disabled it.
 - Non-repeat window, cuisine caps, soup cap (current-week proxy).
 - Leftover preference: `cook_own` users are never forced onto leftovers.
@@ -169,11 +170,17 @@ audit (`Selection.attempts == 2`).
 | Waste | `units * grams_per_unit - required_g` (mass) or `units * count_per_purchase_unit - required_count` (count). |
 | Cooked weight | `Recipes.portion_weight/1`; `:unknown` prints “weight unknown”. |
 
-Count and mass stay separate. `0.5 each` onion buys one onion and wastes half an
-onion; `75 g` onion keeps the gram path. A count line with no count purchase
-unit (for example a chicken breast when only a pack is known) is an
-`:unknown_quantity` warning, never a guessed weight. Volume converts to grams
-only through an ingredient density or a per-ingredient conversion row.
+The waste audit keeps count and mass separate when both are known. `0.5 each`
+onion buys one onion and wastes half an onion; `75 g` onion keeps the gram path.
+A count line with no count purchase unit (for example a chicken breast when only
+a pack is known) is an `:unknown_quantity` warning, never a guessed weight.
+Volume converts to grams only through an ingredient density or a per-ingredient
+conversion row.
+
+The shopping list is more unified: resolved recipe amounts (mass, volume or
+count) convert to grams through that same pipeline, sum per ingredient across
+recipes, and round once to the ingredient's default purchase unit, so mixed
+units for one ingredient produce one shopping row.
 
 `count_per_purchase_unit` describes the package, not the recipe line. One carton
 of eggs holds 12 eggs, so `6 each egg` buys one carton and wastes six eggs. Set
@@ -280,6 +287,14 @@ Every write handler re-authorizes through `MiseWeb.LiveAuth`, and the page
 subscribes to the viewer's planning flag channel. A `show_nutrition` change
 clears a rendered summary, so nutrition text from an opted-in state cannot stay
 on screen.
+
+A recipe can also be placed manually from its detail page: the date picker
+accepts today or later, overwrites an existing meal for that day/eater/meal type,
+and creates the week plan if needed. That slot is marked `locked`, so
+`Planner.propose/2` and `Planner.apply/2` preserve its recipe instead of
+re-solving it. The recipe page also has *Add to shopping list*, which adds its
+core ingredients as rolling items using their master default quantities and
+units.
 
 ### The same gate from chat
 

@@ -9,7 +9,7 @@ optimistic update to have a revert path. No shopping context existed.
 
 ## Decisions
 
-### 1. `Mise.ShoppingList` owns two tables
+### 1. `Mise.ShoppingList` owns the shopping tables
 
 The new context owns `shopping_lists` and `shopping_items`. It reads recipes
 through `Recipes.InternalApi` and slots/approval through
@@ -58,13 +58,17 @@ name edit. The unique `(week_plan_id, key)` index is the database backstop.
 
 ### 4. Quantities follow the planner's purchase-unit math
 
-Requirements are summed **in grams across recipes before rounding**, so two
-recipes needing 75 g of onion buy one 150 g onion, not two. When the ingredient
-has a purchase unit, the item quantity is whole purchase units
-(`ceil(required_g / grams_per_unit)`). Otherwise the item uses grams, or the
-recipe line's own quantity and unit. An unresolved raw line becomes a `raw:`
-item with its raw text, inferred category, and line quantity. A missing amount
-stays nil; the list never guesses a weight.
+Every resolved recipe amount converts through the ingredient conversion
+pipeline (mass, volume via density or unit conversion, count via the count
+factor) into grams before aggregation. Requirements for the same ingredient,
+even when one recipe uses a count unit and another uses grams, sum into **one
+item in the ingredient's default purchase unit** and round once
+(`ceil(required_g / default_grams_per_unit)`). Two recipes needing 75 g of onion
+buy one 150 g onion, not two; a gram line and a count line for onion still merge
+into one row. Only a line that cannot be converted falls back to its own
+quantity and unit. An unresolved raw line becomes a `raw:` item with its raw
+text, inferred category, and line quantity. A missing amount stays nil; the
+list never guesses a weight.
 
 **Why not show the exact required grams?** The list is a buying list. Whole
 purchase units match what a shopper can actually put in the cart and match the
@@ -96,8 +100,8 @@ queued operation while the socket is down without changing this live contract.
 Items are grouped by the ingredient category vocabulary
 (`Mise.Ingredients.Categories`), in catalog order; within a category unchecked
 items come first, then display order, then name. The view has *To buy*, *Bought*,
-and *All* filters; plan items carry a small "from plan" badge rather than
-dominating the list.
+*All* and *Master* filters; plan items carry a small "from plan" badge rather
+than dominating the list.
 
 Plan-generated rows are **checked** when bought, or removed by unapproving or
 editing the week. The UI deliberately does not offer a per-row delete or category
@@ -105,6 +109,21 @@ override for them: reconciliation is authoritative and would silently re-create
 the row or revert the category on the next sync. Manual/rolling rows keep both
 controls. A future "I already have this" action should record a dismissed key
 rather than hard-delete the derived row.
+
+### 7. Master list of every item ever logged
+
+`shopping_master_items` is a per-household checklist of every catalog
+ingredient and every manual shopping item name ever logged, keyed by normalized
+name with an optional ingredient link, default quantity and default unit. Rows
+are created lazily when the Master tab loads, when an item is added or replayed,
+and when a plan item is created, so deleting a shopping row does not erase its
+master entry.
+
+Checking a master row adds a `:rolling` shopping item using the saved defaults;
+unchecking removes matching rolling/manual/chat rows. Items that exist only
+because of an approved plan refuse the uncheck (`:plan_generated_item`) because
+plan reconciliation owns them. The Master tab comes after *To buy*, *Bought* and
+*All* and edits the default quantity/unit inline.
 
 ## Consequences
 

@@ -200,16 +200,21 @@ rule.
   therefore cannot write, and a hallucinated or private URL is dropped before
   the user sees it.
 
-The handler map now covers every chat intent except `profile.goals_set` and
-`admin.*`. Recipe editing, splitting and pairing are typed writes through the
+The handler map now covers every chat intent; `admin.*` remains UI-only by spec.
+Recipe editing, splitting and pairing are typed writes through the
 `Recipes` context; chat resolves a name to exactly one live recipe and clarifies
 on an ambiguous or missing match. `recipe.import_url` and `recipe.import_photo`
 only return links into the import page; fetching, photo choosing, review and
-commit stay there. Cookbook-photo reading is a read-only vision adapter on that
-page; its output passes the schema and nutrition filter before review.
+commit stay there. Multi-recipe URL pages show a chooser on that page and commit
+selected proposals transactionally, without adding a chat write path.
+Cookbook-photo reading is a read-only vision adapter on that page; its output
+passes the schema and nutrition filter before review.
 `profile.prefs_capture` drafts a statement, and freezing it
 requires the card's explicit approve button, which re-authorizes the actor
-before `Planning.approve_preference_statement/4`.
+before `Planning.approve_preference_statement/4`. `profile.goals_set` updates
+the opt-in goal only when the profile can already compute targets (body metrics
+or all four manual targets); without either it clarifies and points at the
+planning page, and hidden-nutrition users are refused before the handler runs.
 
 ## Consequences
 

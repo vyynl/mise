@@ -12,8 +12,31 @@ defmodule MiseWeb.HomeLiveTest do
   alias Mise.WeekPlans
   alias Mise.WeekPlans.Slot
 
-  test "requires authentication", %{conn: conn} do
-    assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/")
+  test "anonymous home shows a public recipe spotlight only", %{conn: conn} do
+    user = user_fixture()
+
+    {:ok, public} =
+      Recipes.create_recipe(
+        %{
+          title: "Public Spotlight Soup",
+          notes: "A bright weeknight bowl.",
+          public: true,
+          image_url: "https://example.com/soup.jpg"
+        },
+        user
+      )
+
+    {:ok, _private} = Recipes.create_recipe(%{title: "Secret Home Dinner"}, user)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    html = render_async(view)
+
+    assert html =~ "Recipes from our kitchen"
+    assert html =~ "In the spotlight"
+    assert html =~ public.title
+    assert html =~ "A bright weeknight bowl."
+    refute html =~ "Secret Home Dinner"
+    refute html =~ "Today's meals"
   end
 
   test "hidden nutrition renders no nutrition block", %{conn: conn} do
@@ -117,6 +140,7 @@ defmodule MiseWeb.HomeLiveTest do
 
     assert html =~ "Tuesday soup"
     assert html =~ ~p"/recipes/#{recipe.id}"
+    assert html =~ "md:grid-cols-3"
     assert WeekPlans.get_week_plan_by_week_start(Week.start(today))
   end
 end

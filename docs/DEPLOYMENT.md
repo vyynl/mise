@@ -1,24 +1,20 @@
 # Deployment
 
-Mise ships as one Docker image. It does **not** manage TLS, DNS, tunnels or
-reverse proxies: point traffic at its HTTP port however you prefer (a proxy, a
-tunnel, a LAN address, or nothing at all) and tell it the address users type via
-`PUBLIC_URL`. Everything else in this document is about the container, its
-volume, and its data.
+Mise runs as one Docker container. Everything durable lives in a single `/data` volume: the database and nightly backups. The app speaks plain HTTP on one port; you point whatever you use (a reverse proxy, a tunnel, or your local network) at that port and tell Mise the address users type in `PUBLIC_URL`.
 
-## Requirements
+## What you need
 
-- Docker (or a compatible runtime) and a persistent volume.
-- A generated `SECRET_KEY_BASE` (`mix phx.gen.secret` or `openssl rand -hex 32`).
-- `PUBLIC_URL`: the external origin, `http://` or `https://`, no path.
-- Optional: an image registry if you do not build on the host.
+- A machine with Docker (or a compatible container runtime) and a persistent volume.
+- One free port, usually `4000`.
+- A random `SECRET_KEY_BASE`; the command below generates one.
+- The exact address users will open, as `PUBLIC_URL` (for example `http://localhost:4000` or `https://mise.example.com`).
 
-## Quick start
+## Quick start (Docker)
+
+Run these from the repository checkout.
 
 ```bash
 docker build -t mise:latest .
-
-docker volume create mise_data
 
 docker run -d --name mise \
   -p 127.0.0.1:4000:4000 \
@@ -31,7 +27,7 @@ docker run -d --name mise \
 curl -fsS http://127.0.0.1:4000/health
 ```
 
-Create the first administrator after the container is healthy:
+Then create the first administrator and open the printed one-time link on the device that will hold the passkey. The link expires after 24 hours.
 
 ```bash
 docker exec \
@@ -40,36 +36,54 @@ docker exec \
   mise /app/bin/create-admin
 ```
 
-Open the printed single-use link (24 hours) from the device that will hold the
-passkey. Accounts are admin-provisioned; there is no self-registration.
+There is no self-registration. Add other household members from `/admin/users`.
+
+## Portainer
+
+1. Build the image on the host, or publish it to a registry and set `MISE_IMAGE` to that tag.
+2. In Portainer, create a stack from [`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml).
+3. Fill in `PUBLIC_URL` and `SECRET_KEY_BASE` (and any optional keys you want). Deploy.
+4. Open the stack's console and run `/app/bin/create-admin` with `MISE_ADMIN_EMAIL` and `MISE_ADMIN_NAME` set to create the first account.
+
+The stack creates one service, a `/data` volume, a restart policy and a health check. It binds to `127.0.0.1` by default. To reach it from another machine, either set `MISE_BIND=0.0.0.0` or leave the port on loopback and put a proxy in front.
+
+## Addresses, passkeys and HTTPS
+
+`PUBLIC_URL` must match the exact address a browser uses. That keeps links, passkeys, OAuth callbacks and cookies consistent.
+
+- Passkeys require a secure context: `https://…` or `http://localhost`.
+- On a plain-HTTP LAN address, users can sign in with an authenticator app (TOTP) instead.
+- If you use a reverse proxy, forward HTTP to the container's `PORT`, allow WebSocket upgrades for `/live`, and terminate TLS there. Mise does not redirect HTTP to HTTPS; set that at your proxy if you want it.
+- The app sends `Strict-Transport-Security` when `PUBLIC_URL` is `https://`.
+
+There are no DNS, certificate, tunnel or Cloudflare settings in this repository.
 
 ## Configuration
 
-| Variable | Required | Meaning |
+| Variable | Required | What it does |
 |---|---|---|
-| `PUBLIC_URL` | prod | The origin users type. Drives generated links (JSON-LD, setup links), WebAuthn origin, OAuth callbacks and the `Secure` cookie flag. |
-| `SECRET_KEY_BASE` | prod | Cookie/session signing secret. 64+ random bytes. Rotating it signs everyone out. |
-| `DATABASE_PATH` | prod | SQLite file; default in the image is `/data/mise.db`. |
-| `PORT` | no | HTTP port inside the container (default `4000`). |
-| `POOL_SIZE` | no | Database pool size (default `5`). |
-| `BACKUP_PATH` | no | Snapshot directory (default `dirname(DATABASE_PATH)/backups`). |
-| `BACKUP_RETENTION_DAYS` | no | Delete snapshots older than this after a successful nightly run (default `14`). |
-| `DNS_CLUSTER_QUERY` | no | Erlang clustering; leave unset for one container. |
-| `LLM_API_KEY` | no | Enables the LLM arm and cookbook-photo import. Any OpenAI-compatible provider. |
-| `LLM_BASE_URL` | no | Provider base URL (default `https://api.deepseek.com`). |
-| `LLM_MODEL` | no | Text model (default `deepseek-chat`). |
-| `LLM_VISION_MODEL` | no | Image model (default `deepseek-flash`). |
-| `LLM_TIMEOUT_MS` | no | Per-call transport timeout (default `30000`). |
-| `LLM_CACHE_TTL_DAYS` | no | LLM cache retention in days (default `14`). |
-| `GITHUB_*` / `GOOGLE_*` | no | Optional linked OAuth identities. |
+| `PUBLIC_URL` | production | The address users open. Drives links, passkey origin, OAuth callbacks and secure cookies. |
+| `SECRET_KEY_BASE` | production | Signs session cookies. Use 64+ random bytes; changing it signs everyone out. |
+| `DATABASE_PATH` | production | SQLite file path; default `/data/mise.db`. |
+| `PORT` | no | HTTP port inside the container; default `4000`. |
+| `POOL_SIZE` | no | Database connection pool size; default `5`. |
+| `BACKUP_PATH` | no | Snapshot folder; default next to the database in `/data/backups`. |
+| `BACKUP_RETENTION_DAYS` | no | Delete nightly snapshots older than this; default `14`. |
+| `DNS_CLUSTER_QUERY` | no | Erlang clustering; leave blank for a single container. |
+| `LLM_API_KEY` | no | Enables chat answers and cookbook-photo import. Works with any OpenAI-compatible provider. |
+| `LLM_BASE_URL` | no | Provider address; default `https://api.deepseek.com`. |
+| `LLM_MODEL` | no | Text model; default `deepseek-chat`. |
+| `LLM_VISION_MODEL` | no | Image model; default `deepseek-flash`. |
+| `LLM_TIMEOUT_MS` | no | Per-call timeout; default `30000`. |
+| `LLM_CACHE_TTL_DAYS` | no | How long model answers are cached; default `14`. |
+| `GITHUB_*` / `GOOGLE_*` | no | Optional linked sign-in identities. |
 | `USDA_FDC_API_KEY` | no | Barcode fallback after Open Food Facts. |
 
-Existing `DEEPSEEK_*` and `PHOTO_IMPORT_*` names are still read as fallbacks so
-older `.env` files keep working; `LLM_*` is the supported set.
+Older `DEEPSEEK_*` and `PHOTO_IMPORT_*` variable names still work as fallbacks. Use the `LLM_*` set for new deployments.
 
-### `PUBLIC_URL`
+### `PUBLIC_URL` examples
 
-It must be a bare origin:
+It must be a bare origin, with no path, query or fragment:
 
 ```
 PUBLIC_URL=https://mise.example.com
@@ -77,70 +91,21 @@ PUBLIC_URL=http://192.168.1.20:4000
 PUBLIC_URL=http://localhost:4000
 ```
 
-A path, query, fragment or userinfo is rejected at boot. The scheme matters:
-`https` marks session cookies `Secure` and sends HSTS; `http` does neither. Mise
-does not redirect HTTP→HTTPS; set that at your proxy if you want it.
+An invalid value is rejected at startup.
 
-Passkeys need a secure browser context. `https://…` or `http://localhost` work;
-a LAN IP over plain HTTP can sign in with TOTP but cannot register or use a
-passkey. This is a WebAuthn platform rule, not a Mise setting.
+## Backups and restore
 
-## Portainer
+The app takes a daily snapshot at **03:00 UTC** into `/data/backups/`. Each snapshot is verified before it is kept, has owner-only permissions, and old snapshots are trimmed by `BACKUP_RETENTION_DAYS`.
 
-Build/publish the image first (or set `MISE_IMAGE` to a registry tag), then
-import [`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml) as a stack.
-Set `PUBLIC_URL`, `SECRET_KEY_BASE`, and any optional provider keys in the
-stack's environment. The stack declares one service, a `/data` volume, a
-restart policy and the image's health check; it contains no proxy or tunnel
-configuration.
-
-To reach it from another machine, set `MISE_BIND=0.0.0.0` (the stack defaults
-to `127.0.0.1`) or let your proxy remain the only listener. The stack itself
-does not configure any proxy or tunnel.
-
-## Networking
-
-Only one rule matters to Mise: `PUBLIC_URL` must match the origin a browser
-uses to reach it. That keeps generated links, WebAuthn and OAuth callbacks
-consistent. If you use a reverse proxy:
-
-- forward HTTP to the container's `PORT`;
-- forward WebSocket upgrades for `/live` (LiveView reconnects);
-- terminate TLS there and decide your own redirect policy. Mise sends
-  `Strict-Transport-Security` when `PUBLIC_URL` is `https://`, but it does not
-  redirect HTTP to HTTPS;
-- preserve the `Host`/`Origin` pair the browser uses (LiveView checks the
-  socket origin).
-
-No DNS, certificate, Cloudflare, or tunnel settings exist in this repository.
-
-## Data and backups
-
-Everything durable lives under the `/data` volume:
-
-```
-/data/mise.db          SQLite database (WAL)
-/data/mise.db-wal      WAL sidecar while running
-/data/mise.db-shm
-/data/backups/         nightly `mise-<timestamp>.db` snapshots
-```
-
-The `maintenance` Oban queue runs a snapshot at **03:00 UTC** every day. Each
-snapshot is a `VACUUM INTO` copy (WAL-safe while the app is serving), verified
-with `PRAGMA integrity_check`, written with mode `0600`, and pruned by
-`BACKUP_RETENTION_DAYS`.
-
-Manual snapshot:
+Take a snapshot by hand:
 
 ```bash
 docker exec mise /app/bin/backup
 ```
 
-Copy snapshots to another disk or host yourself; the app does not assume a
-backup destination beyond `/data`. Treat them exactly like the database: they
-contain household data, credentials metadata and planning history.
+Copy snapshots to another disk or machine yourself. They contain household data, account metadata and planning history, so treat them like the database.
 
-Restore (offline):
+To restore, stop the app first, then run the restore command against the volume:
 
 ```bash
 docker stop mise
@@ -153,11 +118,7 @@ docker run --rm -v mise_data:/data \
 docker start mise
 ```
 
-`SECRET_KEY_BASE` is required because a release always evaluates the production
-runtime config; any 64+ byte random value works for restore (the database is not
-encrypted with it). `restore` verifies the snapshot, replaces the database
-atomically, removes stale `-wal`/`-shm` sidecars and sets `0600`. Never restore
-while the app is running.
+Any 64+ byte random `SECRET_KEY_BASE` works for the restore run; the database itself is not encrypted with it. Never restore while the app is running.
 
 ## Upgrades
 
@@ -167,28 +128,22 @@ docker pull your-registry/mise:latest      # or docker build -t mise:latest .
 docker compose up -d                        # or docker restart mise
 ```
 
-Migrations run automatically when the release starts. Back up first; migrations
-are forward-only in normal use.
+Migrations run automatically when the container starts. Back up first; migrations are forward-only in normal use.
 
-## Operations
+## Day to day
 
-- **Health:** `GET /health` runs SQLite's `PRAGMA quick_check` and returns
-  `{"status":"ok"}` with 200 when it passes, 503 otherwise. It exposes no
-  household data.
-- **Logs:** `docker logs -f mise`. The one-time admin setup link is printed to
-  the invoking console, not the server log.
-- **Admin recovery:** run `/app/bin/create-admin` again for an existing account
-  to mint a fresh setup link.
-- **Runtime routes:** development-only dashboards are not compiled into a
-  production release.
+- **Health check:** `GET /health` returns `{"status":"ok"}` when the database responds, or `503` otherwise.
+- **Logs:** `docker logs -f mise`.
+- **Forgot your passkey or authenticator:** run `/app/bin/create-admin` again for an existing email to print a fresh one-time setup link.
+- **Development tools:** dashboards are only available in development and are not compiled into the release.
 
 ## Troubleshooting
 
-| Symptom | Check |
+| What you see | What to check |
 |---|---|
-| Generated links point at the wrong host | `PUBLIC_URL`; it is required in production and must be the browser origin. |
-| Login succeeds then immediately signs out over HTTPS | `PUBLIC_URL` scheme; a `http://` value means cookies are not `Secure`, but a proxy that rewrites the origin can still confuse WebAuthn. |
+| Links point at the wrong address | `PUBLIC_URL` must be the address in the browser, including scheme and port. |
 | Passkey registration fails on a LAN | Use `https://` or `http://localhost`, or sign in with TOTP. |
-| LiveView disconnects or never connects behind a proxy | WebSocket upgrade for `/live` and the `Origin`/`Host` pair. |
-| `/health` is 503 | Database path/volume permissions; `docker logs mise`. |
-| Backups are missing | `BACKUP_PATH` exists and is writable by the container user; check `maintenance` queue logs. |
+| Login works, then you are signed out | `PUBLIC_URL` scheme and any proxy that rewrites the host or origin. |
+| LiveView keeps reconnecting behind a proxy | Allow WebSocket upgrades for `/live` and preserve the browser's `Host`/`Origin`. |
+| `/health` returns 503 | The database path and `/data` volume permissions; then `docker logs mise`. |
+| Backups are missing | `BACKUP_PATH` exists and is writable by the container user; check the `maintenance` queue in the logs. |

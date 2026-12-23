@@ -9,8 +9,10 @@ manual entry, not a write API.
 
 ## Decision
 
-- `/r/:slug` and `/browse` are **GET-only**, unauthenticated and read-only.
-  Cookies or headers never unlock a write.
+- `/`, `/recipes`, `/r/:slug` and `/browse` expose a **read-only** public
+  surface without a session. Anonymous `/` is a public recipe spotlight and
+  anonymous `/recipes` lists only published recipes; signed-in visitors keep the
+  household dashboard and full catalog. Cookies or headers never unlock a write.
 - The recipe page embeds JSON-LD built from the catalog; `url`, `name`,
   `recipeIngredient`, `recipeInstructions`, `recipeYield` and timing fields are
   stable. Component recipes appear as ingredient names, not their raw lines.
@@ -51,5 +53,5 @@ to review: there is no write path to protect.
   auth plugs stay off those routes.
 - Rate limiting depends on the proxy passing a client address; a misconfigured
   proxy weakens it (documented in `SECURITY.md`).
-- Public recipes are discoverable by URL even if not listed in `/browse`; that is
-  intentional.
+- Public recipes are discoverable by URL even if not listed in public listings;
+  that is intentional.

@@ -103,5 +103,5 @@ queries nothing.
 - Editing a plan after approval is safe: the approval disappears and the derived
   list is reconciled.
 - The UI never renders pool payloads or unfiltered model prose.
-- The chat UI and its `plan.*` handlers remain deferred; when they arrive, they
-  call the same `Planner.approve/2` and re-authorize their actor.
+- The chat surface calls the same `Planner.approve/2` through typed handlers and
+  re-authorizes its actor; it never sets the approval columns directly.

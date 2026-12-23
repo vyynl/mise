@@ -61,7 +61,7 @@ columns: a spice can display in teaspoons while its purchase unit is a jar.
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `recipes` | `slug` (unique), `title`, `role`, `meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `active_minutes`, `passive_minutes`, `passive_note`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `created_by` | Every recipe has a public URL; `public` only gates `/browse`. |
+| `recipes` | `slug` (unique), `title`, `role`, `meal_breakfast`, `meal_lunch`, `meal_dinner`, `meal_snacks`, `source_url`, `cuisine`, `chef_or_origin`, `servings`, `prep_minutes`, `cook_minutes`, `active_minutes`, `passive_minutes`, `passive_note`, `instructions`, `image_url`, `notes`, `parent_recipe_id`, `raw_ingredients` (JSON), `yield_multiplier_cooked`, `cooked_weight_per_serving_g`, `raw_weight_per_serving_g`, `public`, `created_by` | Every recipe has a public URL; `public` gates public listings. `notes` holds the short recipe description shown under the photo. |
 | `recipe_ingredients` | `recipe_id`, `ingredient_id` (nullable), `raw_text`, `notes`, `group_name`, `quantity`, `unit`, `grams`, `amount_dimension`, `measurement_components` (JSON), `measurement_kind`, `conversion_source`, `match_confidence`, `match_reason`, `display_order` | `raw_text` is always preserved; the catalog link may be a pending stub. |
 | `recipe_links` | `from_recipe_id`, `to_type` (`recipe`/`ingredient`), `to_id`, `link_type`, `display_order` | Unique per `(from, to_type, to_id, link_type)`. |
 
@@ -117,6 +117,12 @@ then never auto-planned.
    `find_or_create_stub/2`. An import never accepts an ingredient id from model
    output.
 
+## Schedule blocks
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `schedule_blocks` | `user_id`, `title`, `date`, `all_day`, `starts_at`, `ends_at`, `repeat_weeks`, `ends_on` | Owner-scoped manual calendar blocks. `repeat_weeks` 0 is one-off; 1 to 4 repeats every N weeks on `date`'s weekday until optional `ends_on`. All-day blocks ignore times. |
+
 ## Nutrition visibility
 
 `users.show_nutrition` defaults to `false`. Every implemented surface hides
@@ -143,9 +149,9 @@ gate (`mise-spec.md` §7 item 9). See [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.m
 **Availability and budgets.** Both are JSON objects covering all seven weekdays
 (`mon`..`sun`). `availability` maps a day to a list of meals
 (`breakfast`/`lunch`/`dinner`/`snack`); `time_budget_minutes` maps a day to
-0–600 minutes. Unknown weekdays and unknown meals are rejected rather than
-dropped. The default availability is breakfast/lunch/dinner only, so snack
-planning is opt-in per weekday.
+0–600 minutes of **dinner** active cook time. Unknown weekdays and unknown meals
+are rejected rather than dropped. The default availability is
+breakfast/lunch/dinner only, so snack planning is opt-in per weekday.
 
 **Invariants**
 
@@ -186,7 +192,7 @@ planning is opt-in per weekday.
 | Table | Key columns | Notes |
 |---|---|---|
 | `week_plans` | `week_start_date` (unique, Sunday), `notes`, `approved_at`, `approved_by_id` | One plan per household per Sunday-start week. `approved_at`/`approved_by_id` are the persisted approval. |
-| `week_plan_slots` | `week_plan_id`, `date`, `slot_type`, `user_id`, `cook_user_id`, `source`, `recipe_id`, `leftover_of_slot_id`, `prep_session_id`, `batch_size`, `override_notes` | Unique per `(week_plan, date, slot_type, user)`. |
+| `week_plan_slots` | `week_plan_id`, `date`, `slot_type`, `user_id`, `cook_user_id`, `source`, `recipe_id`, `leftover_of_slot_id`, `prep_session_id`, `batch_size`, `override_notes`, `locked` | Unique per `(week_plan, date, slot_type, user)`. `locked` marks a manually placed recipe the deterministic planner must preserve. |
 | `week_plan_prep_sessions` | `week_plan_id`, `date`, `cook_user_id`, `recipe_id`, `label`, `batch_size`, `active_minutes` (optional override) | A batch-prep cook event with no eater. Consumers are leftover slots with `prep_session_id`. |
 
 **Slot semantics**
@@ -202,6 +208,9 @@ planning is opt-in per weekday.
 - `prep_session_id` references a prep session in the same week. A leftover slot
   has exactly one producer link; `planned`/`skip` have neither.
 - `override_notes` is this week's deviation; it never writes back to a profile.
+- `locked` is set when a recipe is placed manually from the recipe detail page
+  through `WeekPlans.schedule_recipe/4`. The planner leaves locked slots in
+  place; changing the slot to `skip` or `leftover` clears the lock.
 
 **Invariants**
 
@@ -275,6 +284,7 @@ planning is opt-in per weekday.
 |---|---|---|
 | `shopping_lists` | `name` (unique) | One active household list. Created lazily on the first write. |
 | `shopping_items` | `shopping_list_id`, `uuid` (unique), `key`, `name`, `ingredient_id`, `category`, `quantity`, `unit`, `checked`, `source`, `week_plan_id`, `created_by_id`, `checked_by_id`, `checked_at`, `notes`, `display_order` | `uuid` is client-generatable for offline replay. `key` is set only for plan-derived rows. |
+| `shopping_master_items` | `name`, `name_key` (unique), `ingredient_id` (nullable), `category`, `default_quantity`, `unit` | Recurring-item checklist for the Master tab: every catalog ingredient and manual item name ever logged, with the default used when a checked master row adds a `:rolling` item. |
 
 **Invariants**
 
@@ -284,17 +294,20 @@ planning is opt-in per weekday.
 2. A plan-generated row is keyed by `ingredient:<id>:<unit>` or
    `raw:<name>:<unit>`, unique per `(week_plan_id, key)`. A re-sync updates
    instead of duplicating.
-3. Requirements are summed in grams across recipes **before** purchase-unit
-   rounding, so shared ingredients buy the smallest number of whole units. A
-   purchase-unit quantity is `ceil(required_g / grams_per_unit)`; otherwise the
-   row uses grams or the recipe line's own quantity/unit. Missing amounts stay
-   nil.
+3. Requirements convert to grams through the ingredient conversion pipeline,
+   sum across recipes **before** purchase-unit rounding, and become one row per
+   ingredient in its default purchase unit (`ceil(required_g / grams_per_unit)`).
+   This merges mixed units and count lines for the same ingredient; only
+   unconvertible lines fall back to their own quantity/unit. Missing amounts
+   stay nil.
 4. Pairings are `recipe_links`, not `recipe_ingredients`, so they are excluded
    structurally. Spices are ordinary lines and are included with a quantity;
    shopping items never store macro fields.
 5. Checked plan-generated items survive unapproval and reapproval as purchase
    history; unchecked plan items are deleted when the plan is unapproved or
-   edited. Manual, rolling and chat items are unaffected.
+   edited. Manual, rolling and chat items are unaffected. Master rows persist
+   after a shopping item is deleted; plan-only rows cannot be unchecked from
+   the Master tab.
 6. `uuid` is unique and generated at insert (or by an offline client). The
    outbox replays by UUID through `ShoppingList.replay_batch/2`; see
    [`ADRs/0010-offline-replay.md`](ADRs/0010-offline-replay.md). Plan rows are

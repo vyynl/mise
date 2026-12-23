@@ -70,6 +70,12 @@ is not a score term. Elapsed time never reduces capacity.
 
 The profile label changes from “Cook minutes” to “Active cook minutes”.
 
+**Amendment (2026-12-21).** The weekday active-minute budget now constrains
+dinner slots only. Breakfast, lunch, snacks and prep sessions are not charged
+against the dinner budget. The planning profile page also lets an admin choose
+another household member and edit that member's cooking and availability
+defaults; non-admins edit only their own profile.
+
 ### 4. Prep sessions are typed producers
 
 A `week_plan_prep_sessions` row is a cook event with a prep day, cook, recipe,

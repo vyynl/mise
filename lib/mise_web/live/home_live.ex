@@ -10,29 +10,43 @@ defmodule MiseWeb.HomeLive do
 
   use MiseWeb, :live_view
 
-  alias Mise.Dashboard
-  alias Mise.Planning
+  alias Mise.{Dashboard, Planning, Recipes}
   alias Mise.Recipes.Recipe
   alias Mise.Week
 
-  on_mount {MiseWeb.Auth, :require_authenticated}
+  on_mount {MiseWeb.Auth, :current_user}
 
   @impl true
   def mount(_params, _session, socket) do
-    user = socket.assigns.current_user
-    if connected?(socket), do: Planning.subscribe(user.id)
+    case socket.assigns.current_user do
+      nil ->
+        socket =
+          socket
+          |> assign(:page_title, "Recipes from our kitchen")
+          |> assign(:active, :home)
+          |> assign(:show_nutrition, false)
 
-    socket =
-      socket
-      |> assign(:page_title, "Home")
-      |> assign(:active, :home)
-      |> assign(:show_nutrition, user.show_nutrition)
+        {:ok,
+         assign_async(socket, :spotlight, fn ->
+           {:ok, %{spotlight: Recipes.list_public_recipes() |> Enum.take(6)}}
+         end)}
 
-    {:ok, assign_async(socket, :summary, fn -> {:ok, %{summary: Dashboard.summary(user)}} end)}
+      user ->
+        if connected?(socket), do: Planning.subscribe(user.id)
+
+        socket =
+          socket
+          |> assign(:page_title, "Home")
+          |> assign(:active, :home)
+          |> assign(:show_nutrition, user.show_nutrition)
+
+        {:ok,
+         assign_async(socket, :summary, fn -> {:ok, %{summary: Dashboard.summary(user)}} end)}
+    end
   end
 
   @impl true
-  def handle_info(:nutrition_changed, socket) do
+  def handle_info(:nutrition_changed, %{assigns: %{current_user: %{} = _user}} = socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, user} ->
         socket =
@@ -53,33 +67,154 @@ defmodule MiseWeb.HomeLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user} active={@active}>
-      <.page_header>
-        Good {greeting()}, {@current_user.display_name}
-        <:subtitle>
-          {Calendar.strftime(Date.utc_today(), "%A, %d %B")} · what's cooking at home today.
-        </:subtitle>
-        <:actions>
-          <.link navigate={~p"/recipes/import"} class="btn btn-ghost btn-sm">
-            <.icon name="hero-arrow-down-tray" class="size-4" /> Import
-          </.link>
-          <.link navigate={~p"/recipes/new"} class="btn btn-primary btn-sm">
-            <.icon name="hero-plus" class="size-4" /> Add recipe
-          </.link>
-        </:actions>
-      </.page_header>
+    <%= if @current_user do %>
+      <Layouts.app flash={@flash} current_user={@current_user} active={@active}>
+        <.page_header>
+          Good {greeting()}, {@current_user.display_name}
+          <:subtitle>
+            {Calendar.strftime(Date.utc_today(), "%A, %d %B")} · what's cooking at home today.
+          </:subtitle>
+          <:actions>
+            <.link navigate={~p"/recipes/import"} class="btn btn-ghost btn-sm">
+              <.icon name="hero-arrow-down-tray" class="size-4" /> Import
+            </.link>
+            <.link navigate={~p"/recipes/new"} class="btn btn-primary btn-sm">
+              <.icon name="hero-plus" class="size-4" /> Add recipe
+            </.link>
+          </:actions>
+        </.page_header>
 
-      <%= if @summary.ok? do %>
-        <div class="mt-6 space-y-6">
-          <.nutrition_overview :if={@summary.result.nutrition} nutrition={@summary.result.nutrition} />
-          <.today_section summary={@summary.result} />
-          <.featured_section recipes={@summary.result.featured} />
-          <.action_strip summary={@summary.result} />
+        <%= if @summary.ok? do %>
+          <div class="mt-6 space-y-6">
+            <.nutrition_overview
+              :if={@summary.result.nutrition}
+              nutrition={@summary.result.nutrition}
+            />
+            <.today_section summary={@summary.result} />
+            <.featured_section recipes={@summary.result.featured} />
+            <.action_strip summary={@summary.result} />
+          </div>
+        <% else %>
+          <.dashboard_skeleton />
+        <% end %>
+      </Layouts.app>
+    <% else %>
+      <Layouts.public flash={@flash} current_user={@current_user}>
+        <.public_home spotlight={@spotlight} />
+      </Layouts.public>
+    <% end %>
+    """
+  end
+
+  attr :spotlight, :any, required: true
+
+  defp public_home(assigns) do
+    ~H"""
+    <div class="space-y-10">
+      <section class="rounded-box border border-base-300 bg-base-200/50 p-6 sm:p-10">
+        <p class="eyebrow">Household recipe notebook</p>
+        <h1 class="display-xl mt-2 max-w-2xl">Recipes from our kitchen.</h1>
+        <p class="mt-3 max-w-2xl text-base opacity-70">
+          A small, shared collection of recipes we actually cook. Browse the public
+          recipes, or sign in to plan the week and shop.
+        </p>
+        <form action={~p"/recipes"} method="get" class="mt-6 flex max-w-xl flex-wrap gap-2">
+          <input
+            type="search"
+            name="q"
+            aria-label="Search recipes"
+            placeholder="Search recipes or cuisines"
+            class="input input-bordered min-w-0 flex-1"
+          />
+          <button type="submit" class="btn btn-primary">Find a recipe</button>
+        </form>
+        <div class="mt-4 flex flex-wrap items-center gap-2">
+          <.link navigate={~p"/recipes"} class="btn btn-outline btn-sm">Browse all recipes</.link>
+          <.link navigate={~p"/login"} class="btn btn-ghost btn-sm">Sign in</.link>
         </div>
-      <% else %>
-        <.dashboard_skeleton />
-      <% end %>
-    </Layouts.app>
+      </section>
+
+      <section :if={@spotlight.ok?} class="space-y-5" aria-labelledby="spotlight-heading">
+        <div class="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 id="spotlight-heading" class="display-lg">In the spotlight</h2>
+            <p class="text-sm muted">Recently published recipes from the household.</p>
+          </div>
+          <.link navigate={~p"/recipes"} class="btn btn-ghost btn-sm">
+            All recipes <.icon name="hero-arrow-right" class="size-4" />
+          </.link>
+        </div>
+
+        <div :if={@spotlight.result == []} class="card border border-base-300 p-6">
+          <p class="font-medium">No published recipes yet.</p>
+          <p class="mt-1 text-sm opacity-70">
+            Recipes marked for public browse will appear here.
+          </p>
+        </div>
+
+        <%= if @spotlight.result != [] do %>
+          <% featured = List.first(@spotlight.result) %>
+          <% more = Enum.drop(@spotlight.result, 1) %>
+
+          <.link
+            href={~p"/r/#{featured.slug}"}
+            class="grid overflow-hidden rounded-box border border-base-300 bg-base-100 transition hover:border-primary/50 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]"
+          >
+            <div class="min-h-64 bg-base-200">
+              <img
+                :if={featured.image_url}
+                src={featured.image_url}
+                alt={featured.title}
+                class="h-full min-h-64 w-full object-cover"
+              />
+            </div>
+            <div class="flex flex-col justify-center gap-3 p-5 sm:p-8">
+              <p class="eyebrow">Featured recipe</p>
+              <h3 class="font-display text-3xl font-semibold leading-tight">{featured.title}</h3>
+              <p :if={featured.notes} class="line-clamp-3 text-sm opacity-75">{featured.notes}</p>
+              <p class="text-sm opacity-70">
+                {time_summary(featured)} · {featured.servings} servings
+                <span :if={featured.cuisine}> · {featured.cuisine}</span>
+              </p>
+              <p class="text-sm font-medium text-primary">View recipe</p>
+            </div>
+          </.link>
+
+          <div :if={more != []} class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <.link
+              :for={recipe <- more}
+              href={~p"/r/#{recipe.slug}"}
+              class="card overflow-hidden border border-base-300 bg-base-100 transition hover:border-primary/50"
+            >
+              <div class="h-40 bg-base-200">
+                <img
+                  :if={recipe.image_url}
+                  src={recipe.image_url}
+                  alt={recipe.title}
+                  loading="lazy"
+                  class="h-full w-full object-cover"
+                />
+              </div>
+              <div class="space-y-1 p-4">
+                <h3 class="font-display text-lg font-semibold">{recipe.title}</h3>
+                <p class="text-xs opacity-70">
+                  {time_summary(recipe)} · {recipe.servings} servings
+                  <span :if={recipe.cuisine}> · {recipe.cuisine}</span>
+                </p>
+                <p :if={recipe.notes} class="line-clamp-2 text-sm opacity-70">{recipe.notes}</p>
+              </div>
+            </.link>
+          </div>
+        <% end %>
+      </section>
+
+      <section :if={!@spotlight.ok?} class="grid gap-4" aria-busy="true">
+        <div class="skeleton h-48 w-full rounded-box"></div>
+        <div class="grid gap-4 sm:grid-cols-3">
+          <div :for={_ <- 1..3} class="skeleton h-40 w-full rounded-box"></div>
+        </div>
+      </section>
+    </div>
     """
   end
 
@@ -212,7 +347,7 @@ defmodule MiseWeb.HomeLive do
         </.link>
       </div>
 
-      <div :if={@summary.today_meals != []} class="grid gap-3 lg:grid-cols-2">
+      <div :if={@summary.today_meals != []} class="grid gap-3 md:grid-cols-3">
         <.meal_card :for={meal <- @summary.today_meals} meal={meal} />
       </div>
 

@@ -6,9 +6,9 @@ defmodule MiseWeb.AuthControllerTest do
   alias Mise.Accounts
 
   describe "anonymous access" do
-    test "the app root redirects to sign-in", %{conn: conn} do
+    test "the app root shows the public recipe home", %{conn: conn} do
       conn = get(conn, "/")
-      assert redirected_to(conn) == "/login"
+      assert html_response(conn, 200) =~ "Recipes from our kitchen"
     end
 
     test "the sign-in page offers passkeys and authenticator codes", %{conn: conn} do
@@ -91,7 +91,8 @@ defmodule MiseWeb.AuthControllerTest do
 
       assert redirected_to(conn) == "/login"
       conn = get(recycle(conn), "/")
-      assert redirected_to(conn) == "/login"
+      assert html_response(conn, 200) =~ "Recipes from our kitchen"
+      refute html_response(conn, 200) =~ user.display_name
     end
   end
 

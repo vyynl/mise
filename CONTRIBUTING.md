@@ -65,7 +65,8 @@ Lead with what a thing is and why it exists, then how. Prefer short paragraphs,
 tables and diagrams to prose walls. Every significant decision belongs in an
 ADR under `docs/ADRs/` with context, decision, alternatives and consequences.
 `mix mise.docs_check` verifies required docs, relative links and shipped
-`TODO`/`FIXME` markers.
+`TODO`/`FIXME` markers. Markdown prose style is reviewed by humans in pull
+requests rather than enforced by a linter.
 
 ## Reporting bugs
 

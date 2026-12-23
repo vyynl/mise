@@ -2,132 +2,70 @@
 
 > *mise en place*: "everything in its place."
 
-Mise is a self-hosted recipe, pantry, and shopping-list manager for a small household. It treats meal planning as a craft: the week's plan is selected by a deterministic solver that minimizes perishable waste, then rolled into a shopping list that two people can edit live, online or offline.
+Mise is a self-hosted recipe, pantry, and shopping-list app for a small household. It plans the week around how you cook, minimizes wasted perishables, and turns the approved plan into a shopping list your household can edit together, online or offline.
 
-It is also a portfolio artifact: typed action boundaries, deterministic optimization under real constraints, a probabilistic front end with guarded writes, and an offline-first mobile experience.
+It runs on your own machine in one Docker container. Recipes, plans and the shopping list live in one SQLite file on your volume.
 
-**Status.** Authentication, ingredients, recipes, planning profiles, household
-week plans, the meal planner (pool, deterministic solver, waste audit, approval
-gate, narrative), the planner UI with persisted approval, the shopping list, the
-nutrition-safety filter, the LLM boundary, the router/action pipeline with its
-production typed handlers, the chat surface, and the installable PWA with an
-offline shopping outbox are implemented. The deployment set is included: single
-container, `PUBLIC_URL`, health probe, nightly backups, Portainer stack, and
-security/user docs. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for running
-it and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it fits together.
+**Status.** MVP complete: authentication, ingredients, recipes and import, weekly planning with a waste gate, shared offline shopping list, chat, and the deployment set.
 
-## Stack
+## Screenshots
 
-| Layer | Choice |
+| Recipes | Weekly plan |
 |---|---|
-| Application | Elixir 1.20 / Phoenix 1.8 / LiveView 1.2 |
-| Persistence | Ecto + SQLite3 (WAL mode) |
-| Passkeys / TOTP | `wax_` (WebAuthn) + `nimble_totp` |
-| OAuth | `assent` (GitHub, Google) |
-| Background jobs | Oban 2.24 (`Oban.Engines.Lite`) |
-| Offline | Service worker (static shell only) + IndexedDB outbox |
-| HTTP client | Req |
-| Scraping | Floki |
-| Deployment | Single Docker image, persistent `/data` volume, operator-routed networking |
+| ![Recipe list](docs/screenshots/recipes.png) | ![Weekly plan](docs/screenshots/plan.png) |
+| **Chat** | **Shopping list on a phone** |
+| ![Chat with a scaled recipe card](docs/screenshots/chat.png) | ![Mobile shopping list](docs/screenshots/shopping-mobile.png) |
 
-Auth is plain Ecto, not Ash or Pow; the reasoning and dependency evidence are
-in [`docs/ADRs/0001-auth-stack.md`](docs/ADRs/0001-auth-stack.md).
+## Run it
 
-## Quickstart
-
-```bash
-MISE_ADMIN_EMAIL=you@example.com MISE_ADMIN_NAME="Your Name" mix setup
-mix phx.server
-```
-
-`mix setup` installs dependencies, creates and migrates the SQLite database,
-seeds purchase-unit defaults, and prints a **single-use setup link** for the
-first administrator. Open it at
-[`localhost:4000`](http://localhost:4000): it signs you in for onboarding, where
-you register a passkey (and optionally an authenticator app).
-
-There is no self-registration. Additional users are provisioned from
-`/admin/users`; each gets their own one-time setup link.
-
-```bash
-mix mise.admin --email you@example.com --name "Your Name"
-```
-
-re-issues a setup link for an existing administrator.
-
-Tests run with `mix test`; CI also enforces formatting, warnings-as-errors,
-Credo, and secret scanning.
-
-### Docker
+You need Docker. The full guide, including Portainer, backups, restores and upgrades, is in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 ```bash
 docker build -t mise .
 
-docker volume create mise_data
-
 docker run -d --name mise \
   -p 127.0.0.1:4000:4000 \
+  -v mise_data:/data \
   -e PUBLIC_URL=http://localhost:4000 \
   -e SECRET_KEY_BASE="$(openssl rand -hex 32)" \
-  -e DATABASE_PATH=/data/mise.db \
-  -v mise_data:/data \
   mise
-
-curl -fsS http://127.0.0.1:4000/health
 
 docker exec -e MISE_ADMIN_EMAIL=you@example.com \
   -e MISE_ADMIN_NAME="Your Name" mise /app/bin/create-admin
 ```
 
-`PUBLIC_URL` is the only address Mise needs: it drives links, the WebAuthn
-origin, OAuth callbacks and the `Secure` cookie flag. The app does not manage
-TLS, DNS, tunnels or reverse proxies; set `PUBLIC_URL` to the origin users type
-and route traffic however you prefer. See
-[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for Portainer, backups/restore, and
-local-only operation. Passkeys require HTTPS or `http://localhost`; plain HTTP on
-a LAN can use TOTP.
+Open the printed one-time link on the device that will hold the passkey. That is the only account setup step; extra household members are added from `/admin/users`.
 
-## Design at a glance
+`PUBLIC_URL` is the address a browser uses to reach Mise. Set it to that exact origin; passkeys need `https://` or `http://localhost`. The app does not configure TLS, DNS, tunnels or reverse proxies. Prefer a web UI? Import [`deploy/portainer-stack.yml`](deploy/portainer-stack.yml) in Portainer. For local development, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-- **Typed writes, probabilistic reads.** LLMs propose typed actions through
-  `Mise.Llm.propose/2`; changeset validators and injected handlers commit. No
-  model writes directly to the database, and no context builds its own provider
-  call.
-- **Chat that confirms, not surprises.** One catch-all box routes to typed
-  handlers. A proposed plan is a preview held server-side; applying it is an
-  explicit action, and approval still passes the planner's waste gate. Every
-  turn re-authorizes, every commit returns a typed card, and intents without a
-  handler clarify instead of guessing.
-- **Waste is a bug.** The planner minimizes leftover perishable partials and blocks approval until a waste panel is resolved. Any plan edit revokes approval and refreshes the derived shopping list.
-- **No surprise nutrition.** Users who have not opted in never see calories, macros, targets, or nutrition commentary. Goals are opt-in and applied silently, so hiding nutrition never degrades a plan. Every model output and stored statement passes through `Nutrition.filter/2`; the partner-facing golden-path suite is the ship gate.
-- **A shopping list that follows the plan.** Approval generates the selected recipes' core ingredients in whole purchase units; unapproval removes the unchecked ones. Rolling and manual items are never touched.
-- **Optimistic UI.** Online, checkbox state changes in the socket before the write, is a compare-and-set on the stored state, and restores the previous view when a co-editor won the race. Offline, a hook paints the checkbox immediately and queues an explicit operation.
-- **Offline-first shopping.** The PWA installs from a manifest and service worker that cache only the static shell. Offline adds, checks, category moves and deletes queue in IndexedDB with client UUIDs, replay in order through one re-authorized context boundary on reconnect, and converge without duplicates. Signed-in HTML is never cached, and sign-out clears the cache and the queue.
+## What it does
 
-The full specification lives in [`mise-spec.md`](mise-spec.md): domain model, planner pipeline, router contracts, subsystem ownership, documentation standards, and repository hygiene policy.
+- **Recipes without retyping.** Import from a public URL or one or more cookbook photos from your camera, photo library, or computer. Pages with several recipes are split into a chooser so you can review and import one or more as separate recipes, then share any recipe as a read-only public page.
+- **A week that wastes less.** The planner weighs who cooks, their time and their preferences, then blocks approval until leftover perishables in the waste panel are resolved. Editing a plan clears approval and refreshes the shopping list.
+- **One shared shopping list.** Two people can edit it live, and a Master checklist keeps every ingredient ever logged with editable default quantities for quick reuse. On a phone it installs as an app and keeps working offline, replaying queued changes safely when the connection returns.
+- **Chat that confirms.** Ask in plain language. The model proposes; typed validators commit; every change comes back as a card. No model writes to the database.
+- **Nutrition stays hidden unless you opt in.** Users who have not turned it on never see calories, macros, targets or judgmental food language anywhere, including chat. Every model output is filtered.
 
-## Repository layout
+## How it fits together
 
-```
-lib/mise/          domain contexts (Accounts, Ingredients, Recipes, Planning, WeekPlans, Planner, ShoppingList, Llm, Router, Nutrition)
-lib/mise_web/      Phoenix endpoint, router, LiveViews, components
-priv/repo/         Ecto migrations and seeds
-assets/            esbuild + Tailwind sources
-deploy/            Portainer stack (no proxy/tunnel configuration)
-rel/               release overlays (server, migrate, backup, restore, admin)
-config/            compile-time and runtime configuration
-docs/              ARCHITECTURE, DATA_MODEL, API, NUTRITION_SAFETY, PLANNER, DEPLOYMENT, ADRs
+```mermaid
+flowchart LR
+  You["Household browser or phone"] --> App["Mise app (Phoenix LiveView)"]
+  App --> DB[("SQLite file on /data")]
+  App -. optional .-> LLM["Your LLM provider"]
+  App -. optional .-> Food["Open Food Facts / USDA"]
 ```
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): context map and data flow.
+One container serves the app and stores everything in `/data`. Optional integrations (LLM chat and photo import, barcode lookups, OAuth) stay off until configured.
+
+## Learn more
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the parts fit and where to find them.
 - [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md): tables and invariants.
-- [`docs/API.md`](docs/API.md): public JSON-LD contract and auth boundaries.
-- [`docs/NUTRITION_SAFETY.md`](docs/NUTRITION_SAFETY.md): enforcement layers and the golden-path suite.
-- [`docs/PLANNER.md`](docs/PLANNER.md): pool, solver, portion/batch math, waste gate, narrative.
-- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): one container, `PUBLIC_URL`, backups, restore, upgrades.
-- [`SECURITY.md`](SECURITY.md): threat model, secret handling and disclosure.
-- [`CONTRIBUTING.md`](CONTRIBUTING.md): setup, gate, and documentation expectations.
-- [`docs/ADRs/`](docs/ADRs/): design decisions covering auth stack, planning profiles,
-  LLM boundary, nutrition safety, router/actions, meal planner, planner
-  approval, shopping list, chat surface, offline replay, SQLite, the public
-  surface, deployment, and active time/Sunday weeks/prep sessions.
+- [`docs/API.md`](docs/API.md): public recipe pages and auth boundaries.
+- [`docs/PLANNER.md`](docs/PLANNER.md): how the week is chosen and the waste gate works.
+- [`docs/NUTRITION_SAFETY.md`](docs/NUTRITION_SAFETY.md): how the nutrition boundary is enforced and tested.
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): Docker, Portainer, configuration, backups and restore.
+- [`docs/ADRs/`](docs/ADRs/): design decisions and trade-offs.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md): development setup, release checks and security policy.
+- [`mise-spec.md`](mise-spec.md): the full product specification.

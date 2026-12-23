@@ -66,6 +66,15 @@ defmodule MiseWeb.Public.BrowseHTML do
               <p class="text-xs opacity-70">
                 {label(recipe.role)} · {recipe.cuisine || "no cuisine"} · {recipe.servings} servings
               </p>
+              <div :if={Mise.Recipes.Recipe.meal_tags(recipe) != []} class="flex flex-wrap gap-1 pt-1">
+                <.badge
+                  :for={tag <- Mise.Recipes.Recipe.meal_tags(recipe)}
+                  tone={:none}
+                  class={["border", meal_tag_class(tag)]}
+                >
+                  {meal_label(tag)}
+                </.badge>
+              </div>
             </div>
           </article>
         </section>
@@ -75,4 +84,10 @@ defmodule MiseWeb.Public.BrowseHTML do
   end
 
   defp label(atom), do: atom |> Atom.to_string() |> String.replace("_", " ")
+
+  defp meal_label(:meal_breakfast), do: "Breakfast"
+  defp meal_label(:meal_lunch), do: "Lunch"
+  defp meal_label(:meal_dinner), do: "Dinner"
+  defp meal_label(:meal_snacks), do: "Snacks"
+  defp meal_label(other), do: to_string(other)
 end

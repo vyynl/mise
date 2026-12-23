@@ -138,7 +138,7 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
                                                    │
                                    user review / structured corrections
                                                    │
-                                        Recipes.commit_import/3
+                         Recipes.commit_import/3 or commit_import_many/3
 ```
 
 - **Field-level extraction.** A JSON-LD `Recipe` node is input, not an
@@ -146,6 +146,46 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   the static HTML; the proposal records `:json_ld`, `:html` or `:missing` per
   field and shows warnings in the review screen. Human durations
   (`20 min + brine`, `1 hr 5 min`, `8-12 hr`) parse alongside ISO 8601.
+- **Multiple recipes on one page.** `Importer.parse_many/2` and
+  `fetch_many/2` collect every JSON-LD `Recipe` node from top-level scripts,
+  arrays and `@graph`, recovering raw control characters inside JSON strings
+  before decoding. Pages that render several recipes in one HTML ingredients
+  and directions pair are split deterministically by repeated recipe-title
+  headings shared by both containers, as on the saved weeknight-meals fixture.
+  When the split is not reliable, the page stays one proposal with a warning.
+  HTML fallback fields from one recipe are never reused for another.
+- **Reviewed multi-import.** When a URL yields several proposals,
+  `/recipes/import` shows a chooser with a count, titles, ingredient counts,
+  images and warnings. The user reviews and edits the active proposal, selects
+  one or more recipes, and confirms. `Recipes.commit_import_many/3` commits the
+  selected proposals as separate recipes in one transaction, so a validation
+  failure rolls back all of them. Separate recipes do not become `component_of`
+  children. Chat and LLM output still only link to the import page.
+- **Sectioned recipes.** Instruction headings (`Pork:`, `## Sauce`, HTML
+  `<h1>`-`<h6>` or a bare `Note` heading) become named sections in
+  `Mise.Recipes.Instructions`. The recipe pages pair each section with its
+  matching ingredient group, including fuzzy title matching for source pages
+  whose ingredient and step headings differ slightly, render the section
+  ingredients with a bold label, and number each step individually. The import
+  review shows one editable title per section with its ingredients and steps
+  grouped together. Recipe pages show the description under the photo and a
+  combined all-ingredients dropdown; `IngredientSummary` folds repeated
+  ingredients from multiple sections into one row and sums compatible units.
+  Displayed ingredient lines keep the readable source text rather than
+  scattering parsed notes and weights. Imported JSON-LD descriptions and HTML
+  meta descriptions populate the existing `recipes.notes` field; line endings
+  and stray control characters normalize on import and save.
+- **Preview, Edit and Cook modes.** Clicking a recipe opens the preview at
+  `/recipes/:id`. `/recipes/:id/edit` is the sectioned editor, where sections
+  and ingredient rows can be added or removed. Each section carries one title,
+  structured ingredient rows with quantity, measure, name, notes, and an
+  existing-ingredient match or new-ingredient choice, plus its steps.
+  `/recipes/:id/cook` is the focused read-only cooking
+  view with per-step checkboxes, progress, and a timer panel.
+  `Mise.Recipes.CookTimers` suggests timers from prep/cook times and durations
+  written in steps, alongside custom timers. Recipe and Cook pages use the full
+  window width with a responsive section layout instead of a narrow reading
+  column.
 - `raw_ingredients` preserves imported text; `recipe_ingredients` is the
   structured projection (group, quantity, measure, ingredient, notes, resolved
   catalog ingredient, dimension, grams). Bulk/volume conversion happens only
@@ -166,11 +206,26 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   `raw_weight_per_serving_g * yield_multiplier_cooked`; otherwise `:unknown`,
   never guessed.
 
+## Manual schedule blocks
+
+The week calendar preview on `/plans/:week_start` shows meal slots, prep
+sessions, and manual schedule blocks for the household. Blocks are owned by one
+member and stored in `schedule_blocks` through `Mise.Schedule`; they can be
+one-off, all-day, or repeat every 1 to 4 weeks on the anchor date's weekday with
+an optional end date. Clicking a day opens the schedule drawer to add, edit, or
+delete a block. The planner reads blocked minutes through
+`Mise.Schedule.InternalApi` and subtracts them from that cook's dinner
+active-minute budget before selecting recipes, so recurring commitments are
+accounted for automatically. External calendar sync is intentionally deferred.
+
 ## Public surface
 
-`/r/:slug` and `/browse` are unauthenticated and read-only. They run through a
-rate-limiting plug and only define GET routes. `public` controls whether a
-recipe is listed in `/browse`; every recipe still has a public URL at
+`/`, `/recipes`, `/r/:slug` and `/browse` are unauthenticated and read-only when
+no session is present. Anonymous `/` shows a public recipe spotlight; anonymous
+`/recipes` lists only published recipes. Signed-in `/` and `/recipes` keep the
+household dashboard and full recipe catalog. Public pages run through the
+rate-limiting plug and define no write routes. `public` controls whether a
+recipe appears in the public listings; every recipe still has a public URL at
 `/r/:slug`, as the spec requires.
 
 ## Nutrition safety
@@ -261,8 +316,8 @@ text ──▶ Classifier (ordered rules + conversation state)
 - **Validators are changesets, not writes.** They normalize and shape-check the
   payload; existence, ownership and authorization belong to the typed handler.
 - **Production handlers are typed modules.** `Mise.Router.Handlers` maps the
-  `recipe.*`, `plan.*`, `availability.*`, `profile.prefs_capture` and
-  `shopping.*` intents to functions that re-authorize the actor, re-read live
+  `recipe.*`, `plan.*`, `availability.*`, `profile.*` and `shopping.*` intents
+  to functions that re-authorize the actor, re-read live
   state, call the owning context and return a typed result. There is no
   `:default` handler: an unmapped intent still clarifies with
   `:handler_unavailable`, so no unvalidated path can write. See
@@ -486,9 +541,10 @@ shopping_items ── source: plan_generated | rolling | manual | chat
 - **Derived, not copied.** Plan items are rebuilt from slots on approval and
   removed on unapproval; checked items stay as purchase history. Manual and
   rolling items are never touched.
-- **Purchase units.** Requirements are summed in grams, then rounded to whole
-  purchase units, so two recipes needing 75 g each buy one onion. Unknown
-  amounts stay nil.
+- **Purchase units.** Every recipe amount converts to grams through the
+  ingredient conversion pipeline, sums across recipes, and rounds once to the
+  ingredient's default purchase unit, so mixed units still buy one onion rather
+  than two rows. Unknown amounts stay nil.
 - **Live co-edit.** Every committed write broadcasts; other open lists reload.
   A toggle is a compare-and-set on the stored checkbox state, so a concurrent
   edit returns `:stale` and the LiveView restores its previous assigns.
@@ -496,6 +552,10 @@ shopping_items ── source: plan_generated | rolling | manual | chat
   are removed by unapproving or editing the plan. Per-row delete and category
   override are offered only for manual/rolling items so reconciliation cannot
   silently undo the user's action.
+- **Master list.** The *Master* tab after *All* lists every catalog ingredient
+  and manual item name ever logged with an editable default quantity and unit.
+  Checking adds a `:rolling` item with those defaults; unchecking removes
+  rolling/manual rows and refuses plan-only rows.
 - **Offline replay.** Items are keyed by client-generated UUIDs. The PWA outbox
   replays through one typed boundary, with explicit-state checks rather than the
   live compare-and-set. See [Offline and PWA](#offline-and-pwa) and
@@ -566,11 +626,13 @@ service worker ── static shell + /assets/* (stale-while-revalidate)
   `BarcodeDetector` and `getUserMedia` when the browser supports them, requires
   HTTPS or localhost, and falls back to manual entry on unsupported browsers or
   denied permission.
-- Cookbook-photo import is read-only. `/recipes/import` accepts a JPEG, PNG or
-  WebP upload, sends it to the configured vision adapter, and turns the returned
-  text into the same review proposal as a URL import. The adapter output is
-  schema-validated and nutrition-filtered before review; the upload itself is
-  not stored. No key means a clear "vision not configured" message, not a crash.
+- Cookbook-photo import is read-only. `/recipes/import` accepts up to five
+  JPEG, PNG or WebP photos for one recipe (from a phone camera or photo library,
+  or files on a computer), sends them together to the configured vision
+  adapter, and turns the returned text into the same review proposal as a URL
+  import. The adapter output is schema-validated and nutrition-filtered before
+  review; the uploads themselves are not stored. No key means a clear "vision
+  not configured" message, not a crash.
   The photo path reuses `LLM_API_KEY` and `LLM_BASE_URL` by default and runs
   `deepseek-flash`, so one key covers text and images. `LLM_VISION_*` are
   optional overrides for a different vision provider.
@@ -583,8 +645,8 @@ service worker ── static shell + /assets/* (stale-while-revalidate)
   `show_nutrition` change clears model prose but does not re-filter cards already
   on screen; cards contain catalog dish names, portions, waste counts and
   shopping rows, not macros.
-- Chat turns are synchronous. A classification miss can make two model calls
-  before the reply paints; there is no streaming or pending affordance yet. The
+- Chat turns run asynchronously with a pending indicator. A classification miss
+  can make two model calls before the reply paints; there is no streaming. The
   per-user turn budget bounds the rate and therefore the spend.
 - Chat transcripts are ephemeral (socket assigns). A reload starts a new
   conversation, and the held proposal is lost, by design, so no stale preview
@@ -648,5 +710,4 @@ Camera barcode scanning works when the browser supports `BarcodeDetector` and
 the page is served over HTTPS or localhost; manual entry remains the fallback.
 Cookbook-photo import uses `LLM_API_KEY` and `deepseek-flash` by default, so
 one key covers text and images. `LLM_VISION_*` overrides remain available for
-another vision provider. `profile.goals_set` still clarifies in chat until
-its owning handler exists.
+another vision provider. Nothing in the MVP remains unimplemented.
