@@ -11,7 +11,12 @@ Mise runs as one Docker container. Everything durable lives in a single `/data` 
 
 ## Quick start (Docker)
 
-Run these from the repository checkout.
+The minimal path is the tracked [`compose.yaml`](../compose.yaml): edit its
+`PUBLIC_URL` and `SECRET_KEY_BASE` values, then run `docker compose up -d --build`.
+For the full stack with every optional environment setting and Portainer
+defaults, copy `.env.example` to `.env`, fill in the two required values, and
+use [`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml). The plain
+Docker equivalent is below. Run these from the repository checkout.
 
 ```bash
 docker build -t mise:latest .
@@ -19,7 +24,7 @@ docker build -t mise:latest .
 docker run -d --name mise \
   -p 127.0.0.1:4000:4000 \
   -e PUBLIC_URL=http://localhost:4000 \
-  -e SECRET_KEY_BASE="$(openssl rand -hex 32)" \
+  -e SECRET_KEY_BASE="$(openssl rand -hex 64)" \
   -e DATABASE_PATH=/data/mise.db \
   -v mise_data:/data \
   mise:latest
@@ -41,7 +46,7 @@ There is no self-registration. Add other household members from `/admin/users`.
 ## Portainer
 
 1. Build the image on the host, or publish it to a registry and set `MISE_IMAGE` to that tag.
-2. In Portainer, create a stack from [`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml).
+2. In Portainer, create a stack from [`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml). It is the full Compose stack; the minimal [`compose.yaml`](../compose.yaml) is also valid for a quick local run.
 3. Fill in `PUBLIC_URL` and `SECRET_KEY_BASE` (and any optional keys you want). Deploy.
 4. Open the stack's console and run `/app/bin/create-admin` with `MISE_ADMIN_EMAIL` and `MISE_ADMIN_NAME` set to create the first account.
 
@@ -69,17 +74,23 @@ There are no DNS, certificate, tunnel or Cloudflare settings in this repository.
 | `POOL_SIZE` | no | Database connection pool size; default `5`. |
 | `BACKUP_PATH` | no | Snapshot folder; default next to the database in `/data/backups`. |
 | `BACKUP_RETENTION_DAYS` | no | Delete nightly snapshots older than this; default `14`. |
-| `DNS_CLUSTER_QUERY` | no | Erlang clustering; leave blank for a single container. |
 | `LLM_API_KEY` | no | Enables chat answers and cookbook-photo import. Works with any OpenAI-compatible provider. |
 | `LLM_BASE_URL` | no | Provider address; default `https://api.deepseek.com`. |
 | `LLM_MODEL` | no | Text model; default `deepseek-chat`. |
 | `LLM_VISION_MODEL` | no | Image model; default `deepseek-flash`. |
+| `LLM_VISION_API_KEY` | no | Optional vision key override; defaults to `LLM_API_KEY`. |
+| `LLM_VISION_BASE_URL` | no | Optional vision provider address; defaults to `LLM_BASE_URL`. |
 | `LLM_TIMEOUT_MS` | no | Per-call timeout; default `30000`. |
 | `LLM_CACHE_TTL_DAYS` | no | How long model answers are cached; default `14`. |
-| `GITHUB_*` / `GOOGLE_*` | no | Optional linked sign-in identities. |
+| `OPEN_FOOD_FACTS_BASE_URL` | no | Open Food Facts base URL; default `https://world.openfoodfacts.org`. |
+| `USDA_FDC_BASE_URL` | no | USDA FDC base URL; default `https://api.nal.usda.gov`. |
 | `USDA_FDC_API_KEY` | no | Barcode fallback after Open Food Facts. |
+| `GITHUB_*` / `GOOGLE_*` | no | Optional linked sign-in identities. |
 
-Older `DEEPSEEK_*` and `PHOTO_IMPORT_*` variable names still work as fallbacks. Use the `LLM_*` set for new deployments.
+The minimal `.env.example` lists only the required values and the common
+optional feature keys. Every override in this table is supported by the full
+stack in [`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml); add the
+ones you need to `.env`.
 
 ### `PUBLIC_URL` examples
 
@@ -111,7 +122,7 @@ To restore, stop the app first, then run the restore command against the volume:
 docker stop mise
 docker run --rm -v mise_data:/data \
   -e PUBLIC_URL=https://mise.example.com \
-  -e SECRET_KEY_BASE="$(openssl rand -hex 32)" \
+  -e SECRET_KEY_BASE="$(openssl rand -hex 64)" \
   -e DATABASE_PATH=/data/mise.db \
   -e MISE_RESTORE_SOURCE=/data/backups/mise-20261125T030000Z-123.db \
   mise:latest /app/bin/restore

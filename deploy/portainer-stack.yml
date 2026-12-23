@@ -1,8 +1,8 @@
-# Mise: single-container stack.
+# Mise: full single-container stack for Portainer or Docker Compose.
 #
 # Mise does not manage TLS, DNS, tunnels or reverse proxies. Set PUBLIC_URL to
-# the origin users actually type and route traffic however you prefer. See
-# docs/DEPLOYMENT.md.
+# the origin users actually type and route traffic however you prefer. Every
+# optional override is shown with its default; see docs/DEPLOYMENT.md.
 services:
   mise:
     image: ${MISE_IMAGE:-mise:latest}
@@ -18,9 +18,14 @@ services:
       POOL_SIZE: ${POOL_SIZE:-5}
       BACKUP_PATH: /data/backups
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
-      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_VISION_MODEL: ${LLM_VISION_MODEL:-deepseek-flash}
+      LLM_VISION_API_KEY: ${LLM_VISION_API_KEY:-}
+      LLM_VISION_BASE_URL: ${LLM_VISION_BASE_URL:-}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-30000}
+      LLM_CACHE_TTL_DAYS: ${LLM_CACHE_TTL_DAYS:-14}
       OPEN_FOOD_FACTS_BASE_URL: ${OPEN_FOOD_FACTS_BASE_URL:-https://world.openfoodfacts.org}
       USDA_FDC_BASE_URL: ${USDA_FDC_BASE_URL:-https://api.nal.usda.gov}
       USDA_FDC_API_KEY: ${USDA_FDC_API_KEY:-}

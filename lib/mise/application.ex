@@ -12,7 +12,6 @@ defmodule Mise.Application do
       Mise.Repo,
       {Ecto.Migrator,
        repos: Application.fetch_env!(:mise, :ecto_repos), skip: skip_migrations?()},
-      {DNSCluster, query: Application.get_env(:mise, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Mise.PubSub},
       {Oban, Application.fetch_env!(:mise, Oban)},
       Mise.RateLimiter,

@@ -35,20 +35,34 @@ public recipe page, is in [`docs/GALLERY.md`](docs/GALLERY.md).
 
 ## Run it
 
-You need Docker. The full guide, including Portainer, backups, restores and
-upgrades, is in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+You need Docker. This minimal `compose.yaml` is all you need to start Mise on
+your machine. Set `SECRET_KEY_BASE` to a fresh `mix phx.gen.secret` value and
+change `PUBLIC_URL` to the exact origin users open:
+
+```yaml
+services:
+  mise:
+    build: .
+    image: mise:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4000:4000"
+    environment:
+      PUBLIC_URL: http://localhost:4000
+      SECRET_KEY_BASE: replace-with-output-of-mix-phx-gen-secret
+    volumes:
+      - mise_data:/data
+
+volumes:
+  mise_data:
+```
+
+Save it over the tracked [`compose.yaml`](compose.yaml) (or edit that file's two
+values directly), then start Mise and create the first administrator:
 
 ```bash
-docker build -t mise .
-
-docker run -d --name mise \
-  -p 127.0.0.1:4000:4000 \
-  -v mise_data:/data \
-  -e PUBLIC_URL=http://localhost:4000 \
-  -e SECRET_KEY_BASE="$(openssl rand -hex 32)" \
-  mise
-
-docker exec -e MISE_ADMIN_EMAIL=you@example.com \
+docker compose up -d --build
+docker compose exec -e MISE_ADMIN_EMAIL=you@example.com \
   -e MISE_ADMIN_NAME="Your Name" mise /app/bin/create-admin
 ```
 
@@ -56,11 +70,13 @@ Open the printed one-time link on the device that will hold the passkey. That is
 the only account setup step; extra household members are added from
 `/admin/users`.
 
-`PUBLIC_URL` is the address a browser uses to reach Mise. Set it to that exact
-origin; passkeys need `https://` or `http://localhost`. The app does not configure
-TLS, DNS, tunnels or reverse proxies. Prefer a web UI? Import
-[`deploy/portainer-stack.yml`](deploy/portainer-stack.yml) in Portainer. For local
-development, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+`PUBLIC_URL` is the address a browser uses to reach Mise; passkeys need
+`https://` or `http://localhost`. The app does not configure TLS, DNS, tunnels
+or reverse proxies. The full stack, including every optional environment setting
+and Portainer defaults, is in
+[`deploy/portainer-stack.yml`](deploy/portainer-stack.yml). For backups, restores,
+upgrades and every env variable, see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+For local development, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## What it does
 

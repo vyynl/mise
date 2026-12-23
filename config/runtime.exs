@@ -1,17 +1,15 @@
 import Config
 
-first_env = fn names ->
-  Enum.find_value(names, fn name ->
-    case System.get_env(name) do
-      nil -> nil
-      "" -> nil
-      value -> value
-    end
-  end)
+non_empty_env = fn name ->
+  case System.get_env(name) do
+    nil -> nil
+    "" -> nil
+    value -> value
+  end
 end
 
-integer_env = fn names, default ->
-  case first_env.(names) do
+integer_env = fn name, default ->
+  case non_empty_env.(name) do
     nil -> default
     value -> String.to_integer(value)
   end
@@ -69,9 +67,9 @@ config :mise, MiseWeb.Endpoint,
 
 if config_env() != :test do
   config :mise, :barcode,
-    off_base_url: System.get_env("OPEN_FOOD_FACTS_BASE_URL") || "https://world.openfoodfacts.org",
-    usda_base_url: System.get_env("USDA_FDC_BASE_URL") || "https://api.nal.usda.gov",
-    usda_api_key: System.get_env("USDA_FDC_API_KEY")
+    off_base_url: non_empty_env.("OPEN_FOOD_FACTS_BASE_URL") || "https://world.openfoodfacts.org",
+    usda_base_url: non_empty_env.("USDA_FDC_BASE_URL") || "https://api.nal.usda.gov",
+    usda_api_key: non_empty_env.("USDA_FDC_API_KEY")
 
   # Provider settings are environment-driven, but the adapter and pricing keep
   # their config.exs values. The key is read at call time, so a missing key is a
@@ -79,21 +77,19 @@ if config_env() != :test do
   config :mise,
          :llm,
          Keyword.merge(Application.get_env(:mise, :llm, []),
-           api_key: first_env.(["LLM_API_KEY", "DEEPSEEK_API_KEY"]),
-           base_url:
-             first_env.(["LLM_BASE_URL", "DEEPSEEK_BASE_URL"]) || "https://api.deepseek.com",
-           model: first_env.(["LLM_MODEL", "DEEPSEEK_MODEL"]) || "deepseek-chat",
-           vision_model:
-             first_env.(["LLM_VISION_MODEL", "PHOTO_IMPORT_MODEL"]) || "deepseek-flash",
-           timeout_ms: integer_env.(["LLM_TIMEOUT_MS", "DEEPSEEK_TIMEOUT_MS"], 30_000),
-           cache_ttl_days: integer_env.(["LLM_CACHE_TTL_DAYS"], 14)
+           api_key: non_empty_env.("LLM_API_KEY"),
+           base_url: non_empty_env.("LLM_BASE_URL") || "https://api.deepseek.com",
+           model: non_empty_env.("LLM_MODEL") || "deepseek-chat",
+           vision_model: non_empty_env.("LLM_VISION_MODEL") || "deepseek-flash",
+           timeout_ms: integer_env.("LLM_TIMEOUT_MS", 30_000),
+           cache_ttl_days: integer_env.("LLM_CACHE_TTL_DAYS", 14)
          )
 
   config :mise,
          :photo_import,
          Keyword.merge(Application.get_env(:mise, :photo_import, []),
-           api_key: first_env.(["LLM_VISION_API_KEY", "PHOTO_IMPORT_API_KEY", "OPENAI_API_KEY"]),
-           base_url: first_env.(["LLM_VISION_BASE_URL", "PHOTO_IMPORT_BASE_URL"])
+           api_key: non_empty_env.("LLM_VISION_API_KEY"),
+           base_url: non_empty_env.("LLM_VISION_BASE_URL")
          )
 end
 
@@ -141,8 +137,6 @@ if config_env() == :prod do
       environment variable SECRET_KEY_BASE is missing.
       You can generate one by calling: mix phx.gen.secret
       """
-
-  config :mise, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
   # WebAuthn binds credentials to the public origin; OAuth callbacks must be
   # registered at the same origin. Both derive from PUBLIC_URL.

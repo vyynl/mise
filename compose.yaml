@@ -1,0 +1,17 @@
+# Minimal Docker Compose stack. See deploy/portainer-stack.yml for the full
+# stack with every optional environment setting and healthcheck.
+services:
+  mise:
+    build: .
+    image: mise:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4000:4000"
+    environment:
+      PUBLIC_URL: http://localhost:4000
+      SECRET_KEY_BASE: replace-with-output-of-mix-phx-gen-secret
+    volumes:
+      - mise_data:/data
+
+volumes:
+  mise_data:
