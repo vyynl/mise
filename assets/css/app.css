@@ -282,6 +282,19 @@
     color: var(--color-base-content);
   }
 
+  .rating-picker .rating-fill {
+    transition: width 180ms var(--ease-out);
+  }
+
+  .rating-picker .rating-star {
+    transform-origin: center;
+    transition: transform 140ms var(--ease-standard);
+  }
+
+  .rating-picker .rating-star.is-hovered {
+    transform: scale(1.08);
+  }
+
   /* Eight top-level destinations need a slightly tighter fit before xl. */
   @media (min-width: 1024px) and (max-width: 1279px) {
     .top-nav {

@@ -108,6 +108,93 @@ const CopyLink = {
   },
 }
 
+const RatingPicker = {
+  mounted() {
+    this.fills = Array.from(this.el.querySelectorAll("[data-star-fill]"))
+    this.label = this.el.closest("form")?.querySelector("[data-rating-label]")
+    this.current = Number(this.el.dataset.ratingCurrent || 0) || 0
+    this.previewValue = null
+    this.pointerInside = false
+
+    this.onPointerOver = (event) => {
+      const button = event.target.closest("[data-rating-value]")
+      if (!button || !this.el.contains(button)) return
+      this.previewValue = Number(button.dataset.ratingValue)
+      this.markHovered(button.closest(".rating-star"))
+      this.apply(this.previewValue)
+    }
+    this.onPointerLeave = () => {
+      this.pointerInside = false
+      this.previewValue = null
+      this.markHovered(null)
+      this.apply(this.current)
+    }
+    this.onFocusIn = (event) => {
+      const button = event.target.closest("[data-rating-value]")
+      if (!button || !this.el.contains(button)) return
+      this.previewValue = Number(button.dataset.ratingValue)
+      this.markHovered(button.closest(".rating-star"))
+      this.apply(this.previewValue)
+    }
+    this.onFocusOut = (event) => {
+      if (this.el.contains(event.relatedTarget)) return
+      this.previewValue = null
+      this.markHovered(null)
+      this.apply(this.current)
+    }
+
+    this.onPointerEnter = () => (this.pointerInside = true)
+
+    this.el.addEventListener("pointerover", this.onPointerOver)
+    this.el.addEventListener("pointerenter", this.onPointerEnter)
+    this.el.addEventListener("pointerleave", this.onPointerLeave)
+    this.el.addEventListener("focusin", this.onFocusIn)
+    this.el.addEventListener("focusout", this.onFocusOut)
+    this.apply(this.current)
+  },
+
+  updated() {
+    this.fills = Array.from(this.el.querySelectorAll("[data-star-fill]"))
+    this.label = this.el.closest("form")?.querySelector("[data-rating-label]")
+    this.current = Number(this.el.dataset.ratingCurrent || 0) || 0
+
+    if (this.previewValue === null) this.apply(this.current)
+  },
+
+  markHovered(star) {
+    this.el.querySelectorAll(".rating-star.is-hovered").forEach((el) => el.classList.remove("is-hovered"))
+    if (star) star.classList.add("is-hovered")
+  },
+
+  apply(value) {
+    const rating = Number.isFinite(value) ? Math.max(0, Math.min(5, value)) : 0
+
+    this.fills.forEach((fill) => {
+      const index = Number(fill.dataset.starIndex)
+      const percent = Math.max(0, Math.min(1, rating - (index - 1))) * 100
+      fill.style.width = `${percent}%`
+    })
+
+    if (this.label) {
+      this.label.textContent =
+        rating > 0 ? `${formatRatingValue(rating)} of 5 stars` : "Choose 0.5 to 5 stars"
+    }
+  },
+
+  destroyed() {
+    this.el.removeEventListener("pointerover", this.onPointerOver)
+    this.el.removeEventListener("pointerenter", this.onPointerEnter)
+    this.el.removeEventListener("pointerleave", this.onPointerLeave)
+    this.el.removeEventListener("focusin", this.onFocusIn)
+    this.el.removeEventListener("focusout", this.onFocusOut)
+  },
+}
+
+const formatRatingValue = (value) => {
+  const rounded = Math.round(value * 10) / 10
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+}
+
 const ViewPreference = {
   mounted() {
     this.key = `mise:view:${this.el.dataset.viewKey || "default"}`
@@ -141,7 +228,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, BarcodeScanner, ChatScroll, CopyLink, ViewPreference},
+  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, BarcodeScanner, ChatScroll, CopyLink, ViewPreference, RatingPicker},
 })
 
 // Show progress bar on live navigation and form submits

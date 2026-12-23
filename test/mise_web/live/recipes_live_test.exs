@@ -351,31 +351,74 @@ defmodule MiseWeb.RecipesLiveTest do
     assert html =~ "Not cooked yet"
     assert has_element?(view, ~s(button[aria-label="Open ratings and comments"]))
     assert has_element?(view, "#recipe-ratings")
+    assert has_element?(view, ~s(#recipe-rating-eaten-on[value="#{Date.utc_today()}"]))
 
     view
     |> element(~s(#recipe-ratings button[phx-click="set_rating"][phx-value-rating="4.5"]))
     |> render_click()
 
+    eaten_on = Date.add(Date.utc_today(), -2)
+
     html =
       view
       |> form("#recipe-rating-form", %{
         "rating[rating]" => "4.5",
-        "rating[comment]" => "Crisp and cozy."
+        "rating[comment]" => "Crisp and cozy.",
+        "rating[eaten_on]" => Date.to_iso8601(eaten_on)
       })
       |> render_submit()
 
     assert html =~ "Rating saved."
     assert html =~ "Crisp and cozy."
     assert html =~ "4.5"
+    assert_push_event(view, "close-dialog", %{id: "recipe-ratings"})
 
     rating = Recipes.get_recipe_rating(recipe.id, user.id)
-    assert rating.rating_date == Date.utc_today()
+    assert rating.rating_date == eaten_on
     assert Decimal.equal?(rating.rating, Decimal.new("4.5"))
     assert rating.comment == "Crisp and cozy."
 
     html = render_click(view, "mark_cooked")
     assert html =~ "Marked cooked today."
     assert Recipes.get_recipe(recipe.id).last_cooked_on == Date.utc_today()
+  end
+
+  test "updating a rating keeps the eaten-on date and closes the drawer", %{conn: conn} do
+    user = user_fixture()
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Updateable Soup"}, user)
+    yesterday = Date.add(Date.utc_today(), -1)
+
+    {:ok, _rating} =
+      Recipes.rate_recipe(recipe, user, %{
+        "rating" => "3",
+        "comment" => "Fine.",
+        "eaten_on" => Date.to_iso8601(yesterday)
+      })
+
+    conn = log_in(conn, user)
+    {:ok, view, _html} = live(conn, ~p"/recipes/#{recipe.id}")
+
+    assert has_element?(view, ~s(#recipe-rating-eaten-on[value="#{yesterday}"]))
+
+    view
+    |> element(~s(#recipe-ratings button[phx-click="set_rating"][phx-value-rating="5"]))
+    |> render_click()
+
+    html =
+      view
+      |> form("#recipe-rating-form", %{
+        "rating[rating]" => "5",
+        "rating[comment]" => "Better today.",
+        "rating[eaten_on]" => Date.to_iso8601(Date.utc_today())
+      })
+      |> render_submit()
+
+    assert html =~ "Rating saved."
+    assert_push_event(view, "close-dialog", %{id: "recipe-ratings"})
+
+    rating = Recipes.get_recipe_rating(recipe.id, user.id)
+    assert Decimal.equal?(rating.rating, Decimal.new("5"))
+    assert rating.rating_date == Date.utc_today()
   end
 
   test "creates a recipe with an uploaded image", %{conn: conn} do

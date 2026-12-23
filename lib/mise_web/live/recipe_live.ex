@@ -63,6 +63,7 @@ defmodule MiseWeb.RecipeLive do
       |> assign(:my_rating, nil)
       |> assign(:selected_rating, nil)
       |> assign(:rating_comment, "")
+      |> assign(:rating_date, Date.to_iso8601(Date.utc_today()))
       |> assign(:rating_errors, [])
       |> assign(:last_cooked_on, nil)
       |> assign(:page_title, "New recipe")
@@ -283,7 +284,10 @@ defmodule MiseWeb.RecipeLive do
 
   def handle_event("rating_form_changed", %{"rating" => params}, socket) do
     authorize_state(socket, fn socket ->
-      socket = assign(socket, :rating_comment, params["comment"] || "")
+      socket =
+        socket
+        |> assign(:rating_comment, params["comment"] || "")
+        |> assign(:rating_date, params["eaten_on"] || socket.assigns.rating_date)
 
       socket =
         case parse_rating_value(params["rating"]) do
@@ -390,6 +394,7 @@ defmodule MiseWeb.RecipeLive do
             my_rating={@my_rating}
             selected_rating={@selected_rating}
             rating_comment={@rating_comment}
+            rating_date={@rating_date}
             rating_errors={@rating_errors}
             last_cooked_on={@last_cooked_on}
             plan_add_open={@plan_add_open}
@@ -433,6 +438,7 @@ defmodule MiseWeb.RecipeLive do
   attr :my_rating, :any, required: true
   attr :selected_rating, :any, required: true
   attr :rating_comment, :string, required: true
+  attr :rating_date, :string, required: true
   attr :rating_errors, :list, required: true
   attr :last_cooked_on, :any, required: true
   attr :plan_add_open, :boolean, required: true
@@ -713,7 +719,7 @@ defmodule MiseWeb.RecipeLive do
             <p class="text-[0.8125rem] font-medium">Your rating</p>
             <div class="mt-1.5 flex flex-wrap items-center gap-3">
               <.rating_picker rating={@selected_rating} />
-              <span class="text-sm muted">
+              <span class="text-sm muted" data-rating-label>
                 {if @selected_rating,
                   do: "#{format_rating(@selected_rating)} of 5 stars",
                   else: "Choose 0.5 to 5 stars"}
@@ -725,19 +731,28 @@ defmodule MiseWeb.RecipeLive do
               value={@selected_rating && format_rating(@selected_rating)}
             />
           </div>
-          <.field
-            for="recipe-rating-comment"
-            label="Comment"
-            hint="Optional. Saved with today's date."
-          >
-            <textarea
-              id="recipe-rating-comment"
-              name="rating[comment]"
-              rows="3"
-              placeholder="What did you think?"
-              class="textarea textarea-bordered w-full"
-            >{@rating_comment}</textarea>
-          </.field>
+          <div class="grid gap-3 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-start">
+            <.field for="recipe-rating-eaten-on" label="Eaten on" hint="Defaults to today.">
+              <input
+                id="recipe-rating-eaten-on"
+                type="date"
+                name="rating[eaten_on]"
+                value={@rating_date}
+                max={Date.to_iso8601(Date.utc_today())}
+                required
+                class="input input-bordered w-full"
+              />
+            </.field>
+            <.field for="recipe-rating-comment" label="Comment" hint="Optional.">
+              <textarea
+                id="recipe-rating-comment"
+                name="rating[comment]"
+                rows="3"
+                placeholder="What did you think?"
+                class="textarea textarea-bordered w-full"
+              >{@rating_comment}</textarea>
+            </.field>
+          </div>
           <p :for={message <- @rating_errors} class="text-sm text-error">{message}</p>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Saving…">
@@ -775,16 +790,36 @@ defmodule MiseWeb.RecipeLive do
   defp rating_stars(assigns) do
     ~H"""
     <span class="inline-flex items-center gap-0.5" aria-hidden="true">
-      <span :for={index <- 1..5} class="relative inline-grid size-4 place-items-center">
-        <.icon name="hero-star" class="size-4 text-base-content/25" />
+      <span :for={index <- 1..5} class="relative inline-grid size-4 shrink-0 place-items-center">
+        <.star_shape class="block size-4 text-base-content/25" />
         <span
-          class="absolute inset-0 overflow-hidden"
+          class="absolute inset-y-0 left-0 overflow-hidden"
           style={"width: #{star_fill(@rating, index)}%"}
         >
-          <.icon name="hero-star-solid" class="size-4 text-warning" />
+          <.star_shape filled class="block size-4 text-warning" />
         </span>
       </span>
     </span>
+    """
+  end
+
+  attr :filled, :boolean, default: false
+  attr :class, :any, default: nil
+
+  defp star_shape(assigns) do
+    ~H"""
+    <svg
+      viewBox="0 0 24 24"
+      class={@class}
+      fill={if @filled, do: "currentColor", else: "none"}
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M11.48 3.499a.562.562 0 0 1 1.04 0l2.125 5.111a.563.563 0 0 0 .475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 0 0-.182.557l1.285 5.385a.562.562 0 0 1-.84.61l-4.725-2.885a.562.562 0 0 0-.586 0L6.982 20.54a.562.562 0 0 1-.84-.61l1.285-5.386a.562.562 0 0 0-.182-.557l-4.204-3.602a.562.562 0 0 1 .321-.988l5.518-.442a.563.563 0 0 0 .475-.345L11.48 3.5Z" />
+    </svg>
     """
   end
 
@@ -792,15 +827,24 @@ defmodule MiseWeb.RecipeLive do
 
   defp rating_picker(assigns) do
     ~H"""
-    <div class="inline-flex items-center gap-0.5" role="group" aria-label="Choose star rating">
-      <div :for={index <- 1..5} class="relative inline-flex">
-        <span class="pointer-events-none relative inline-grid size-8 place-items-center">
-          <.icon name="hero-star" class="size-7 text-base-content/25" />
+    <div
+      id="recipe-rating-picker"
+      class="rating-picker inline-flex items-center gap-0.5"
+      role="group"
+      aria-label="Choose star rating"
+      phx-hook="RatingPicker"
+      data-rating-current={@rating || ""}
+    >
+      <div :for={index <- 1..5} class="rating-star relative inline-flex">
+        <span class="pointer-events-none relative inline-grid size-8 shrink-0 place-items-center">
+          <.star_shape class="block size-7 text-base-content/25" />
           <span
-            class="absolute inset-0 overflow-hidden"
+            class="rating-fill absolute inset-y-0 left-0 overflow-hidden"
+            data-star-fill
+            data-star-index={index}
             style={"width: #{star_fill(@rating, index)}%"}
           >
-            <.icon name="hero-star-solid" class="size-7 text-warning" />
+            <.star_shape filled class="block size-7 text-warning" />
           </span>
         </span>
         <button
@@ -808,6 +852,7 @@ defmodule MiseWeb.RecipeLive do
           class="absolute inset-y-0 left-0 w-1/2 cursor-pointer"
           phx-click="set_rating"
           phx-value-rating={index - 0.5}
+          data-rating-value={index - 0.5}
           aria-label={"Rate #{format_rating(index - 0.5)} of 5 stars"}
           title={"Rate #{format_rating(index - 0.5)} of 5 stars"}
         ></button>
@@ -816,6 +861,7 @@ defmodule MiseWeb.RecipeLive do
           class="absolute inset-y-0 right-0 w-1/2 cursor-pointer"
           phx-click="set_rating"
           phx-value-rating={index}
+          data-rating-value={index}
           aria-label={"Rate #{format_rating(index)} of 5 stars"}
           title={"Rate #{format_rating(index)} of 5 stars"}
         ></button>
@@ -2637,6 +2683,12 @@ defmodule MiseWeb.RecipeLive do
     my_rating = Enum.find(ratings, &(&1.user_id == user.id))
     last_cooked_on = max_date(recipe.last_cooked_on, WeekPlans.last_cooked_on(recipe.id))
 
+    rating_date =
+      case my_rating do
+        %{rating_date: %Date{} = date} -> date
+        _other -> Date.utc_today()
+      end
+
     socket
     |> assign(:ratings, ratings)
     |> assign(:users_by_id, users_by_id)
@@ -2644,6 +2696,7 @@ defmodule MiseWeb.RecipeLive do
     |> assign(:my_rating, my_rating)
     |> assign(:selected_rating, my_rating && rating_number(my_rating.rating))
     |> assign(:rating_comment, (my_rating && my_rating.comment) || "")
+    |> assign(:rating_date, Date.to_iso8601(rating_date))
     |> assign(:rating_errors, [])
     |> assign(:last_cooked_on, last_cooked_on)
   end
@@ -2651,15 +2704,22 @@ defmodule MiseWeb.RecipeLive do
   defp save_rating(socket, user, params) do
     case socket.assigns.recipe do
       %Recipe{} = recipe ->
-        case Recipes.rate_recipe(recipe, user, Map.take(params, ["rating", "comment"])) do
+        attrs = Map.take(params, ["rating", "comment", "eaten_on"])
+
+        case Recipes.rate_recipe(recipe, user, attrs) do
           {:ok, _rating} ->
-            {:noreply, socket |> load_rating_state(recipe) |> put_flash(:info, "Rating saved.")}
+            {:noreply,
+             socket
+             |> load_rating_state(recipe)
+             |> put_flash(:info, "Rating saved.")
+             |> push_event("close-dialog", %{id: "recipe-ratings"})}
 
           {:error, %Ecto.Changeset{} = changeset} ->
             {:noreply,
              socket
              |> assign(:selected_rating, parse_rating_number(params["rating"]))
              |> assign(:rating_comment, params["comment"] || "")
+             |> assign(:rating_date, params["eaten_on"] || socket.assigns.rating_date)
              |> assign(:rating_errors, error_messages(changeset))}
         end
 

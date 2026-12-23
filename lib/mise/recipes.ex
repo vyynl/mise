@@ -224,8 +224,9 @@ defmodule Mise.Recipes do
   @doc """
   Creates or updates a member's half-star rating and optional comment.
 
-  `rating_date` is set automatically to today's date on every write. A rating
-  outside 0.5–5.0 in half-star steps is rejected by the changeset.
+  `eaten_on` (or `rating_date`) selects the day the recipe was eaten and
+  defaults to today when omitted. Future dates and ratings outside 0.5–5.0 in
+  half-star steps are rejected by the changeset.
   """
   def rate_recipe(%Recipe{id: recipe_id}, %Mise.Accounts.User{id: user_id}, attrs)
       when is_map(attrs) do
@@ -235,7 +236,7 @@ defmodule Mise.Recipes do
         user_id: user_id,
         rating: attr(attrs, :rating),
         comment: attr(attrs, :comment),
-        rating_date: Date.utc_today()
+        rating_date: eaten_on(attrs)
       }
 
     recipe_id
@@ -243,6 +244,28 @@ defmodule Mise.Recipes do
     |> Kernel.||(%RecipeRating{})
     |> RecipeRating.changeset(rating_attrs)
     |> Repo.insert_or_update()
+  end
+
+  defp eaten_on(attrs) do
+    case attr(attrs, :eaten_on) || attr(attrs, :rating_date) do
+      nil ->
+        Date.utc_today()
+
+      "" ->
+        Date.utc_today()
+
+      %Date{} = date ->
+        date
+
+      value when is_binary(value) ->
+        case Date.from_iso8601(String.trim(value)) do
+          {:ok, date} -> date
+          {:error, _reason} -> value
+        end
+
+      value ->
+        value
+    end
   end
 
   @doc "Marks a recipe as cooked on `date` (today by default)."

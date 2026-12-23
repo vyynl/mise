@@ -202,11 +202,13 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   window width with a responsive section layout instead of a narrow reading
   column.
 - **Ratings and taste context.** `recipe_ratings` stores one half-star rating
-  plus optional comment per member and recipe (1–5 in 0.5 steps), with
-  `rating_date` set automatically to today on save. The signed-in recipe page
-  shows the average rating, opens the full comments drawer when clicked, and
-  shows a last-cooked piece (manual "I cooked this" or the latest past plan
-  slot/prep session). Rating summaries and filtered comments are read through
+  plus optional comment per member and recipe (1–5 in 0.5 steps), with an
+  editable `Eaten on` date that defaults to today and rejects future dates. The
+  signed-in recipe page shows the average rating, opens the full comments
+  drawer when clicked, previews half-star fills on hover, closes the drawer
+  after a successful save, and shows a last-cooked piece (manual "I cooked
+  this" or the latest past plan slot/prep session). Rating summaries and
+  filtered comments are read through
   `Mise.Recipes.InternalApi` by the planner pool and solver: high-rated or
   praised recipes get a slightly shorter repeat window and a tie-breaking
   scoring preference, while low-rated recipes get a slightly longer one.

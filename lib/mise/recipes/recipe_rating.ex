@@ -2,9 +2,8 @@ defmodule Mise.Recipes.RecipeRating do
   @moduledoc """
   A household member's half-star rating and optional comment for one recipe.
 
-  Ratings are unique per `(recipe_id, user_id)`. `rating_date` is always set by
-  the context to the current date when the rating is created or updated; it is
-  never accepted from the form.
+  Ratings are unique per `(recipe_id, user_id)`. `rating_date` records when the
+  recipe was eaten; the context defaults it to today and rejects future dates.
   """
 
   use Ecto.Schema
@@ -28,6 +27,7 @@ defmodule Mise.Recipes.RecipeRating do
     |> cast(attrs, [:recipe_id, :user_id, :rating, :comment, :rating_date])
     |> normalize_comment()
     |> validate_required([:recipe_id, :user_id, :rating, :rating_date])
+    |> validate_rating_date_not_future()
     |> validate_number(:rating,
       greater_than_or_equal_to: 0.5,
       less_than_or_equal_to: 5,
@@ -52,6 +52,20 @@ defmodule Mise.Recipes.RecipeRating do
       value ->
         value
     end)
+  end
+
+  defp validate_rating_date_not_future(changeset) do
+    case get_field(changeset, :rating_date) do
+      %Date{} = date ->
+        if Date.compare(date, Date.utc_today()) == :gt do
+          add_error(changeset, :rating_date, "cannot be in the future")
+        else
+          changeset
+        end
+
+      _other ->
+        changeset
+    end
   end
 
   defp validate_half_step(changeset, field) do

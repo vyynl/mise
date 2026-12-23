@@ -32,6 +32,28 @@ defmodule Mise.Recipes.RatingTest do
     assert length(Recipes.list_ratings(recipe.id)) == 1
   end
 
+  test "uses the selected eaten-on date and rejects future dates", %{user: user, recipe: recipe} do
+    yesterday = Date.add(Date.utc_today(), -1)
+
+    assert {:ok, rating} =
+             Recipes.rate_recipe(recipe, user, %{
+               "rating" => "4",
+               "eaten_on" => Date.to_iso8601(yesterday)
+             })
+
+    assert rating.rating_date == yesterday
+
+    tomorrow = Date.add(Date.utc_today(), 1)
+
+    assert {:error, %Ecto.Changeset{errors: errors}} =
+             Recipes.rate_recipe(recipe, user, %{
+               "rating" => "4",
+               "eaten_on" => Date.to_iso8601(tomorrow)
+             })
+
+    assert Keyword.get(errors, :rating_date)
+  end
+
   test "rejects ratings outside 0.5 to 5 in half-star steps", %{user: user, recipe: recipe} do
     for invalid <- ["0", "2.3", "5.5", "abc", ""] do
       assert {:error, %Ecto.Changeset{}} =
