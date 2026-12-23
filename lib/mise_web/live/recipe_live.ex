@@ -397,7 +397,7 @@ defmodule MiseWeb.RecipeLive do
 
         <section
           :if={@recipe.notes}
-          class="index-card border-l-4 border-l-primary/60 p-4 sm:p-5"
+          class="index-card section-accent section-accent-primary p-4 sm:p-5"
           aria-labelledby="recipe-description-heading"
         >
           <h2 id="recipe-description-heading" class="eyebrow mb-2">Description</h2>
@@ -1242,7 +1242,7 @@ defmodule MiseWeb.RecipeLive do
         />
       </fieldset>
 
-      <div class="flex flex-wrap items-center justify-end gap-2 border-t border-base-200 pt-5">
+      <div class="form-actions pt-5">
         <button type="submit" class="btn btn-primary" phx-disable-with="Saving…">
           {if @recipe, do: "Save changes", else: "Create recipe"}
         </button>

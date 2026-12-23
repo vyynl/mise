@@ -579,7 +579,7 @@ defmodule MiseWeb.RecipeImportLive do
                 :for={{candidate, index} <- Enum.with_index(@proposals)}
                 id={"import-candidate-#{index}"}
                 data-proposal-index={index}
-                class="rounded-box border border-base-300 p-3"
+                class="index-card-flat p-3"
               >
                 <div class="flex flex-wrap items-start justify-between gap-3">
                   <label class="flex min-w-0 items-center gap-2">
@@ -793,7 +793,7 @@ defmodule MiseWeb.RecipeImportLive do
                   <section
                     :for={{section, section_index} <- Enum.with_index(review_sections(@proposal))}
                     id={"import-section-#{section_index}"}
-                    class="space-y-3 rounded-box border border-base-300 p-3 sm:p-4"
+                    class="index-card-flat space-y-3 p-3 sm:p-4"
                   >
                     <.field for={"import-section-#{section_index}-title"} label="Section title">
                       <input
@@ -1049,7 +1049,7 @@ defmodule MiseWeb.RecipeImportLive do
                 />
               </fieldset>
 
-              <div class="flex justify-end gap-2 border-t border-base-200 pt-4">
+              <div class="form-actions">
                 <button type="submit" class="btn btn-primary" phx-disable-with="Saving…">
                   {if length(@proposals) > 1, do: "Import selected", else: "Import recipe"}
                 </button>

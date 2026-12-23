@@ -141,7 +141,9 @@ defmodule MiseWeb.AdminLive.Users do
             <span class="label-text">Show nutrition to this user</span>
           </label>
           <div class="sm:col-span-2">
-            <button type="submit" class="btn btn-primary">Create user</button>
+            <button type="submit" class="btn btn-primary" phx-disable-with="Creating…">
+              Create user
+            </button>
           </div>
         </form>
       </section>
@@ -184,7 +186,7 @@ defmodule MiseWeb.AdminLive.Users do
               <span class="label-text">Nutrition</span>
             </label>
             <div class="flex gap-2">
-              <button type="submit" class="btn btn-sm">Save</button>
+              <button type="submit" class="btn btn-sm" phx-disable-with="Saving…">Save</button>
             </div>
           </form>
 

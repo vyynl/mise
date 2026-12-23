@@ -644,7 +644,7 @@ defmodule MiseWeb.PlanLive do
                 phx-click="panel_toggle_eater"
                 phx-value-id={user.id}
                 class={["btn btn-xs", MapSet.member?(@panel.eaters, user.id) && "btn-primary"]}
-                aria-pressed={MapSet.member?(@panel.eaters, user.id)}
+                aria-pressed={to_string(MapSet.member?(@panel.eaters, user.id))}
               >
                 {user.display_name}
               </button>
@@ -660,7 +660,7 @@ defmodule MiseWeb.PlanLive do
                 phx-click="panel_toggle_cook"
                 phx-value-id={user.id}
                 class={["btn btn-xs", MapSet.member?(@panel.cooks, user.id) && "btn-primary"]}
-                aria-pressed={MapSet.member?(@panel.cooks, user.id)}
+                aria-pressed={to_string(MapSet.member?(@panel.cooks, user.id))}
               >
                 {user.display_name}
               </button>
@@ -862,7 +862,7 @@ defmodule MiseWeb.PlanLive do
     ~H"""
     <button
       type="button"
-      class="pressable flex w-full min-w-0 items-center gap-2 rounded-field border border-base-200 px-2 py-1.5 text-left hover:bg-base-200"
+      class="pressable hl flex w-full min-w-0 items-center gap-2 rounded-field border border-base-200 px-2 py-1.5 text-left"
       phx-click={JS.push("open_slot", value: %{"id" => @slot.id})}
       aria-label={"Edit #{user_name(@slot.user_id, @users_by_id)} #{Week.slot_label(@slot.slot_type)}"}
     >
@@ -1039,7 +1039,7 @@ defmodule MiseWeb.PlanLive do
         >
           <button
             type="button"
-            class="flex w-full items-center justify-between gap-2 rounded-field px-1 py-1 text-left hover:bg-base-200"
+            class="hl flex w-full items-center justify-between gap-2 rounded-field px-1 py-1 text-left"
             phx-click={
               JS.push("open_day", value: %{"date" => Date.to_iso8601(date)})
               |> open_drawer("schedule-block-editor")

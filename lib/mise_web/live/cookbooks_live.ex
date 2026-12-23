@@ -131,7 +131,9 @@ defmodule MiseWeb.CookbooksLive do
                 checked={@form.public == "true"}
                 hint="Public cookbooks are read-only and can be opened without signing in."
               />
-              <button type="submit" class="btn btn-primary btn-sm">Create cookbook</button>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-sm">Create cookbook</button>
+              </div>
             </form>
           </.section_card>
 
@@ -177,7 +179,7 @@ defmodule MiseWeb.CookbooksLive do
 
           <section
             :if={@cookbooks.ok? and @cookbooks.result == []}
-            class="card border border-base-300 p-6"
+            class="index-card p-6"
           >
             <p class="font-medium">No published cookbooks yet.</p>
             <p class="mt-1 text-sm opacity-70">Cookbooks marked public will appear here.</p>
@@ -204,7 +206,7 @@ defmodule MiseWeb.CookbooksLive do
 
   defp cookbook_card(assigns) do
     ~H"""
-    <article class="group relative flex h-full flex-col card border border-base-300 bg-base-100 transition hover:border-primary/50">
+    <article class="cookbook-card index-card hl group relative flex h-full flex-col">
       <.link
         navigate={~p"/cookbooks/#{@cookbook.slug}"}
         class="absolute inset-0 z-0 rounded-box"

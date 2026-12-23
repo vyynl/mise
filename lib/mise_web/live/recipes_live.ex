@@ -9,6 +9,8 @@ defmodule MiseWeb.RecipesLive do
 
   use MiseWeb, :live_view
 
+  import MiseWeb.RecipeComponents
+
   alias Mise.Recipes
   alias Mise.Recipes.Recipe
 
@@ -154,7 +156,12 @@ defmodule MiseWeb.RecipesLive do
               <div class="flex items-end gap-1">
                 <div class="space-y-1">
                   <span class="block text-sm font-medium">View</span>
-                  <.view_toggle view={@view} />
+                  <.view_toggle
+                    id="recipe-view-toggle"
+                    view={@view}
+                    view_key="recipes"
+                    label="Recipe layout"
+                  />
                 </div>
                 <button
                   :if={filters_active?(@query, @role, @meal_tag, @cuisine)}
@@ -174,13 +181,20 @@ defmodule MiseWeb.RecipesLive do
             <div :for={_ <- 1..4} class="skeleton-line w-full"></div>
           </div>
 
-          <div :if={@recipes.ok? and @recipes.result != []} id="recipe-results" data-view={@view}>
+          <div
+            :if={@recipes.ok? and @recipes.result != []}
+            id="recipe-results"
+            data-view={@view}
+            data-motion-swap
+          >
             <div :if={@view == "list"} class="divide-y divide-base-200">
               <.recipe_card
                 :for={recipe <- @recipes.result}
                 recipe={recipe}
                 layout="list"
                 mode={:app}
+                show_tags
+                meta_cuisine={false}
                 meal_tag={@meal_tag}
                 role={@role}
                 cuisine={@cuisine}
@@ -192,6 +206,8 @@ defmodule MiseWeb.RecipesLive do
                 recipe={recipe}
                 layout="grid"
                 mode={:app}
+                show_tags
+                meta_cuisine={false}
                 meal_tag={@meal_tag}
                 role={@role}
                 cuisine={@cuisine}
@@ -246,7 +262,12 @@ defmodule MiseWeb.RecipesLive do
               <div class="flex items-end gap-1">
                 <div class="space-y-1">
                   <span class="block text-sm font-medium">View</span>
-                  <.view_toggle view={@view} />
+                  <.view_toggle
+                    id="recipe-view-toggle"
+                    view={@view}
+                    view_key="recipes"
+                    label="Recipe layout"
+                  />
                 </div>
                 <button
                   :if={filters_active?(@query, @role, @meal_tag, @cuisine)}
@@ -270,7 +291,7 @@ defmodule MiseWeb.RecipesLive do
 
           <section
             :if={@recipes.ok? and @recipes.result == []}
-            class="card border border-base-300 p-6"
+            class="index-card p-6"
           >
             <p class="font-medium">
               {if filters_active?(@query, @role, @meal_tag, @cuisine),
@@ -282,13 +303,20 @@ defmodule MiseWeb.RecipesLive do
             </p>
           </section>
 
-          <div :if={@recipes.ok? and @recipes.result != []} id="recipe-results" data-view={@view}>
+          <div
+            :if={@recipes.ok? and @recipes.result != []}
+            id="recipe-results"
+            data-view={@view}
+            data-motion-swap
+          >
             <div :if={@view == "list"} class="divide-y divide-base-200">
               <.recipe_card
                 :for={recipe <- @recipes.result}
                 recipe={recipe}
                 layout="list"
                 mode={:public}
+                show_tags
+                meta_cuisine={false}
                 meal_tag={@meal_tag}
                 role={@role}
                 cuisine={@cuisine}
@@ -300,6 +328,8 @@ defmodule MiseWeb.RecipesLive do
                 recipe={recipe}
                 layout="grid"
                 mode={:public}
+                show_tags
+                meta_cuisine={false}
                 meal_tag={@meal_tag}
                 role={@role}
                 cuisine={@cuisine}
@@ -309,237 +339,6 @@ defmodule MiseWeb.RecipesLive do
         </div>
       </Layouts.public>
     <% end %>
-    """
-  end
-
-  attr :recipe, :any, required: true
-  attr :layout, :string, required: true
-  attr :mode, :atom, required: true
-  attr :meal_tag, :string, default: ""
-  attr :role, :string, default: ""
-  attr :cuisine, :string, default: ""
-
-  defp recipe_card(assigns) do
-    ~H"""
-    <%= if @layout == "list" do %>
-      <article class="group relative flex flex-wrap items-center gap-3 rounded-field px-2 py-3 transition hover:bg-base-200/40">
-        <%= if @mode == :app do %>
-          <.link
-            navigate={~p"/recipes/#{@recipe.id}"}
-            class="absolute inset-0 z-0 rounded-field"
-            aria-label={"Open #{@recipe.title}"}
-          >
-            <span class="sr-only">Open {@recipe.title}</span>
-          </.link>
-        <% else %>
-          <.link
-            href={~p"/r/#{@recipe.slug}"}
-            class="absolute inset-0 z-0 rounded-field"
-            aria-label={"Open #{@recipe.title}"}
-          >
-            <span class="sr-only">Open {@recipe.title}</span>
-          </.link>
-        <% end %>
-
-        <div class="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
-          <div class="grid size-14 shrink-0 place-items-center overflow-hidden rounded-field bg-base-200">
-            <img
-              :if={@recipe.image_url}
-              src={@recipe.image_url}
-              alt=""
-              loading="lazy"
-              class="size-full object-cover"
-            />
-            <.icon
-              :if={!@recipe.image_url}
-              name="hero-photo"
-              class="size-5 text-base-content/30"
-            />
-          </div>
-
-          <div class="min-w-0 flex-1 space-y-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <h2 class="font-medium group-hover:underline">{@recipe.title}</h2>
-              <.badge :if={@recipe.public and @mode == :app} tone={:success}>public</.badge>
-              <.badge :if={meal_tags(@recipe) == []} tone={:warning}>unplanned</.badge>
-            </div>
-            <p class="text-xs muted">
-              {@recipe.servings} servings · {time_summary(@recipe)}
-            </p>
-            <div class="pointer-events-auto relative z-20 flex flex-wrap gap-1 pt-0.5">
-              <.recipe_tag_chips
-                recipe={@recipe}
-                meal_tag={@meal_tag}
-                role={@role}
-                cuisine={@cuisine}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div class="relative z-20 flex items-center gap-1">
-          <a
-            :if={@recipe.public}
-            href={~p"/r/#{@recipe.slug}"}
-            target="_blank"
-            rel="noopener"
-            class="btn btn-ghost btn-sm"
-            aria-label={"Open public page for #{@recipe.title} in a new tab"}
-            title="Open public page in a new tab"
-          >
-            <.icon name="hero-arrow-top-right-on-square" class="size-4" />
-          </a>
-        </div>
-      </article>
-    <% else %>
-      <article class="group relative flex h-full flex-col overflow-hidden rounded-box border border-base-300 bg-base-100 transition hover:border-primary/50">
-        <%= if @mode == :app do %>
-          <.link
-            navigate={~p"/recipes/#{@recipe.id}"}
-            class="absolute inset-0 z-0"
-            aria-label={"Open #{@recipe.title}"}
-          >
-            <span class="sr-only">Open {@recipe.title}</span>
-          </.link>
-        <% else %>
-          <.link
-            href={~p"/r/#{@recipe.slug}"}
-            class="absolute inset-0 z-0"
-            aria-label={"Open #{@recipe.title}"}
-          >
-            <span class="sr-only">Open {@recipe.title}</span>
-          </.link>
-        <% end %>
-
-        <div class="pointer-events-none relative z-10 flex h-full flex-col">
-          <div class="h-40 bg-base-200">
-            <img
-              :if={@recipe.image_url}
-              src={@recipe.image_url}
-              alt=""
-              loading="lazy"
-              class="h-full w-full object-cover"
-            />
-          </div>
-          <div class="flex flex-1 flex-col gap-2 p-4">
-            <div class="flex flex-wrap items-center gap-2">
-              <h2 class="font-display text-lg font-semibold group-hover:underline">
-                {@recipe.title}
-              </h2>
-              <.badge :if={@recipe.public and @mode == :app} tone={:success}>public</.badge>
-              <.badge :if={meal_tags(@recipe) == []} tone={:warning}>unplanned</.badge>
-            </div>
-            <p :if={@recipe.notes} class="line-clamp-2 text-sm opacity-70">{@recipe.notes}</p>
-            <p class="text-xs muted">{@recipe.servings} servings · {time_summary(@recipe)}</p>
-            <div class="pointer-events-auto relative z-20 mt-auto flex flex-wrap gap-1 pt-1">
-              <.recipe_tag_chips
-                recipe={@recipe}
-                meal_tag={@meal_tag}
-                role={@role}
-                cuisine={@cuisine}
-              />
-            </div>
-          </div>
-        </div>
-
-        <a
-          :if={@recipe.public}
-          href={~p"/r/#{@recipe.slug}"}
-          target="_blank"
-          rel="noopener"
-          class="btn btn-ghost btn-xs absolute right-2 top-2 z-20 bg-base-100/90"
-          aria-label={"Open public page for #{@recipe.title} in a new tab"}
-          title="Open public page in a new tab"
-        >
-          <.icon name="hero-arrow-top-right-on-square" class="size-3.5" />
-        </a>
-      </article>
-    <% end %>
-    """
-  end
-
-  attr :recipe, :any, required: true
-  attr :meal_tag, :string, default: ""
-  attr :role, :string, default: ""
-  attr :cuisine, :string, default: ""
-
-  defp recipe_tag_chips(assigns) do
-    ~H"""
-    <div class="flex flex-wrap gap-1">
-      <button
-        :for={tag <- meal_tags(@recipe)}
-        type="button"
-        phx-click="filter_meal"
-        phx-value-meal={meal_filter_value(tag)}
-        class={tag_chip_class(meal_tag_class(tag), @meal_tag == meal_filter_value(tag))}
-        aria-pressed={@meal_tag == meal_filter_value(tag)}
-        title={"Filter by #{meal_label(tag)}"}
-      >
-        {meal_label(tag)}
-      </button>
-      <button
-        type="button"
-        phx-click="filter_role"
-        phx-value-role={Atom.to_string(@recipe.role)}
-        class={tag_chip_class(role_tag_class(), @role == Atom.to_string(@recipe.role))}
-        aria-pressed={@role == Atom.to_string(@recipe.role)}
-        title={"Filter by #{label(@recipe.role)}"}
-      >
-        {label(@recipe.role)}
-      </button>
-      <button
-        :if={present?(@recipe.cuisine)}
-        type="button"
-        phx-click="filter_cuisine"
-        phx-value-cuisine={@recipe.cuisine}
-        class={tag_chip_class(cuisine_tag_class(), cuisine_active?(@cuisine, @recipe.cuisine))}
-        aria-pressed={cuisine_active?(@cuisine, @recipe.cuisine)}
-        title={"Filter by #{@recipe.cuisine}"}
-      >
-        {@recipe.cuisine}
-      </button>
-    </div>
-    """
-  end
-
-  attr :view, :string, required: true
-
-  defp view_toggle(assigns) do
-    ~H"""
-    <div
-      id="recipe-view-toggle"
-      class="inline-flex h-8 items-center rounded-field border border-base-300 bg-base-200/60 p-0.5"
-      role="group"
-      aria-label="Recipe layout"
-      phx-hook="ViewPreference"
-      data-view-key="recipes"
-      data-current-view={@view}
-    >
-      <button
-        type="button"
-        phx-click="set_view"
-        phx-value-view="list"
-        data-view-option="list"
-        class={["btn btn-ghost btn-xs gap-1", @view == "list" && "bg-base-100 shadow-sm"]}
-        aria-pressed={@view == "list"}
-        title="List view"
-      >
-        <.icon name="hero-list-bullet" class="size-3.5" />
-        <span class="hidden sm:inline">List</span>
-      </button>
-      <button
-        type="button"
-        phx-click="set_view"
-        phx-value-view="grid"
-        data-view-option="grid"
-        class={["btn btn-ghost btn-xs gap-1", @view == "grid" && "bg-base-100 shadow-sm"]}
-        aria-pressed={@view == "grid"}
-        title="Grid view"
-      >
-        <.icon name="hero-squares-2x2" class="size-3.5" />
-        <span class="hidden sm:inline">Grid</span>
-      </button>
-    </div>
     """
   end
 
@@ -607,59 +406,8 @@ defmodule MiseWeb.RecipesLive do
     [{"breakfast", "Breakfast"}, {"lunch", "Lunch"}, {"dinner", "Dinner"}, {"snacks", "Snacks"}]
   end
 
-  defp meal_tags(recipe) do
-    [
-      meal_breakfast: "Breakfast",
-      meal_lunch: "Lunch",
-      meal_dinner: "Dinner",
-      meal_snacks: "Snacks"
-    ]
-    |> Enum.filter(fn {field, _label} -> Map.get(recipe, field) end)
-    |> Enum.map(&elem(&1, 0))
-  end
-
-  defp meal_label(:meal_breakfast), do: "Breakfast"
-  defp meal_label(:meal_lunch), do: "Lunch"
-  defp meal_label(:meal_dinner), do: "Dinner"
-  defp meal_label(:meal_snacks), do: "Snacks"
-  defp meal_label(other), do: to_string(other)
-
-  defp meal_filter_value(:meal_breakfast), do: "breakfast"
-  defp meal_filter_value(:meal_lunch), do: "lunch"
-  defp meal_filter_value(:meal_dinner), do: "dinner"
-  defp meal_filter_value(:meal_snacks), do: "snacks"
-
-  defp role_tag_class do
-    "border-base-300 bg-base-200 text-base-content/80"
-  end
-
-  defp cuisine_tag_class do
-    "border-violet-200 bg-violet-100 text-violet-900 dark:border-violet-700/60 dark:bg-violet-900/30 dark:text-violet-100"
-  end
-
-  defp tag_chip_class(color_class, active?) do
-    [
-      "badge badge-sm cursor-pointer whitespace-nowrap border capitalize transition hover:brightness-95",
-      color_class,
-      active? && "ring-2 ring-primary/50 ring-offset-1 ring-offset-base-100"
-    ]
-  end
-
-  defp cuisine_active?("", _cuisine), do: false
-
-  defp cuisine_active?(left, right) do
-    String.downcase(left) == String.downcase(right)
-  end
-
   defp filters_active?(query, role, meal_tag, cuisine) do
     String.trim(query) != "" or role != "" or meal_tag != "" or cuisine != ""
-  end
-
-  defp present?(value), do: is_binary(value) and String.trim(value) != ""
-
-  defp time_summary(recipe) do
-    total = Recipe.elapsed_minutes(recipe)
-    if total > 0, do: "#{total} min", else: "time unknown"
   end
 
   defp label(atom), do: atom |> to_string() |> String.replace("_", " ")

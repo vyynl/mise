@@ -506,7 +506,7 @@ defmodule MiseWeb.RecipeCookLive do
 
       <section
         :if={@recipe.notes}
-        class="rounded-box border-l-4 border-l-primary/60 border-y border-r border-base-300 p-4 sm:p-5"
+        class="index-card section-accent section-accent-primary p-4 sm:p-5"
       >
         <h2 class="eyebrow mb-2">Description</h2>
         <p class="whitespace-pre-line leading-relaxed">{@recipe.notes}</p>
@@ -522,7 +522,7 @@ defmodule MiseWeb.RecipeCookLive do
           </div>
           <div class="h-2 w-full overflow-hidden rounded-full bg-base-200 sm:w-48">
             <div
-              class="h-full rounded-full bg-primary transition-all"
+              class="cook-progress h-full rounded-full bg-primary"
               style={"width: #{progress_percent(@checked, @sections)}%"}
             >
             </div>
@@ -642,7 +642,7 @@ defmodule MiseWeb.RecipeCookLive do
       <details
         :if={length(@sections) > 1 and @ingredient_summary != []}
         id="total-ingredients"
-        class="rounded-box border border-base-300"
+        class="index-card overflow-hidden"
       >
         <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3">
           <span class="font-display text-lg font-semibold">All ingredients</span>
@@ -659,7 +659,7 @@ defmodule MiseWeb.RecipeCookLive do
       <div :if={@sections != []} class="space-y-5">
         <section
           :for={{section, section_index} <- Enum.with_index(@sections)}
-          class="overflow-hidden rounded-box border border-base-300"
+          class="index-card overflow-hidden"
         >
           <div class="flex items-center gap-3 border-b border-base-300 bg-base-200/50 px-4 py-3">
             <span class="grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 font-display text-sm font-semibold text-primary">
@@ -705,18 +705,18 @@ defmodule MiseWeb.RecipeCookLive do
                 :for={{step, step_index} <- Enum.with_index(section.steps)}
                 type="button"
                 class={[
-                  "group flex w-full items-start gap-3 rounded-field px-2 py-2 text-left transition hover:bg-base-200/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                  "step-row group flex w-full items-start gap-3 rounded-field px-2 py-2 text-left",
                   step_checked?(@checked, section_index, step_index) && "opacity-60"
                 ]}
                 phx-click="toggle_step"
                 phx-value-section={section_index}
                 phx-value-step={step_index}
-                aria-pressed={step_checked?(@checked, section_index, step_index)}
+                aria-pressed={to_string(step_checked?(@checked, section_index, step_index))}
                 aria-label={"Mark step #{step_index + 1} complete"}
               >
                 <span
                   class={[
-                    "mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border transition",
+                    "step-check mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border",
                     if(step_checked?(@checked, section_index, step_index),
                       do: "border-primary bg-primary text-primary-content",
                       else: "border-base-300 bg-base-100 group-hover:border-primary/60"

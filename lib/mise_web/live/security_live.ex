@@ -208,7 +208,9 @@ defmodule MiseWeb.SecurityLive do
                   class="input input-bordered"
                 />
               </label>
-              <button type="submit" class="btn btn-primary">Confirm</button>
+              <button type="submit" class="btn btn-primary" phx-disable-with="Confirming…">
+                Confirm
+              </button>
             </form>
           </div>
         <% else %>
@@ -267,7 +269,11 @@ defmodule MiseWeb.SecurityLive do
             checked={@current_user.show_nutrition}
             hint="Off by default. When off, no Mise surface, including chat, shows numbers or judgmental food language."
           />
-          <button type="submit" class="btn btn-primary">Save profile</button>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" phx-disable-with="Saving…">
+              Save profile
+            </button>
+          </div>
         </form>
       </section>
     </Layouts.app>

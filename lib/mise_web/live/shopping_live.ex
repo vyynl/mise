@@ -179,7 +179,7 @@ defmodule MiseWeb.ShoppingLive do
                 type="button"
                 phx-click="filter"
                 phx-value-filter={value}
-                aria-pressed={@filter == atom}
+                aria-pressed={to_string(@filter == atom)}
                 class={["btn btn-sm join-item", @filter == atom && "btn-active"]}
               >
                 {label} <span class="opacity-60">({count})</span>
@@ -192,6 +192,7 @@ defmodule MiseWeb.ShoppingLive do
               data-offline-requires-network
               data-confirm="Remove all bought items? Plan-generated items are kept."
               class="btn btn-ghost btn-sm"
+              phx-disable-with="Clearing…"
             >
               Clear bought
             </button>
@@ -268,7 +269,9 @@ defmodule MiseWeb.ShoppingLive do
                   </option>
                 </select>
               </label>
-              <button type="submit" class="btn btn-primary btn-sm w-full">Add</button>
+              <button type="submit" class="btn btn-primary btn-sm w-full" phx-disable-with="Adding…">
+                Add
+              </button>
             </form>
 
             <p :for={message <- @form_errors} class="text-sm text-error">{message}</p>
@@ -294,7 +297,7 @@ defmodule MiseWeb.ShoppingLive do
               <li
                 :for={entry <- entries}
                 id={"master-item-#{entry.item.id}"}
-                class="flex flex-wrap items-center gap-3 px-4 py-2"
+                class="row-highlight hl flex flex-wrap items-center gap-3 px-4 py-2"
               >
                 <button
                   type="button"
@@ -390,7 +393,7 @@ defmodule MiseWeb.ShoppingLive do
                 :for={item <- items}
                 id={"shopping-item-#{item.id}"}
                 data-item-uuid={item.uuid}
-                class="flex flex-wrap items-center gap-3 px-4 py-2"
+                class="row-highlight hl flex flex-wrap items-center gap-3 px-4 py-2"
               >
                 <button
                   type="button"

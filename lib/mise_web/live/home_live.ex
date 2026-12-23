@@ -158,7 +158,7 @@ defmodule MiseWeb.HomeLive do
 
           <.link
             href={~p"/r/#{featured.slug}"}
-            class="grid overflow-hidden rounded-box border border-base-300 bg-base-100 transition hover:border-primary/50 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]"
+            class="hl recipe-card index-card grid overflow-hidden lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]"
           >
             <div class="min-h-64 bg-base-200">
               <img
@@ -184,7 +184,7 @@ defmodule MiseWeb.HomeLive do
             <.link
               :for={recipe <- more}
               href={~p"/r/#{recipe.slug}"}
-              class="card overflow-hidden border border-base-300 bg-base-100 transition hover:border-primary/50"
+              class="hl recipe-card index-card overflow-hidden"
             >
               <div class="h-40 bg-base-200">
                 <img
@@ -398,7 +398,7 @@ defmodule MiseWeb.HomeLive do
     <.link
       navigate={@meal.recipe && ~p"/recipes/#{@meal.recipe.id}"}
       class={[
-        "index-card pressable flex min-w-0 gap-3 overflow-hidden p-3",
+        "hl index-card pressable flex min-w-0 gap-3 overflow-hidden p-3",
         is_nil(@meal.recipe) && "pointer-events-none"
       ]}
     >
@@ -460,7 +460,7 @@ defmodule MiseWeb.HomeLive do
         <.link
           :for={recipe <- @recipes}
           navigate={~p"/recipes/#{recipe.id}"}
-          class="index-card pressable group overflow-hidden"
+          class="hl recipe-card index-card pressable group overflow-hidden"
         >
           <img
             :if={recipe.image_url}
@@ -492,7 +492,10 @@ defmodule MiseWeb.HomeLive do
   defp action_strip(assigns) do
     ~H"""
     <section class="index-card flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm">
-      <.link navigate={~p"/shopping"} class="flex items-center gap-2 font-medium">
+      <.link
+        navigate={~p"/shopping"}
+        class="hl flex items-center gap-2 rounded-field px-1.5 py-1 font-medium"
+      >
         <.icon name="hero-shopping-cart" class="size-4 text-primary" />
         <span>{@summary.shopping.to_buy} to buy</span>
         <span :if={@summary.shopping.bought > 0} class="muted">
@@ -500,15 +503,24 @@ defmodule MiseWeb.HomeLive do
         </span>
       </.link>
       <span class="hidden h-4 w-px bg-base-300 sm:block" aria-hidden="true" />
-      <.link navigate={~p"/recipes/import"} class="flex items-center gap-2">
+      <.link
+        navigate={~p"/recipes/import"}
+        class="hl flex items-center gap-2 rounded-field px-1.5 py-1"
+      >
         <.icon name="hero-arrow-down-tray" class="size-4" /> Import a recipe
       </.link>
       <span class="hidden h-4 w-px bg-base-300 sm:block" aria-hidden="true" />
-      <.link navigate={~p"/settings/planning"} class="flex items-center gap-2">
+      <.link
+        navigate={~p"/settings/planning"}
+        class="hl flex items-center gap-2 rounded-field px-1.5 py-1"
+      >
         <.icon name="hero-adjustments-horizontal" class="size-4" /> Planning
       </.link>
       <span class="hidden h-4 w-px bg-base-300 sm:block" aria-hidden="true" />
-      <.link navigate={~p"/settings/security"} class="flex items-center gap-2">
+      <.link
+        navigate={~p"/settings/security"}
+        class="hl flex items-center gap-2 rounded-field px-1.5 py-1"
+      >
         <.icon name="hero-shield-check" class="size-4" /> Security
       </.link>
     </section>

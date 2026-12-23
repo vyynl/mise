@@ -591,7 +591,7 @@ defmodule MiseWeb.PlanningLive do
               class="textarea textarea-bordered w-full"
               placeholder="Compose a draft, edit it, then approve."
             >{@draft}</textarea>
-            <div class="flex flex-wrap gap-2">
+            <div class="form-actions justify-start">
               <button type="button" phx-click="compose_statement" class="btn btn-ghost">
                 Compose draft
               </button>
@@ -618,7 +618,7 @@ defmodule MiseWeb.PlanningLive do
           :for={{key, label} <- section_tabs()}
           type="button"
           role="tab"
-          aria-selected={@section == key}
+          aria-selected={to_string(@section == key)}
           phx-click="section"
           phx-value-section={key}
           class={["btn btn-sm", @section == key && "btn-active"]}

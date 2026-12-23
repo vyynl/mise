@@ -43,7 +43,7 @@ defmodule MiseWeb.Public.BrowseHTML do
 
         <section
           :if={@recipes == []}
-          class="card border border-base-300 bg-base-100 p-6 text-sm opacity-70"
+          class="index-card p-6 text-sm muted"
         >
           No public recipes match.
         </section>
@@ -51,7 +51,7 @@ defmodule MiseWeb.Public.BrowseHTML do
         <section class="grid gap-4 sm:grid-cols-2">
           <article
             :for={recipe <- @recipes}
-            class="card border border-base-300 bg-base-100 overflow-hidden"
+            class="index-card recipe-card hl overflow-hidden"
           >
             <img
               :if={recipe.image_url}
@@ -60,7 +60,7 @@ defmodule MiseWeb.Public.BrowseHTML do
               class="h-40 w-full object-cover"
             />
             <div class="p-4 space-y-1">
-              <h2 class="font-semibold">
+              <h2 class="font-display text-lg font-semibold">
                 <.link href={~p"/r/#{recipe.slug}"} class="link link-hover">{recipe.title}</.link>
               </h2>
               <p class="text-xs opacity-70">

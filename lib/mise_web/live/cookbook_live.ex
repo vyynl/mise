@@ -10,8 +10,9 @@ defmodule MiseWeb.CookbookLive do
 
   use MiseWeb, :live_view
 
+  import MiseWeb.RecipeComponents
+
   alias Mise.{Cookbooks, Recipes}
-  alias Mise.Recipes.Recipe
 
   on_mount {MiseWeb.Auth, :current_user}
 
@@ -413,13 +414,18 @@ defmodule MiseWeb.CookbookLive do
 
       <section
         :if={present?(@cookbook.description)}
-        class="rounded-box border-l-4 border-l-primary/60 border-y border-r border-base-300 p-4 sm:p-5"
+        class="index-card section-accent section-accent-primary p-4 sm:p-5"
       >
         <p class="whitespace-pre-line leading-relaxed">{@cookbook.description}</p>
       </section>
 
       <div :if={@contents.chapters != [] or @contents.unassigned != []} class="flex justify-end">
-        <.view_toggle view={@view} />
+        <.view_toggle
+          id="cookbook-view-toggle"
+          view={@view}
+          view_key="cookbooks"
+          label="Cookbook layout"
+        />
       </div>
 
       <div :if={@contents.chapters != []} class="space-y-10">
@@ -493,124 +499,16 @@ defmodule MiseWeb.CookbookLive do
           else: "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
         )
       ]}
+      data-view={@view}
+      data-motion-swap
     >
-      <article
+      <.recipe_card
         :for={recipe <- @recipes}
-        class={[
-          "group relative border border-base-300 bg-base-100 transition hover:border-primary/50",
-          if(@view == "list",
-            do: "flex flex-wrap items-center gap-3 rounded-field px-2 py-3 hover:bg-base-200/40",
-            else: "flex h-full flex-col overflow-hidden rounded-box"
-          )
-        ]}
-      >
-        <%= if @signed_in? do %>
-          <.link
-            navigate={~p"/recipes/#{recipe.id}"}
-            class="absolute inset-0 z-0"
-            aria-label={"Open #{recipe.title}"}
-          >
-            <span class="sr-only">Open {recipe.title}</span>
-          </.link>
-        <% else %>
-          <.link
-            href={~p"/r/#{recipe.slug}"}
-            class="absolute inset-0 z-0"
-            aria-label={"Open #{recipe.title}"}
-          >
-            <span class="sr-only">Open {recipe.title}</span>
-          </.link>
-        <% end %>
-
-        <%= if @view == "list" do %>
-          <div class="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
-            <div class="grid size-12 shrink-0 place-items-center overflow-hidden rounded-field bg-base-200">
-              <img
-                :if={recipe.image_url}
-                src={recipe.image_url}
-                alt=""
-                loading="lazy"
-                class="size-full object-cover"
-              />
-              <.icon
-                :if={!recipe.image_url}
-                name="hero-photo"
-                class="size-4 text-base-content/30"
-              />
-            </div>
-            <div class="min-w-0 flex-1">
-              <h3 class="font-medium group-hover:underline">{recipe.title}</h3>
-              <p class="text-xs muted">
-                {recipe.servings} servings · {time_summary(recipe)}
-                <span :if={recipe.cuisine}> · {recipe.cuisine}</span>
-              </p>
-            </div>
-          </div>
-        <% else %>
-          <div class="pointer-events-none relative z-10 flex h-full flex-col">
-            <div class="h-36 bg-base-200">
-              <img
-                :if={recipe.image_url}
-                src={recipe.image_url}
-                alt=""
-                loading="lazy"
-                class="h-full w-full object-cover"
-              />
-            </div>
-            <div class="space-y-1 p-4">
-              <h3 class="font-display text-lg font-semibold group-hover:underline">
-                {recipe.title}
-              </h3>
-              <p :if={recipe.notes} class="line-clamp-2 text-sm opacity-75">{recipe.notes}</p>
-              <p class="text-xs muted">
-                {recipe.servings} servings · {time_summary(recipe)}
-                <span :if={recipe.cuisine}> · {recipe.cuisine}</span>
-              </p>
-            </div>
-          </div>
-        <% end %>
-      </article>
-    </div>
-    """
-  end
-
-  attr :view, :string, required: true
-
-  defp view_toggle(assigns) do
-    ~H"""
-    <div
-      id="cookbook-view-toggle"
-      class="inline-flex items-center rounded-field border border-base-300 bg-base-200/60 p-0.5"
-      role="group"
-      aria-label="Cookbook layout"
-      phx-hook="ViewPreference"
-      data-view-key="cookbooks"
-      data-current-view={@view}
-    >
-      <button
-        type="button"
-        phx-click="set_view"
-        phx-value-view="list"
-        data-view-option="list"
-        class={["btn btn-ghost btn-xs gap-1", @view == "list" && "bg-base-100 shadow-sm"]}
-        aria-pressed={@view == "list"}
-        title="List view"
-      >
-        <.icon name="hero-list-bullet" class="size-3.5" />
-        <span class="hidden sm:inline">List</span>
-      </button>
-      <button
-        type="button"
-        phx-click="set_view"
-        phx-value-view="grid"
-        data-view-option="grid"
-        class={["btn btn-ghost btn-xs gap-1", @view == "grid" && "bg-base-100 shadow-sm"]}
-        aria-pressed={@view == "grid"}
-        title="Grid view"
-      >
-        <.icon name="hero-squares-2x2" class="size-3.5" />
-        <span class="hidden sm:inline">Grid</span>
-      </button>
+        recipe={recipe}
+        layout={@view}
+        mode={if @signed_in?, do: :app, else: :public}
+        heading_level={3}
+      />
     </div>
     """
   end
@@ -633,7 +531,10 @@ defmodule MiseWeb.CookbookLive do
 
       <div class="mt-6 space-y-6">
         <div class="grid gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-          <.section_card title="Cookbook details" class="h-full border-l-4 border-l-primary/50">
+          <.section_card
+            title="Cookbook details"
+            class="section-accent section-accent-primary h-full"
+          >
             <:actions>
               <.badge :if={@cookbook.public} tone={:success}>public</.badge>
               <.badge :if={!@cookbook.public} tone={:muted}>private</.badge>
@@ -669,8 +570,7 @@ defmodule MiseWeb.CookbookLive do
                 checked={@cookbook.public}
                 hint="Public cookbooks are read-only and can be opened without signing in."
               />
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <button type="submit" class="btn btn-primary btn-sm">Save details</button>
+              <div class="form-actions-split">
                 <button
                   type="button"
                   class="btn btn-ghost btn-sm text-error"
@@ -678,6 +578,9 @@ defmodule MiseWeb.CookbookLive do
                   data-confirm={"Delete #{@cookbook.title}? Recipes themselves are not deleted."}
                 >
                   <.icon name="hero-trash" class="size-4" /> Delete cookbook
+                </button>
+                <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Saving…">
+                  Save details
                 </button>
               </div>
             </form>
@@ -687,7 +590,7 @@ defmodule MiseWeb.CookbookLive do
             title="Add a recipe"
             subtitle="Pick a recipe and optionally a chapter. Recipes can belong to several cookbooks."
             id="add-recipes"
-            class="h-full border-l-4 border-l-accent/50"
+            class="section-accent section-accent-accent h-full"
           >
             <:actions>
               <.badge tone={:muted}>{length(@available_recipes)} available</.badge>
@@ -718,9 +621,11 @@ defmodule MiseWeb.CookbookLive do
                   </option>
                 </select>
               </.field>
-              <button type="submit" class="btn btn-primary btn-sm">
-                <.icon name="hero-plus" class="size-4" /> Add to cookbook
-              </button>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Adding…">
+                  <.icon name="hero-plus" class="size-4" /> Add to cookbook
+                </button>
+              </div>
               <p :if={@available_recipes == []} class="text-xs muted">
                 Every recipe is already in this cookbook.
               </p>
@@ -731,6 +636,7 @@ defmodule MiseWeb.CookbookLive do
         <.section_card
           title="Chapters and recipes"
           subtitle="Drag chapters or recipes to reorder. Drag a recipe into another chapter to move it."
+          class="section-accent section-accent-secondary"
         >
           <:actions>
             <.badge tone={:muted}>{length(@contents.chapters)} chapters</.badge>
@@ -810,7 +716,9 @@ defmodule MiseWeb.CookbookLive do
                         >{entry.chapter.description}</textarea>
                       </.field>
                     </div>
-                    <button type="submit" class="btn btn-outline btn-sm">Save</button>
+                    <button type="submit" class="btn btn-outline btn-sm" phx-disable-with="Saving…">
+                      Save
+                    </button>
                   </div>
                 </form>
               </div>
@@ -844,8 +752,8 @@ defmodule MiseWeb.CookbookLive do
                 class="textarea textarea-bordered textarea-sm w-full"
               ></textarea>
             </.field>
-            <div class="sm:col-span-2">
-              <button type="submit" class="btn btn-outline btn-sm">
+            <div class="form-actions sm:col-span-2">
+              <button type="submit" class="btn btn-outline btn-sm" phx-disable-with="Adding…">
                 <.icon name="hero-plus" class="size-4" /> Add chapter
               </button>
             </div>
@@ -855,7 +763,7 @@ defmodule MiseWeb.CookbookLive do
         <.section_card
           title="Unassigned recipes"
           subtitle="Recipes without a chapter. Drag one here to move it out of a chapter."
-          class="border-l-4 border-l-secondary/40"
+          class="section-accent section-accent-secondary"
         >
           <:actions>
             <.badge tone={:muted}>{length(@contents.unassigned)} recipes</.badge>
@@ -914,6 +822,7 @@ defmodule MiseWeb.CookbookLive do
           phx-value-recipe-id={recipe.id}
           aria-label={"Remove #{recipe.title} from cookbook"}
           title="Remove from cookbook"
+          data-confirm={"Remove #{recipe.title} from this cookbook?"}
         >
           <.icon name="hero-x-mark" class="size-3.5" />
         </button>
@@ -965,11 +874,4 @@ defmodule MiseWeb.CookbookLive do
   end
 
   defp present?(value), do: is_binary(value) and String.trim(value) != ""
-
-  defp time_summary(recipe) do
-    case Recipe.elapsed_minutes(recipe) do
-      0 -> "time unknown"
-      total -> "#{total} min"
-    end
-  end
 end
