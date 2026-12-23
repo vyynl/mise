@@ -51,29 +51,41 @@ defmodule MiseWeb.Public.BrowseHTML do
         <section class="grid gap-4 sm:grid-cols-2">
           <article
             :for={recipe <- @recipes}
-            class="index-card recipe-card hl overflow-hidden"
+            class="index-card recipe-card hl group relative overflow-hidden"
           >
-            <img
-              :if={recipe.image_url}
-              src={recipe.image_url}
-              alt={recipe.title}
-              class="h-40 w-full object-cover"
-            />
-            <div class="p-4 space-y-1">
-              <h2 class="font-display text-lg font-semibold">
-                <.link href={~p"/r/#{recipe.slug}"} class="link link-hover">{recipe.title}</.link>
-              </h2>
-              <p class="text-xs opacity-70">
-                {label(recipe.role)} · {recipe.cuisine || "no cuisine"} · {recipe.servings} servings
-              </p>
-              <div :if={Mise.Recipes.Recipe.meal_tags(recipe) != []} class="flex flex-wrap gap-1 pt-1">
-                <.badge
-                  :for={tag <- Mise.Recipes.Recipe.meal_tags(recipe)}
-                  tone={:none}
-                  class={["border", meal_tag_class(tag)]}
+            <.link
+              href={~p"/r/#{recipe.slug}"}
+              class="absolute inset-0 z-0"
+              aria-label={"Open #{recipe.title}"}
+            >
+              <span class="sr-only">Open {recipe.title}</span>
+            </.link>
+            <div class="pointer-events-none relative z-10 flex h-full flex-col">
+              <img
+                :if={recipe.image_url}
+                src={recipe.image_url}
+                alt={recipe.title}
+                class="h-40 w-full object-cover"
+              />
+              <div class="p-4 space-y-1">
+                <h2 class="font-display text-lg font-semibold transition-colors group-hover:text-primary">
+                  {recipe.title}
+                </h2>
+                <p class="text-xs opacity-70">
+                  {label(recipe.role)} · {recipe.cuisine || "no cuisine"} · {recipe.servings} servings
+                </p>
+                <div
+                  :if={Mise.Recipes.Recipe.meal_tags(recipe) != []}
+                  class="flex flex-wrap gap-1 pt-1"
                 >
-                  {meal_label(tag)}
-                </.badge>
+                  <.badge
+                    :for={tag <- Mise.Recipes.Recipe.meal_tags(recipe)}
+                    tone={:none}
+                    class={["border", meal_tag_class(tag)]}
+                  >
+                    {meal_label(tag)}
+                  </.badge>
+                </div>
               </div>
             </div>
           </article>

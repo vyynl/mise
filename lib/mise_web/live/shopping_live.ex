@@ -220,9 +220,9 @@ defmodule MiseWeb.ShoppingLive do
               id="add-item"
               phx-submit="add"
               data-outbox="add"
-              class="mt-3 grid items-end gap-2 sm:grid-cols-2 md:grid-cols-5"
+              class="mt-3 grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(0,2.4fr)_5.5rem_5.5rem_minmax(0,1.2fr)_auto]"
             >
-              <label class="form-control min-w-0">
+              <label class="form-control col-span-2 min-w-0 sm:col-span-1">
                 <span class="label-text text-xs">Item</span>
                 <input
                   type="text"
@@ -269,7 +269,11 @@ defmodule MiseWeb.ShoppingLive do
                   </option>
                 </select>
               </label>
-              <button type="submit" class="btn btn-primary btn-sm w-full" phx-disable-with="Adding…">
+              <button
+                type="submit"
+                class="btn btn-primary btn-sm justify-self-end sm:justify-self-auto sm:min-w-20"
+                phx-disable-with="Adding…"
+              >
                 Add
               </button>
             </form>

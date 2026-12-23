@@ -121,13 +121,13 @@
 
 @layer base {
   :root {
-    /* Shared motion tokens: one calm speed, one standard easing curve. */
-    --motion-fast: 120ms;
-    --motion-base: 180ms;
-    --motion-slow: 280ms;
-    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    /* Shared motion tokens: soft, unhurried, and consistently eased. */
+    --motion-fast: 200ms;
+    --motion-base: 320ms;
+    --motion-slow: 480ms;
+    --ease-standard: cubic-bezier(0.25, 0.8, 0.25, 1);
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-    --ease-in: cubic-bezier(0.4, 0, 1, 1);
+    --ease-in: cubic-bezier(0.4, 0, 0.2, 1);
 
     /* Shared interaction color rulings. Highlights use the same mix across groups. */
     --hl-hover: color-mix(in oklab, var(--color-base-content) 7%, transparent);
@@ -160,6 +160,18 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
     box-shadow: 0 0 0 4px var(--hl-ring);
+  }
+
+  a:hover,
+  a:focus-visible,
+  summary:hover,
+  .link:hover,
+  .link-hover:hover {
+    text-decoration-line: none;
+  }
+
+  .link {
+    text-decoration-line: none;
   }
 
   :where(input, select, textarea):focus-visible {
@@ -312,7 +324,7 @@
     --hl-origin-x: 50%;
     --hl-origin-y: 50%;
     --hl-radius: 150%;
-    --hl-duration: var(--motion-fast);
+    --hl-duration: var(--motion-base);
     --hl-color: var(--hl-hover);
   }
 
@@ -327,7 +339,9 @@
     opacity: 0;
     pointer-events: none;
     clip-path: circle(0px at var(--hl-origin-x) var(--hl-origin-y));
-    transition: opacity var(--motion-fast) var(--ease-standard);
+    transition: opacity var(--motion-base) var(--ease-standard);
+    will-change: clip-path, opacity;
+    backface-visibility: hidden;
   }
 
   :is(.hl, .btn, .nav-link, .tab-link, .chip, .row-highlight, .recipe-card,
@@ -381,24 +395,36 @@
      Buttons and form rhythm
      ------------------------------------------------------------------------- */
   .btn {
+    width: fit-content;
+    max-width: 100%;
     gap: 0.4rem;
     font-weight: 600;
     border-radius: var(--radius-field);
-    transition:
-      background-color var(--motion-fast) var(--ease-standard),
-      border-color var(--motion-fast) var(--ease-standard),
-      color var(--motion-fast) var(--ease-standard),
-      box-shadow var(--motion-fast) var(--ease-standard),
-      transform 80ms var(--ease-standard),
-      opacity var(--motion-fast) var(--ease-standard);
+    white-space: nowrap;
+    transition-property: background-color, border-color, color, box-shadow, filter, transform, opacity !important;
+    transition-duration: var(--motion-fast) !important;
+    transition-timing-function: var(--ease-standard) !important;
+    will-change: transform;
   }
 
   .btn > :is([class*="hero-"]) {
     flex: 0 0 auto;
+    transition: transform var(--motion-fast) var(--ease-out);
+  }
+
+  .btn:not(:disabled):not([aria-disabled="true"]):not(.phx-click-loading):not(.phx-submit-loading):hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px color-mix(in oklab, var(--color-base-content) 10%, transparent);
+  }
+
+  .btn:not(:disabled):not([aria-disabled="true"]):not(.phx-click-loading):not(.phx-submit-loading):hover
+    > :is([class*="hero-"]) {
+    transform: translateY(-0.5px);
   }
 
   .btn:not(:disabled):not([aria-disabled="true"]):not(.phx-click-loading):not(.phx-submit-loading):active {
     transform: translateY(1px) scale(0.995);
+    box-shadow: 0 1px 3px color-mix(in oklab, var(--color-base-content) 10%, transparent);
   }
 
   .btn:disabled,
@@ -593,15 +619,25 @@
      panning so a finger drag reorders; the rest of the list still scrolls. */
   [data-drag-handle] { touch-action: none; user-select: none; }
   .ingredient-dragging { opacity: 0.45; }
-  tr.ingredient-drop-before > td { box-shadow: inset 0 2px 0 var(--color-primary); }
-  tr.ingredient-drop-after > td { box-shadow: inset 0 -2px 0 var(--color-primary); }
+  tr.ingredient-drop-before > td { box-shadow: inset 0 3px 0 var(--color-primary) !important; }
+  tr.ingredient-drop-after > td { box-shadow: inset 0 -3px 0 var(--color-primary) !important; }
   [data-recipe-section].ingredient-drop-before,
   [data-chapter-row].ingredient-drop-before,
-  [data-recipe-row].ingredient-drop-before { box-shadow: inset 0 2px 0 var(--color-primary); }
+  [data-recipe-row].ingredient-drop-before {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+    box-shadow: inset 0 4px 0 var(--color-primary) !important;
+    background-color: color-mix(in oklab, var(--color-primary) 5%, transparent);
+  }
   [data-recipe-section].ingredient-drop-after,
   [data-chapter-row].ingredient-drop-after,
-  [data-recipe-row].ingredient-drop-after { box-shadow: inset 0 -2px 0 var(--color-primary); }
-  .ingredient-drop-inside { box-shadow: inset 0 0 0 2px var(--color-primary); }
+  [data-recipe-row].ingredient-drop-after {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+    box-shadow: inset 0 -4px 0 var(--color-primary) !important;
+    background-color: color-mix(in oklab, var(--color-primary) 5%, transparent);
+  }
+  .ingredient-drop-inside { box-shadow: inset 0 0 0 3px var(--color-primary) !important; }
 
   /* Drag/drop indicators share one ring color and transition. */
   [data-recipe-row],
@@ -619,7 +655,6 @@
   }
 
   .ingredient-drop-inside {
-    box-shadow: inset 0 0 0 2px var(--color-primary);
     background-color: color-mix(in oklab, var(--color-primary) 5%, transparent);
   }
 
@@ -671,7 +706,32 @@
   }
 
   .motion-swap {
-    animation: mise-swap var(--motion-fast) var(--ease-out) both;
+    animation: mise-swap var(--motion-base) var(--ease-out) both;
+  }
+
+  /* Pantry table: centered columns, including the inline filter selects. */
+  .pantry-table th,
+  .pantry-table td {
+    vertical-align: top;
+    text-align: center;
+  }
+
+  .pantry-table select {
+    text-align: center;
+    text-align-last: center;
+  }
+
+  .pantry-table tbody tr {
+    transition: background-color var(--motion-fast) var(--ease-standard);
+  }
+
+  .pantry-table .pantry-cell-link {
+    cursor: pointer;
+    transition: background-color var(--motion-fast) var(--ease-standard);
+  }
+
+  .pantry-table .pantry-cell-link:hover {
+    background-color: color-mix(in oklab, var(--color-primary) 6%, transparent);
   }
 
   .is-copied {

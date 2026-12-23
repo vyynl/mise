@@ -170,7 +170,7 @@ defmodule MiseWeb.Layouts do
 
   defp brand_link(assigns) do
     ~H"""
-    <.link navigate="/" class="hl flex min-h-11 items-center gap-2 rounded-field px-1">
+    <.link navigate="/" class="flex min-h-11 items-center gap-2">
       <.brand_mark class="size-7 -translate-y-0.5" />
       <span class="font-display text-xl font-semibold tracking-tight">Mise</span>
     </.link>
@@ -334,7 +334,7 @@ defmodule MiseWeb.Layouts do
     ~H"""
     <header class="border-b border-base-300">
       <div class={["page flex min-h-14 items-center justify-between gap-3", @wide && "max-w-none"]}>
-        <.link navigate={~p"/"} class="hl flex min-h-11 items-center gap-2 rounded-field px-1">
+        <.link navigate={~p"/"} class="flex min-h-11 items-center gap-2">
           <.brand_mark class="size-[26px] -translate-y-0.5" />
           <span class="font-display text-lg font-semibold">Mise</span>
         </.link>

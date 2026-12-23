@@ -25,6 +25,8 @@ defmodule MiseWeb.CookbookLive do
      |> assign(:cookbook, nil)
      |> assign(:contents, %{cookbook: nil, chapters: [], unassigned: []})
      |> assign(:available_recipes, [])
+     |> assign(:meta_form, %{"title" => "", "description" => "", "public" => "false"})
+     |> assign(:chapter_forms, %{})
      |> assign(:view, "grid")}
   end
 
@@ -73,7 +75,8 @@ defmodule MiseWeb.CookbookLive do
          |> assign(:cookbook, cookbook)
          |> assign(:contents, contents)
          |> assign(:available_recipes, available)
-         |> assign(:page_title, cookbook.title)}
+         |> assign(:page_title, cookbook.title)
+         |> assign_edit_forms(cookbook, contents)}
     end
   end
 
@@ -100,6 +103,7 @@ defmodule MiseWeb.CookbookLive do
             |> assign(:contents, contents)
             |> assign(:available_recipes, available)
             |> assign(:page_title, cookbook.title)
+            |> assign_edit_forms(cookbook, contents)
         end
 
       _other ->
@@ -114,22 +118,16 @@ defmodule MiseWeb.CookbookLive do
 
   def handle_event("set_view", _params, socket), do: {:noreply, socket}
 
-  def handle_event("update_cookbook", %{"cookbook" => params}, socket) do
+  def handle_event("edit_changed", params, socket) do
     authorize_event(socket, fn socket ->
-      attrs = %{
-        title: params["title"] |> to_string() |> String.trim(),
-        description: blank_to_nil(params["description"]),
-        public: params["public"] == "true"
-      }
+      {:noreply, merge_edit_form(socket, params)}
+    end)
+  end
 
-      case Cookbooks.update_cookbook(socket.assigns.cookbook, attrs) do
-        {:ok, _cookbook} ->
-          socket = socket |> reload() |> put_flash(:info, "Cookbook saved.")
-          {:noreply, socket}
-
-        {:error, %Ecto.Changeset{}} ->
-          {:noreply, put_flash(socket, :error, "Could not save that cookbook.")}
-      end
+  def handle_event("save_changes", params, socket) do
+    authorize_event(socket, fn socket ->
+      socket = merge_edit_form(socket, params)
+      save_changes(socket)
     end)
   end
 
@@ -159,10 +157,6 @@ defmodule MiseWeb.CookbookLive do
           {:noreply, put_flash(socket, :error, "Give that chapter a title.")}
       end
     end)
-  end
-
-  def handle_event("update_chapter", %{"chapter" => params}, socket) do
-    authorize_event(socket, &update_chapter(&1, params))
   end
 
   def handle_event("delete_chapter", %{"id" => id}, socket) do
@@ -267,25 +261,109 @@ defmodule MiseWeb.CookbookLive do
     reload(socket)
   end
 
-  defp update_chapter(socket, params) do
-    case fetch_chapter(socket, params["id"]) do
-      {:ok, chapter} ->
-        attrs = %{
-          title: params["title"] |> to_string() |> String.trim(),
-          description: blank_to_nil(params["description"])
-        }
+  defp assign_edit_forms(socket, cookbook, contents) do
+    meta_form = %{
+      "title" => cookbook.title || "",
+      "description" => cookbook.description || "",
+      "public" => to_string(cookbook.public)
+    }
 
-        case Cookbooks.update_chapter(chapter, attrs) do
-          {:ok, _chapter} ->
-            {:noreply, socket |> reload() |> put_flash(:info, "Chapter saved.")}
+    chapter_forms =
+      Map.new(contents.chapters, fn entry ->
+        {to_string(entry.chapter.id),
+         %{
+           "title" => entry.chapter.title || "",
+           "description" => entry.chapter.description || ""
+         }}
+      end)
 
-          {:error, %Ecto.Changeset{}} ->
-            {:noreply, put_flash(socket, :error, "Give that chapter a title.")}
-        end
+    socket
+    |> assign(:meta_form, meta_form)
+    |> assign(:chapter_forms, chapter_forms)
+  end
 
-      {:error, _reason} ->
-        {:noreply, put_flash(socket, :error, "That chapter no longer exists.")}
+  defp merge_edit_form(socket, params) do
+    meta_form =
+      case params["cookbook"] do
+        %{} = values ->
+          Map.merge(
+            socket.assigns.meta_form,
+            Map.take(values, ["title", "description", "public"])
+          )
+
+        _other ->
+          socket.assigns.meta_form
+      end
+
+    chapter_forms =
+      case params["chapters"] do
+        %{} = values ->
+          Enum.reduce(values, socket.assigns.chapter_forms, fn {id, chapter}, acc ->
+            current = Map.get(acc, id, %{"title" => "", "description" => ""})
+
+            Map.put(
+              acc,
+              id,
+              Map.merge(current, Map.take(chapter, ["title", "description"]))
+            )
+          end)
+
+        _other ->
+          socket.assigns.chapter_forms
+      end
+
+    socket
+    |> assign(:meta_form, meta_form)
+    |> assign(:chapter_forms, chapter_forms)
+  end
+
+  defp save_changes(socket) do
+    meta = socket.assigns.meta_form
+
+    attrs = %{
+      title: meta["title"] |> to_string() |> String.trim(),
+      description: blank_to_nil(meta["description"]),
+      public: meta["public"] == "true"
+    }
+
+    chapter_updates =
+      Enum.map(socket.assigns.contents.chapters, fn entry ->
+        chapter = entry.chapter
+        values = Map.get(socket.assigns.chapter_forms, to_string(chapter.id), %{})
+
+        {chapter,
+         %{
+           title: Map.get(values, "title", chapter.title) |> to_string() |> String.trim(),
+           description: blank_to_nil(Map.get(values, "description", chapter.description))
+         }}
+      end)
+
+    with {:ok, _cookbook} <- Cookbooks.update_cookbook(socket.assigns.cookbook, attrs),
+         :ok <- update_all_chapters(chapter_updates) do
+      {:noreply, socket |> reload() |> put_flash(:info, "Changes saved.")}
+    else
+      {:error, :chapter} ->
+        {:noreply, put_flash(socket, :error, "Give every chapter a title before saving.")}
+
+      {:error, %Ecto.Changeset{}} ->
+        {:noreply, put_flash(socket, :error, "Could not save those changes.")}
     end
+  end
+
+  defp update_all_chapters(updates) do
+    Enum.reduce_while(updates, :ok, fn {chapter, attrs}, _acc ->
+      case Cookbooks.update_chapter(chapter, attrs) do
+        {:ok, _chapter} -> {:cont, :ok}
+        {:error, %Ecto.Changeset{}} -> {:halt, {:error, :chapter}}
+      end
+    end)
+  end
+
+  defp chapter_value(forms, chapter_id, key, default) do
+    forms
+    |> Map.get(to_string(chapter_id), %{})
+    |> Map.get(key, default)
+    |> to_string()
   end
 
   defp delete_chapter(socket, id) do
@@ -526,6 +604,14 @@ defmodule MiseWeb.CookbookLive do
           <.link navigate={~p"/cookbooks/#{@cookbook.slug}"} class="btn btn-outline btn-sm">
             View cookbook
           </.link>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            phx-click="save_changes"
+            phx-disable-with="Saving…"
+          >
+            Save changes
+          </button>
         </:actions>
       </.page_header>
 
@@ -539,13 +625,18 @@ defmodule MiseWeb.CookbookLive do
               <.badge :if={@cookbook.public} tone={:success}>public</.badge>
               <.badge :if={!@cookbook.public} tone={:muted}>private</.badge>
             </:actions>
-            <form id="cookbook-meta-form" phx-submit="update_cookbook" class="space-y-3">
+            <form
+              id="cookbook-meta-form"
+              phx-change="edit_changed"
+              phx-submit="save_changes"
+              class="space-y-3"
+            >
               <.field for="cookbook-edit-title" label="Title">
                 <input
                   id="cookbook-edit-title"
                   type="text"
                   name="cookbook[title]"
-                  value={@cookbook.title}
+                  value={@meta_form["title"]}
                   required
                   maxlength="200"
                   class="input input-bordered w-full"
@@ -561,16 +652,16 @@ defmodule MiseWeb.CookbookLive do
                   name="cookbook[description]"
                   rows="4"
                   class="textarea textarea-bordered w-full"
-                >{@cookbook.description}</textarea>
+                >{@meta_form["description"]}</textarea>
               </.field>
               <.checkbox_field
                 id="cookbook-edit-public"
                 name="cookbook[public]"
                 label="Publish cookbook"
-                checked={@cookbook.public}
+                checked={@meta_form["public"] == "true"}
                 hint="Public cookbooks are read-only and can be opened without signing in."
               />
-              <div class="form-actions-split">
+              <div class="form-actions justify-start">
                 <button
                   type="button"
                   class="btn btn-ghost btn-sm text-error"
@@ -578,9 +669,6 @@ defmodule MiseWeb.CookbookLive do
                   data-confirm={"Delete #{@cookbook.title}? Recipes themselves are not deleted."}
                 >
                   <.icon name="hero-trash" class="size-4" /> Delete cookbook
-                </button>
-                <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Saving…">
-                  Save details
                 </button>
               </div>
             </form>
@@ -625,6 +713,15 @@ defmodule MiseWeb.CookbookLive do
                 <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Adding…">
                   <.icon name="hero-plus" class="size-4" /> Add to cookbook
                 </button>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 border-t border-base-200 pt-3">
+                <span class="text-xs muted">Need a new recipe?</span>
+                <.link navigate={~p"/recipes/new"} class="btn btn-outline btn-sm">
+                  <.icon name="hero-plus" class="size-4" /> New recipe
+                </.link>
+                <.link navigate={~p"/recipes/import"} class="btn btn-ghost btn-sm">
+                  <.icon name="hero-arrow-down-tray" class="size-4" /> Import recipe
+                </.link>
               </div>
               <p :if={@available_recipes == []} class="text-xs muted">
                 Every recipe is already in this cookbook.
@@ -686,39 +783,41 @@ defmodule MiseWeb.CookbookLive do
                 </span>
                 <form
                   id={"chapter-form-#{entry.chapter.id}"}
-                  phx-submit="update_chapter"
+                  phx-change="edit_changed"
+                  phx-submit="save_changes"
                   class="grid min-w-0 flex-1 gap-2 sm:grid-cols-2"
                 >
-                  <input type="hidden" name="chapter[id]" value={entry.chapter.id} />
                   <.field for={"chapter-title-#{entry.chapter.id}"} label="Chapter title">
                     <input
                       id={"chapter-title-#{entry.chapter.id}"}
                       type="text"
-                      name="chapter[title]"
-                      value={entry.chapter.title}
+                      name={"chapters[#{entry.chapter.id}][title]"}
+                      value={
+                        chapter_value(@chapter_forms, entry.chapter.id, "title", entry.chapter.title)
+                      }
                       required
                       maxlength="200"
                       class="input input-bordered input-sm w-full font-semibold"
                     />
                   </.field>
-                  <div class="flex items-end gap-2 sm:col-span-2">
-                    <div class="min-w-0 flex-1">
-                      <.field
-                        for={"chapter-description-#{entry.chapter.id}"}
-                        label="Chapter note"
-                        hint="Optional. Shown under the chapter heading when filled in."
-                      >
-                        <textarea
-                          id={"chapter-description-#{entry.chapter.id}"}
-                          name="chapter[description]"
-                          rows="2"
-                          class="textarea textarea-bordered textarea-sm w-full"
-                        >{entry.chapter.description}</textarea>
-                      </.field>
-                    </div>
-                    <button type="submit" class="btn btn-outline btn-sm" phx-disable-with="Saving…">
-                      Save
-                    </button>
+                  <div class="sm:col-span-2">
+                    <.field
+                      for={"chapter-description-#{entry.chapter.id}"}
+                      label="Chapter note"
+                      hint="Optional. Shown under the chapter heading when filled in."
+                    >
+                      <textarea
+                        id={"chapter-description-#{entry.chapter.id}"}
+                        name={"chapters[#{entry.chapter.id}][description]"}
+                        rows="2"
+                        class="textarea textarea-bordered textarea-sm w-full"
+                      >{chapter_value(
+                        @chapter_forms,
+                        entry.chapter.id,
+                        "description",
+                        entry.chapter.description
+                      )}</textarea>
+                    </.field>
                   </div>
                 </form>
               </div>
@@ -770,6 +869,17 @@ defmodule MiseWeb.CookbookLive do
           </:actions>
           <.recipe_editor_list recipes={@contents.unassigned} chapter_id={nil} />
         </.section_card>
+
+        <div class="form-actions">
+          <button
+            type="button"
+            class="btn btn-primary"
+            phx-click="save_changes"
+            phx-disable-with="Saving…"
+          >
+            Save changes
+          </button>
+        </div>
       </div>
     </Layouts.app>
     """

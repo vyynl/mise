@@ -781,9 +781,11 @@ defmodule MiseWeb.RecipeCookLive do
   defp recipe_link(assigns) do
     ~H"""
     <%= if @public do %>
-      <.link href={~p"/r/#{@recipe.slug}"} class="link link-hover">{@recipe.title}</.link>
+      <.link href={~p"/r/#{@recipe.slug}"} class="text-primary hover:brightness-90">
+        {@recipe.title}
+      </.link>
     <% else %>
-      <.link navigate={~p"/recipes/#{@recipe.id}"} class="link link-hover">
+      <.link navigate={~p"/recipes/#{@recipe.id}"} class="text-primary hover:brightness-90">
         {@recipe.title}
       </.link>
     <% end %>

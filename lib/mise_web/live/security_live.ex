@@ -126,156 +126,158 @@ defmodule MiseWeb.SecurityLive do
         <:subtitle>Passkeys, authenticator codes, connected accounts and your profile.</:subtitle>
       </.page_header>
 
-      <section class="index-card p-5 sm:p-6 space-y-4">
-        <div class="flex items-center justify-between gap-4">
-          <div>
-            <h2 class="font-semibold">Passkeys</h2>
-            <p class="text-sm opacity-70">
-              Hardware keys and synced passkeys both work. Add more than one.
-            </p>
-          </div>
-          <button
-            type="button"
-            class="btn btn-primary"
-            data-webauthn="register"
-            data-options-url={~p"/settings/passkeys/options"}
-            data-verify-url={~p"/settings/passkeys"}
-          >
-            Add passkey
-          </button>
-        </div>
-        <p data-webauthn-error hidden class="text-sm text-error"></p>
-
-        <ul class="divide-y divide-base-200">
-          <li :for={passkey <- @passkeys} class="flex items-center justify-between gap-4 py-3">
+      <div class="mt-6 space-y-6">
+        <section class="index-card p-5 sm:p-6 space-y-4">
+          <div class="flex items-center justify-between gap-4">
             <div>
-              <p class="font-medium">{passkey.name || "Passkey"}</p>
-              <p class="text-xs opacity-60">
-                Added {Calendar.strftime(passkey.inserted_at, "%Y-%m-%d")} · last used {last_used(
-                  passkey
-                )}
+              <h2 class="font-semibold">Passkeys</h2>
+              <p class="text-sm opacity-70">
+                Hardware keys and synced passkeys both work. Add more than one.
               </p>
             </div>
             <button
               type="button"
-              class="btn btn-ghost btn-sm text-error"
-              phx-click="remove_passkey"
-              phx-value-id={passkey.id}
-              data-confirm="Remove this passkey?"
+              class="btn btn-primary"
+              data-webauthn="register"
+              data-options-url={~p"/settings/passkeys/options"}
+              data-verify-url={~p"/settings/passkeys"}
             >
-              Remove
+              Add passkey
             </button>
-          </li>
-          <li :if={@passkeys == []} class="py-3 text-sm opacity-70">
-            No passkeys yet. Add one before relying on this account.
-          </li>
-        </ul>
-      </section>
-
-      <section class="index-card p-5 sm:p-6 space-y-4">
-        <div class="flex items-center justify-between gap-4">
-          <div>
-            <h2 class="font-semibold">Authenticator app</h2>
-            <p class="text-sm opacity-70">
-              TOTP is the alternate second factor and recovery sign-in.
-            </p>
           </div>
-          <span class={["badge", @totp_enabled && "badge-success", !@totp_enabled && "badge-ghost"]}>
-            {if @totp_enabled, do: "Enabled", else: "Not enabled"}
-          </span>
-        </div>
+          <p data-webauthn-error hidden class="text-sm text-error"></p>
 
-        <%= if @qr_svg do %>
-          <div class="space-y-3">
-            <div class="w-56 rounded-box bg-white p-3">
-              {Phoenix.HTML.raw(@qr_svg)}
-            </div>
-            <p class="text-xs opacity-70">
-              Can't scan? Enter this secret:
-              <code class="font-mono">{Base.encode32(@totp_secret, padding: false)}</code>
-            </p>
-            <form id="confirm-totp-form" phx-submit="confirm_totp" class="flex items-end gap-2">
-              <label class="form-control">
-                <span class="label-text">6-digit code</span>
-                <input
-                  type="text"
-                  name="code"
-                  aria-label="6-digit authenticator code"
-                  inputmode="numeric"
-                  pattern="[0-9]{6}"
-                  maxlength="6"
-                  required
-                  class="input input-bordered"
-                />
-              </label>
-              <button type="submit" class="btn btn-primary" phx-disable-with="Confirming…">
-                Confirm
+          <ul class="divide-y divide-base-200">
+            <li :for={passkey <- @passkeys} class="flex items-center justify-between gap-4 py-3">
+              <div>
+                <p class="font-medium">{passkey.name || "Passkey"}</p>
+                <p class="text-xs opacity-60">
+                  Added {Calendar.strftime(passkey.inserted_at, "%Y-%m-%d")} · last used {last_used(
+                    passkey
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm text-error"
+                phx-click="remove_passkey"
+                phx-value-id={passkey.id}
+                data-confirm="Remove this passkey?"
+              >
+                Remove
               </button>
-            </form>
+            </li>
+            <li :if={@passkeys == []} class="py-3 text-sm opacity-70">
+              No passkeys yet. Add one before relying on this account.
+            </li>
+          </ul>
+        </section>
+
+        <section class="index-card p-5 sm:p-6 space-y-4">
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <h2 class="font-semibold">Authenticator app</h2>
+              <p class="text-sm opacity-70">
+                TOTP is the alternate second factor and recovery sign-in.
+              </p>
+            </div>
+            <span class={["badge", @totp_enabled && "badge-success", !@totp_enabled && "badge-ghost"]}>
+              {if @totp_enabled, do: "Enabled", else: "Not enabled"}
+            </span>
           </div>
-        <% else %>
-          <button :if={!@totp_enabled} type="button" phx-click="start_totp" class="btn btn-outline">
-            Enable authenticator
-          </button>
-          <button
-            :if={@totp_enabled}
-            type="button"
-            phx-click="disable_totp"
-            data-confirm="Disable authenticator codes for this account?"
-            class="btn btn-ghost text-error"
-          >
-            Disable authenticator
-          </button>
-        <% end %>
-      </section>
 
-      <section
-        :if={@oauth_providers != []}
-        class="index-card p-5 sm:p-6 space-y-3"
-      >
-        <h2 class="font-semibold">Connected accounts</h2>
-        <div class="flex flex-wrap gap-2">
-          <.link
-            :for={provider <- @oauth_providers}
-            href={~p"/auth/#{provider}"}
-            class="btn btn-outline capitalize"
-          >
-            Connect {provider}
-          </.link>
-        </div>
-        <ul class="text-sm opacity-70">
-          <li :for={identity <- @identities}>{identity.provider} · {identity.email}</li>
-        </ul>
-      </section>
-
-      <section class="index-card p-5 sm:p-6 space-y-3">
-        <h2 class="font-semibold">Profile</h2>
-        <form id="profile-form" phx-submit="update_profile" class="space-y-3">
-          <label class="form-control">
-            <span class="label-text">Display name</span>
-            <input
-              type="text"
-              name="user[display_name]"
-              aria-label="Display name"
-              value={@current_user.display_name}
-              required
-              class="input input-bordered"
-            />
-          </label>
-          <.checkbox_field
-            id="security-show-nutrition"
-            name="user[show_nutrition]"
-            label="Show nutrition to me (calories, macros, targets)"
-            checked={@current_user.show_nutrition}
-            hint="Off by default. When off, no Mise surface, including chat, shows numbers or judgmental food language."
-          />
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary" phx-disable-with="Saving…">
-              Save profile
+          <%= if @qr_svg do %>
+            <div class="space-y-3">
+              <div class="w-56 rounded-box bg-white p-3">
+                {Phoenix.HTML.raw(@qr_svg)}
+              </div>
+              <p class="text-xs opacity-70">
+                Can't scan? Enter this secret:
+                <code class="font-mono">{Base.encode32(@totp_secret, padding: false)}</code>
+              </p>
+              <form id="confirm-totp-form" phx-submit="confirm_totp" class="flex items-end gap-2">
+                <label class="form-control">
+                  <span class="label-text">6-digit code</span>
+                  <input
+                    type="text"
+                    name="code"
+                    aria-label="6-digit authenticator code"
+                    inputmode="numeric"
+                    pattern="[0-9]{6}"
+                    maxlength="6"
+                    required
+                    class="input input-bordered"
+                  />
+                </label>
+                <button type="submit" class="btn btn-primary" phx-disable-with="Confirming…">
+                  Confirm
+                </button>
+              </form>
+            </div>
+          <% else %>
+            <button :if={!@totp_enabled} type="button" phx-click="start_totp" class="btn btn-outline">
+              Enable authenticator
             </button>
+            <button
+              :if={@totp_enabled}
+              type="button"
+              phx-click="disable_totp"
+              data-confirm="Disable authenticator codes for this account?"
+              class="btn btn-ghost text-error"
+            >
+              Disable authenticator
+            </button>
+          <% end %>
+        </section>
+
+        <section
+          :if={@oauth_providers != []}
+          class="index-card p-5 sm:p-6 space-y-3"
+        >
+          <h2 class="font-semibold">Connected accounts</h2>
+          <div class="flex flex-wrap gap-2">
+            <.link
+              :for={provider <- @oauth_providers}
+              href={~p"/auth/#{provider}"}
+              class="btn btn-outline capitalize"
+            >
+              Connect {provider}
+            </.link>
           </div>
-        </form>
-      </section>
+          <ul class="text-sm opacity-70">
+            <li :for={identity <- @identities}>{identity.provider} · {identity.email}</li>
+          </ul>
+        </section>
+
+        <section class="index-card p-5 sm:p-6 space-y-3">
+          <h2 class="font-semibold">Profile</h2>
+          <form id="profile-form" phx-submit="update_profile" class="space-y-3">
+            <label class="form-control">
+              <span class="label-text">Display name</span>
+              <input
+                type="text"
+                name="user[display_name]"
+                aria-label="Display name"
+                value={@current_user.display_name}
+                required
+                class="input input-bordered"
+              />
+            </label>
+            <.checkbox_field
+              id="security-show-nutrition"
+              name="user[show_nutrition]"
+              label="Show nutrition to me (calories, macros, targets)"
+              checked={@current_user.show_nutrition}
+              hint="Off by default. When off, no Mise surface, including chat, shows numbers or judgmental food language."
+            />
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" phx-disable-with="Saving…">
+                Save profile
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
     </Layouts.app>
     """
   end

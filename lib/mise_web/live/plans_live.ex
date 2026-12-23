@@ -71,29 +71,31 @@ defmodule MiseWeb.PlansLive do
 
         <.section_card title="Planned weeks" subtitle={"#{length(@plans)} week(s)"}>
           <ul :if={@plans != []} class="divide-y divide-base-200">
-            <li :for={plan <- @plans} class="flex flex-wrap items-center justify-between gap-2 py-3">
-              <div class="min-w-0">
-                <p class="font-medium">
-                  <.link
-                    navigate={~p"/plans/#{Date.to_iso8601(plan.week_start_date)}"}
-                    class="link link-hover"
-                  >
-                    Week of {Calendar.strftime(plan.week_start_date, "%d %b %Y")}
-                  </.link>
+            <li
+              :for={plan <- @plans}
+              class="row-highlight hl group relative flex flex-wrap items-center justify-between gap-2 rounded-field px-2 py-3"
+            >
+              <.link
+                navigate={~p"/plans/#{Date.to_iso8601(plan.week_start_date)}"}
+                class="absolute inset-0 z-0 rounded-field"
+                aria-label={"Open week of #{Calendar.strftime(plan.week_start_date, "%d %b %Y")}"}
+              >
+                <span class="sr-only">
+                  Open week of {Calendar.strftime(plan.week_start_date, "%d %b %Y")}
+                </span>
+              </.link>
+              <div class="pointer-events-none relative z-10 min-w-0">
+                <p class="font-medium transition-colors group-hover:text-primary">
+                  Week of {Calendar.strftime(plan.week_start_date, "%d %b %Y")}
                 </p>
                 <p class="text-xs muted">
                   {plan.slot_count} slot(s) · {plan.unassigned_count} without a cook
                 </p>
               </div>
-              <div class="flex gap-1">
+              <div class="pointer-events-none relative z-10 flex items-center gap-1">
                 <.badge :if={plan.approved_at} tone={:success}>approved</.badge>
                 <.badge :if={!plan.approved_at} tone={:muted}>draft</.badge>
-                <.link
-                  navigate={~p"/plans/#{Date.to_iso8601(plan.week_start_date)}"}
-                  class="btn btn-ghost btn-sm"
-                >
-                  Open
-                </.link>
+                <span class="btn btn-ghost btn-sm">Open</span>
               </div>
             </li>
           </ul>

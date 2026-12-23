@@ -113,7 +113,7 @@ defmodule MiseWeb.RecipeComponents do
 
           <div class="min-w-0 flex-1 space-y-1">
             <div class="flex flex-wrap items-center gap-2">
-              <.card_heading level={@heading_level} class="font-medium group-hover:underline">
+              <.card_heading level={@heading_level} class="font-medium">
                 {@recipe.title}
               </.card_heading>
               <.badge :if={@recipe.public and @mode == :app} tone={:success}>public</.badge>
@@ -174,7 +174,7 @@ defmodule MiseWeb.RecipeComponents do
             <div class="flex flex-wrap items-center gap-2">
               <.card_heading
                 level={@heading_level}
-                class="font-display text-lg font-semibold group-hover:underline"
+                class="font-display text-lg font-semibold"
               >
                 {@recipe.title}
               </.card_heading>

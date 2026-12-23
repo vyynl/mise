@@ -216,7 +216,7 @@ defmodule MiseWeb.CookbooksLive do
       </.link>
       <div class="pointer-events-none relative z-10 flex h-full flex-col p-5">
         <div class="flex flex-wrap items-center gap-2">
-          <h2 class="font-display text-xl font-semibold group-hover:underline">
+          <h2 class="font-display text-xl font-semibold">
             {@cookbook.title}
           </h2>
           <.badge :if={@cookbook.public} tone={:success}>public</.badge>

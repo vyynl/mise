@@ -56,6 +56,10 @@ defmodule MiseWeb.CookbooksLiveTest do
     })
     |> render_submit()
 
+    assert has_element?(edit_view, ~s(a[href="/recipes/new"]))
+    assert has_element?(edit_view, ~s(a[href="/recipes/import"]))
+    assert has_element?(edit_view, ~s(button[phx-click="save_changes"]))
+
     edit_view
     |> form("#new-chapter-form", %{
       "chapter[title]" => "Weeknights",
@@ -68,6 +72,19 @@ defmodule MiseWeb.CookbooksLiveTest do
     [chapter_entry] = Cookbooks.contents(book).chapters
     chapter = chapter_entry.chapter
     assert chapter.description == "Fast dinners for busy days."
+
+    refute has_element?(edit_view, "#chapter-form-#{chapter.id} button[type=submit]")
+
+    edit_view
+    |> form("#chapter-form-#{chapter.id}", %{
+      "chapters[#{chapter.id}][title]" => "Weeknight Dinners",
+      "chapters[#{chapter.id}][description]" => "Updated chapter note."
+    })
+    |> render_submit()
+
+    updated_chapter = Cookbooks.get_chapter(chapter.id)
+    assert updated_chapter.title == "Weeknight Dinners"
+    assert updated_chapter.description == "Updated chapter note."
 
     edit_view
     |> form("#add-recipe-form", %{

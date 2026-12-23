@@ -25,10 +25,10 @@ const SELECTED_SELECTOR = [
   ".is-selected",
 ].join(",")
 
-const SPEED_PX_PER_MS = 1.6
-const MIN_DURATION_MS = 110
-const MAX_DURATION_MS = 360
-const POINTER_INTENT_MS = 1200
+const SPEED_PX_PER_MS = 0.65
+const MIN_DURATION_MS = 220
+const MAX_DURATION_MS = 640
+const POINTER_INTENT_MS = 1600
 
 const reducedMotion = () =>
   window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches

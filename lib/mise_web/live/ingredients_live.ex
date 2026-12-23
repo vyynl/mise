@@ -457,7 +457,7 @@ defmodule MiseWeb.IngredientsLive do
               Clear
             </button>
           </div>
-          <table class="table table-sm">
+          <table class="table table-sm pantry-table">
             <caption class="sr-only">Ingredient catalog</caption>
             <thead>
               <tr>
@@ -469,7 +469,7 @@ defmodule MiseWeb.IngredientsLive do
                   <select
                     name="filter[category]"
                     phx-change="filter_changed"
-                    class="select select-ghost select-xs mt-1 w-full"
+                    class="select select-ghost select-xs mt-1 w-full text-center"
                     aria-label="Filter by category"
                   >
                     <option value="" selected={@category == ""}>All</option>
@@ -487,7 +487,7 @@ defmodule MiseWeb.IngredientsLive do
                   <select
                     name="filter[unit]"
                     phx-change="filter_changed"
-                    class="select select-ghost select-xs mt-1 w-full"
+                    class="select select-ghost select-xs mt-1 w-full text-center"
                     aria-label="Filter by purchase unit"
                   >
                     <option value="" selected={is_nil(@filter_unit)}>All</option>
@@ -515,7 +515,7 @@ defmodule MiseWeb.IngredientsLive do
                   <select
                     name="filter[perishable]"
                     phx-change="filter_changed"
-                    class="select select-ghost select-xs mt-1 w-full"
+                    class="select select-ghost select-xs mt-1 w-full text-center"
                     aria-label="Filter by perishable"
                   >
                     <option value="" selected={is_nil(@filter_perishable)}>All</option>
@@ -528,7 +528,7 @@ defmodule MiseWeb.IngredientsLive do
                   <select
                     name="filter[source]"
                     phx-change="filter_changed"
-                    class="select select-ghost select-xs mt-1 w-full"
+                    class="select select-ghost select-xs mt-1 w-full text-center"
                     aria-label="Filter by ingredient source"
                   >
                     <option value="" selected={is_nil(@filter_source)}>All</option>
@@ -550,14 +550,52 @@ defmodule MiseWeb.IngredientsLive do
             </thead>
             <tbody>
               <tr :for={ingredient <- @ingredients}>
-                <td class="align-top text-center">
+                <td
+                  class="pantry-cell-link align-middle text-center"
+                  phx-click={
+                    JS.push("edit", value: %{"id" => ingredient.id})
+                    |> open_drawer("ingredient-editor")
+                  }
+                >
                   <p class="font-medium">{ingredient.canonical_name}</p>
                 </td>
-                <td class="align-top text-center">{category_label(ingredient.category)}</td>
-                <td class="align-top text-center">{ingredient.default_unit || "—"}</td>
-                <td class="align-top text-center">{servings_per_container(ingredient)}</td>
-                <td class="align-top text-center">{grams_per_unit(ingredient)}</td>
-                <td class="align-top text-center">
+                <td
+                  class="pantry-cell-link align-middle text-center"
+                  phx-click={
+                    JS.push("edit", value: %{"id" => ingredient.id})
+                    |> open_drawer("ingredient-editor")
+                  }
+                >
+                  {category_label(ingredient.category)}
+                </td>
+                <td
+                  class="pantry-cell-link align-middle text-center"
+                  phx-click={
+                    JS.push("edit", value: %{"id" => ingredient.id})
+                    |> open_drawer("ingredient-editor")
+                  }
+                >
+                  {ingredient.default_unit || "—"}
+                </td>
+                <td
+                  class="pantry-cell-link align-middle text-center"
+                  phx-click={
+                    JS.push("edit", value: %{"id" => ingredient.id})
+                    |> open_drawer("ingredient-editor")
+                  }
+                >
+                  {servings_per_container(ingredient)}
+                </td>
+                <td
+                  class="pantry-cell-link align-middle text-center"
+                  phx-click={
+                    JS.push("edit", value: %{"id" => ingredient.id})
+                    |> open_drawer("ingredient-editor")
+                  }
+                >
+                  {grams_per_unit(ingredient)}
+                </td>
+                <td class="align-middle text-center">
                   <input
                     type="checkbox"
                     class="checkbox checkbox-sm"
@@ -567,8 +605,16 @@ defmodule MiseWeb.IngredientsLive do
                     aria-label={"Toggle perishable for #{ingredient.canonical_name}"}
                   />
                 </td>
-                <td class="align-top text-center text-xs">{source_label(ingredient.source)}</td>
-                <td class="align-top text-center">
+                <td
+                  class="pantry-cell-link align-middle text-center text-xs"
+                  phx-click={
+                    JS.push("edit", value: %{"id" => ingredient.id})
+                    |> open_drawer("ingredient-editor")
+                  }
+                >
+                  {source_label(ingredient.source)}
+                </td>
+                <td class="align-middle text-center">
                   <div class="hidden items-center justify-center gap-1 sm:flex">
                     <button
                       type="button"

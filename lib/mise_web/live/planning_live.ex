@@ -201,8 +201,8 @@ defmodule MiseWeb.PlanningLive do
 
         <.section_card
           class={@section != "availability" && "hidden"}
-          title="Availability"
-          subtitle="Which meals do you normally eat at home, and how much hands-on dinner cooking time is realistic?"
+          title="Default Availability"
+          subtitle="Which meals do you normally eat at home, and how much hands-on dinner cooking time is realistic? Week-specific changes live on the week plan."
         >
           <p class="mb-3 text-sm muted">
             Snacks are off by default. Check a weekday's Snacks box to let the
@@ -633,7 +633,7 @@ defmodule MiseWeb.PlanningLive do
   defp section_tabs do
     [
       {"cooking", "Cooking"},
-      {"availability", "Availability"},
+      {"availability", "Default Availability"},
       {"variety", "Variety"},
       {"goals", "Goals"},
       {"assumed", "Assumed meals"},

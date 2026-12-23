@@ -1033,64 +1033,74 @@ defmodule MiseWeb.PlanLive do
           :for={{date, meals} <- @grid}
           id={"calendar-day-#{Date.to_iso8601(date)}"}
           class={[
-            "rounded-box border border-base-300 p-2",
+            "hl group relative rounded-box border border-base-300 p-2",
             date == Date.utc_today() && "border-primary/60 bg-primary/5"
           ]}
         >
           <button
             type="button"
-            class="hl flex w-full items-center justify-between gap-2 rounded-field px-1 py-1 text-left"
+            class="absolute inset-0 z-0 rounded-box"
             phx-click={
               JS.push("open_day", value: %{"date" => Date.to_iso8601(date)})
               |> open_drawer("schedule-block-editor")
             }
             aria-label={"Open #{Calendar.strftime(date, "%A %d %b")} schedule"}
           >
-            <span class="font-display text-sm font-semibold">{Calendar.strftime(date, "%a")}</span>
-            <span class="text-xs muted">{Calendar.strftime(date, "%d %b")}</span>
+            <span class="sr-only">
+              Open {Calendar.strftime(date, "%A %d %b")} schedule
+            </span>
           </button>
 
-          <div
-            :for={occurrence <- Map.get(@blocks_by_date, date, [])}
-            class="mt-1 rounded-field border border-secondary/30 bg-secondary/10 px-2 py-1 text-xs"
-          >
-            <p class="truncate font-medium">{occurrence.block.title}</p>
-            <p class="truncate opacity-70">
-              {block_time_text(occurrence.block)} · {user_name(
-                occurrence.block.user_id,
-                @users_by_id
-              )}
-            </p>
-            <p :if={occurrence.block.repeat_weeks > 0} class="truncate opacity-60">
-              {Schedule.recurrence_label(occurrence.block)}
-            </p>
-          </div>
-
-          <div class="mt-2 space-y-1">
-            <div
-              :for={{slot_type, slot} <- calendar_slots(meals)}
-              class="flex items-center gap-1 text-xs"
-            >
-              <span class="shrink-0 font-medium" title={Week.slot_label(slot_type)}>
-                {short_slot_label(slot_type)}
+          <div class="pointer-events-none relative z-10">
+            <div class="flex items-center justify-between gap-2 px-1 py-1">
+              <span class="font-display text-sm font-semibold">
+                {Calendar.strftime(date, "%a")}
               </span>
-              <span class="truncate muted">
-                {calendar_slot_title(slot, @slots, @prep_by_id, @recipes)}
+              <span class="text-xs muted">{Calendar.strftime(date, "%d %b")}</span>
+            </div>
+
+            <div
+              :for={occurrence <- Map.get(@blocks_by_date, date, [])}
+              class="mt-1 rounded-field border border-secondary/30 bg-secondary/10 px-2 py-1 text-xs"
+            >
+              <p class="truncate font-medium">{occurrence.block.title}</p>
+              <p class="truncate opacity-70">
+                {block_time_text(occurrence.block)} · {user_name(
+                  occurrence.block.user_id,
+                  @users_by_id
+                )}
+              </p>
+              <p :if={occurrence.block.repeat_weeks > 0} class="truncate opacity-60">
+                {Schedule.recurrence_label(occurrence.block)}
+              </p>
+            </div>
+
+            <div class="mt-2 space-y-1">
+              <div
+                :for={{slot_type, slot} <- calendar_slots(meals)}
+                class="flex items-center gap-1 text-xs"
+              >
+                <span class="shrink-0 font-medium" title={Week.slot_label(slot_type)}>
+                  {short_slot_label(slot_type)}
+                </span>
+                <span class="truncate muted">
+                  {calendar_slot_title(slot, @slots, @prep_by_id, @recipes)}
+                </span>
+              </div>
+              <p
+                :if={Map.get(@prep_by_date, date, []) != []}
+                class="truncate text-xs text-primary"
+              >
+                Prep: {Map.get(@prep_by_date, date, []) |> Enum.map_join(", ", &safe_prep_label/1)}
+              </p>
+            </div>
+
+            <div class="mt-2 border-t border-base-200 pt-2 text-[11px] muted">
+              {calendar_budget_text(Map.get(@calendar_budgets, date))}
+              <span :if={day_count(meals) > 0}>
+                · {day_active_minutes(meals, Map.get(@prep_by_date, date, []), @recipes)} min planned
               </span>
             </div>
-            <p
-              :if={Map.get(@prep_by_date, date, []) != []}
-              class="truncate text-xs text-primary"
-            >
-              Prep: {Map.get(@prep_by_date, date, []) |> Enum.map_join(", ", &safe_prep_label/1)}
-            </p>
-          </div>
-
-          <div class="mt-2 border-t border-base-200 pt-2 text-[11px] muted">
-            {calendar_budget_text(Map.get(@calendar_budgets, date))}
-            <span :if={day_count(meals) > 0}>
-              · {day_active_minutes(meals, Map.get(@prep_by_date, date, []), @recipes)} min planned
-            </span>
           </div>
         </article>
       </div>
