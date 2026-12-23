@@ -120,6 +120,23 @@
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
 @layer base {
+  :root {
+    /* Shared motion tokens: one calm speed, one standard easing curve. */
+    --motion-fast: 120ms;
+    --motion-base: 180ms;
+    --motion-slow: 280ms;
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+    /* Shared interaction color rulings. Highlights use the same mix across groups. */
+    --hl-hover: color-mix(in oklab, var(--color-base-content) 7%, transparent);
+    --hl-selected: color-mix(in oklab, var(--color-primary) 14%, transparent);
+    --hl-ring: color-mix(in oklab, var(--color-primary) 42%, transparent);
+    --surface-hover: color-mix(in oklab, var(--color-base-content) 5%, transparent);
+    --surface-border: color-mix(in oklab, var(--color-base-content) 12%, transparent);
+  }
+
   html {
     -webkit-text-size-adjust: 100%;
     scroll-padding-bottom: 6rem;
@@ -142,6 +159,11 @@
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
+    box-shadow: 0 0 0 4px var(--hl-ring);
+  }
+
+  :where(input, select, textarea):focus-visible {
+    box-shadow: none;
   }
 
   ::selection {
@@ -153,6 +175,12 @@
     width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+  }
+
+  /* Fieldsets default to min-content in browsers, which lets wide tables
+     inside a form push the whole page horizontally. */
+  fieldset {
+    min-width: 0;
   }
 }
 
@@ -180,11 +208,15 @@
   }
 
   /* Index card: the only elevated surface in the system. */
-  .index-card {
+  .index-card,
+  .card-surface {
     background-color: var(--color-base-100);
     border: 1px solid var(--color-base-300);
     border-radius: var(--radius-box);
     box-shadow: 0 1px 0 color-mix(in oklab, var(--color-base-content) 6%, transparent);
+    transition:
+      border-color var(--motion-fast) var(--ease-standard),
+      box-shadow var(--motion-fast) var(--ease-standard);
   }
 
   .index-card-flat {
@@ -192,6 +224,15 @@
     border: 1px solid var(--color-base-300);
     border-radius: var(--radius-box);
   }
+
+  /* Section accents share one stripe width and mix; the hue names the role. */
+  .section-accent {
+    border-left: 4px solid color-mix(in oklab, var(--section-accent, var(--color-primary)) 55%, transparent);
+  }
+
+  .section-accent-primary { --section-accent: var(--color-primary); }
+  .section-accent-accent { --section-accent: var(--color-accent); }
+  .section-accent-secondary { --section-accent: var(--color-secondary); }
 
   .eyebrow {
     font-family: var(--font-sans);
@@ -220,21 +261,22 @@
     font-size: 0.875rem;
     font-weight: 500;
     color: color-mix(in oklab, var(--color-base-content) 70%, transparent);
-    transition: background-color 120ms ease, color 120ms ease;
+    transition:
+      color var(--motion-fast) var(--ease-standard),
+      outline-color var(--motion-fast) var(--ease-standard);
   }
 
   .nav-link:hover {
-    background-color: var(--color-base-200);
     color: var(--color-base-content);
   }
 
   .nav-link[aria-current="page"] {
     color: var(--color-primary);
-    background-color: color-mix(in oklab, var(--color-primary) 10%, transparent);
     font-weight: 600;
   }
 
   .tab-link {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -245,6 +287,7 @@
     font-size: 0.6875rem;
     font-weight: 500;
     color: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+    transition: color var(--motion-fast) var(--ease-standard);
   }
 
   .tab-link[aria-current="page"] {
@@ -252,7 +295,210 @@
   }
 
   .tab-link[aria-current="page"] .tab-icon {
-    background-color: color-mix(in oklab, var(--color-primary) 14%, transparent);
+    background-color: var(--hl-selected);
+  }
+
+  /* -------------------------------------------------------------------------
+     Shared highlight surfaces
+     A single pseudo-element rule paints hover, active, focus and selected
+     states. Client-side ui_polish.js sets the origin and a set-speed duration
+     from the pointer position; keyboard focus falls back to the element center.
+     ------------------------------------------------------------------------- */
+  :is(.hl, .btn, .nav-link, .tab-link, .chip, .row-highlight, .recipe-card,
+    .cookbook-card, .step-row) {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    --hl-origin-x: 50%;
+    --hl-origin-y: 50%;
+    --hl-radius: 150%;
+    --hl-duration: var(--motion-fast);
+    --hl-color: var(--hl-hover);
+  }
+
+  :is(.hl, .btn, .nav-link, .tab-link, .chip, .row-highlight, .recipe-card,
+    .cookbook-card, .step-row)::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--hl-color);
+    opacity: 0;
+    pointer-events: none;
+    clip-path: circle(0px at var(--hl-origin-x) var(--hl-origin-y));
+    transition: opacity var(--motion-fast) var(--ease-standard);
+  }
+
+  :is(.hl, .btn, .nav-link, .tab-link, .chip, .row-highlight, .recipe-card,
+    .cookbook-card, .step-row):is(:hover, :focus-visible):not(:disabled)::before {
+    background: var(--hl-color);
+    opacity: 1;
+    animation: mise-hl-expand var(--hl-duration) var(--ease-out) both;
+  }
+
+  :is(.hl, .btn, .nav-link, .tab-link, .chip, .row-highlight, .recipe-card,
+    .cookbook-card, .step-row):active:not(:disabled)::before {
+    background: var(--hl-selected);
+    opacity: 1;
+    animation: mise-hl-expand var(--hl-duration) var(--ease-out) both;
+  }
+
+  :is(.hl, .btn, .nav-link, .tab-link, .chip, .row-highlight, .recipe-card,
+    .cookbook-card, .step-row):is(
+      [aria-pressed="true"],
+      [aria-current="page"],
+      [aria-selected="true"],
+      .btn-active,
+      .is-selected
+    ):not(:disabled)::before {
+    background: var(--hl-selected);
+    opacity: 1;
+    clip-path: circle(var(--hl-radius) at var(--hl-origin-x) var(--hl-origin-y));
+    animation: mise-hl-expand var(--hl-duration, var(--motion-base)) var(--ease-out) both;
+  }
+
+  .btn-primary {
+    --hl-hover: color-mix(in oklab, var(--color-primary-content) 12%, transparent);
+    --hl-selected: color-mix(in oklab, var(--color-primary-content) 16%, transparent);
+  }
+
+  .btn-error {
+    --hl-hover: color-mix(in oklab, var(--color-error-content) 12%, transparent);
+    --hl-selected: color-mix(in oklab, var(--color-error-content) 16%, transparent);
+  }
+
+  @keyframes mise-hl-expand {
+    from {
+      clip-path: circle(0px at var(--hl-origin-x) var(--hl-origin-y));
+    }
+    to {
+      clip-path: circle(var(--hl-radius) at var(--hl-origin-x) var(--hl-origin-y));
+    }
+  }
+
+  /* -------------------------------------------------------------------------
+     Buttons and form rhythm
+     ------------------------------------------------------------------------- */
+  .btn {
+    gap: 0.4rem;
+    font-weight: 600;
+    border-radius: var(--radius-field);
+    transition:
+      background-color var(--motion-fast) var(--ease-standard),
+      border-color var(--motion-fast) var(--ease-standard),
+      color var(--motion-fast) var(--ease-standard),
+      box-shadow var(--motion-fast) var(--ease-standard),
+      transform 80ms var(--ease-standard),
+      opacity var(--motion-fast) var(--ease-standard);
+  }
+
+  .btn > :is([class*="hero-"]) {
+    flex: 0 0 auto;
+  }
+
+  .btn:not(:disabled):not([aria-disabled="true"]):not(.phx-click-loading):not(.phx-submit-loading):active {
+    transform: translateY(1px) scale(0.995);
+  }
+
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .btn.phx-click-loading,
+  .btn.phx-submit-loading {
+    opacity: 0.65;
+    filter: saturate(0.85);
+    cursor: progress;
+    pointer-events: none;
+  }
+
+  .btn.btn-active,
+  .btn[aria-pressed="true"]:not(.btn-primary):not(.btn-success),
+  .btn[aria-selected="true"] {
+    background-color: transparent;
+    border-color: color-mix(in oklab, var(--color-primary) 32%, var(--color-base-300));
+    color: var(--color-primary);
+  }
+
+  .btn.btn-ghost.text-error,
+  .btn.btn-ghost.btn-error {
+    color: var(--color-error);
+  }
+
+  .btn.btn-ghost.text-error:hover,
+  .btn.btn-ghost.btn-error:hover {
+    background-color: color-mix(in oklab, var(--color-error) 12%, transparent);
+  }
+
+  .btn.btn-outline.text-error,
+  .btn.btn-outline.btn-error {
+    border-color: color-mix(in oklab, var(--color-error) 45%, transparent);
+    color: var(--color-error);
+  }
+
+  .btn.btn-outline.text-error:hover,
+  .btn.btn-outline.btn-error:hover {
+    background-color: color-mix(in oklab, var(--color-error) 12%, transparent);
+    color: var(--color-error);
+  }
+
+  .form-control {
+    gap: 0.35rem;
+  }
+
+  .label-text {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: color-mix(in oklab, var(--color-base-content) 78%, transparent);
+  }
+
+  .input,
+  .select,
+  .textarea,
+  .file-input {
+    border-color: color-mix(in oklab, var(--color-base-content) 18%, transparent);
+    transition:
+      border-color var(--motion-fast) var(--ease-standard),
+      box-shadow var(--motion-fast) var(--ease-standard),
+      background-color var(--motion-fast) var(--ease-standard);
+  }
+
+  .input:focus,
+  .select:focus,
+  .textarea:focus,
+  .file-input:focus {
+    border-color: var(--color-primary);
+  }
+
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+    border-top: 1px solid var(--surface-border);
+    padding-top: 0.75rem;
+  }
+
+  .form-actions-split {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+    border-top: 1px solid var(--surface-border);
+    padding-top: 0.75rem;
+  }
+
+  .chip[aria-pressed="true"],
+  .chip.is-selected {
+    border-color: color-mix(in oklab, var(--color-primary) 45%, var(--color-base-300));
+    box-shadow: 0 0 0 2px var(--hl-ring);
   }
 
   .tab-icon {
@@ -279,17 +525,13 @@
 
   /* Instant press feedback, before the server round-trip. */
   .pressable {
-    transition: transform 80ms ease, filter 80ms ease;
+    transition:
+      transform var(--motion-fast) var(--ease-standard),
+      filter var(--motion-fast) var(--ease-standard);
   }
 
   .pressable:active {
     transform: translateY(1px) scale(0.995);
-  }
-
-  .btn.phx-click-loading,
-  .btn.phx-submit-loading {
-    opacity: 0.7;
-    pointer-events: none;
   }
 
   [aria-busy="true"] {
@@ -361,6 +603,110 @@
   [data-recipe-row].ingredient-drop-after { box-shadow: inset 0 -2px 0 var(--color-primary); }
   .ingredient-drop-inside { box-shadow: inset 0 0 0 2px var(--color-primary); }
 
+  /* Drag/drop indicators share one ring color and transition. */
+  [data-recipe-row],
+  [data-chapter-row],
+  [data-recipe-section] {
+    transition:
+      border-color var(--motion-fast) var(--ease-standard),
+      box-shadow var(--motion-fast) var(--ease-standard),
+      background-color var(--motion-fast) var(--ease-standard);
+  }
+
+  [data-recipe-row]:hover,
+  [data-chapter-row]:hover {
+    border-color: color-mix(in oklab, var(--color-primary) 35%, var(--color-base-300));
+  }
+
+  .ingredient-drop-inside {
+    box-shadow: inset 0 0 0 2px var(--color-primary);
+    background-color: color-mix(in oklab, var(--color-primary) 5%, transparent);
+  }
+
+  /* Cook steps: the checkbox and row settle together without a jarring snap. */
+  .step-row {
+    transition:
+      background-color var(--motion-fast) var(--ease-standard),
+      opacity var(--motion-base) var(--ease-standard),
+      transform var(--motion-fast) var(--ease-standard);
+  }
+
+  .step-row:active {
+    transform: scale(0.998);
+  }
+
+  .step-check {
+    transition:
+      transform var(--motion-fast) var(--ease-out),
+      background-color var(--motion-fast) var(--ease-standard),
+      border-color var(--motion-fast) var(--ease-standard),
+      color var(--motion-fast) var(--ease-standard);
+  }
+
+  .step-row[aria-pressed="true"] .step-check {
+    transform: scale(1.05);
+  }
+
+  .cook-progress {
+    transition: width var(--motion-base) var(--ease-standard);
+  }
+
+  /* Dialogs and drawers settle in instead of snapping open. */
+  dialog.modal[open]::backdrop {
+    animation: mise-fade-in var(--motion-base) var(--ease-out) both;
+  }
+
+  dialog.modal[open] > .modal-box {
+    animation: mise-drawer-in var(--motion-base) var(--ease-out) both;
+  }
+
+  .toast .alert {
+    animation: mise-item-in var(--motion-base) var(--ease-out) both;
+  }
+
+  .motion-item,
+  .recipe-card,
+  .cookbook-card {
+    animation: mise-item-in var(--motion-base) var(--ease-out) both;
+  }
+
+  .motion-swap {
+    animation: mise-swap var(--motion-fast) var(--ease-out) both;
+  }
+
+  .is-copied {
+    color: var(--color-success);
+    border-color: color-mix(in oklab, var(--color-success) 40%, var(--color-base-300));
+  }
+
+  .more-drawer-panel {
+    transition: transform var(--motion-base) var(--ease-out);
+  }
+
+  .theme-toggle [aria-pressed="true"] {
+    color: var(--color-primary);
+  }
+
+  @keyframes mise-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes mise-drawer-in {
+    from { opacity: 0; transform: translateY(10px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  @keyframes mise-item-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes mise-swap {
+    from { opacity: 0.55; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
   /* Flash countdown: the bar drains for the same window the client timer uses. */
   .flash-progress {
     position: absolute;
@@ -392,7 +738,7 @@
 
   /* Chat: a short entrance for each message and a three-dot waiting cue. */
   .chat-message-in {
-    animation: chat-message-in 180ms ease-out;
+    animation: chat-message-in var(--motion-base) var(--ease-out);
   }
 
   @keyframes chat-message-in {
@@ -427,6 +773,22 @@
     .chat-message-in,
     .chat-typing-dots span {
       animation: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+
+    .flash-progress {
+      animation: none !important;
+      transform: scaleX(1);
     }
   }
 }

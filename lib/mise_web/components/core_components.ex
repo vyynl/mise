@@ -110,15 +110,30 @@ defmodule MiseWeb.CoreComponents do
   """
   attr :rest, :global, include: ~w(href navigate patch method download name value disabled)
   attr :class, :any
-  attr :variant, :string, values: ~w(primary)
+  attr :variant, :string, values: ~w(primary outline ghost error soft)
+
+  attr :size, :string, default: nil, values: [nil, "sm", "xs"]
+
   slot :inner_block, required: true
 
   def button(%{rest: rest} = assigns) do
-    variants = %{"primary" => "btn-primary", nil => "btn-primary btn-soft"}
+    variants = %{
+      "primary" => "btn-primary",
+      "outline" => "btn-outline",
+      "ghost" => "btn-ghost",
+      "error" => "btn-error btn-outline",
+      "soft" => "btn-primary btn-soft",
+      nil => "btn-primary btn-soft"
+    }
 
     assigns =
-      assign_new(assigns, :class, fn ->
-        ["btn", Map.fetch!(variants, assigns[:variant])]
+      assigns
+      |> assign_new(:class, fn ->
+        [
+          "btn",
+          Map.fetch!(variants, assigns[:variant]),
+          assigns[:size] && "btn-#{assigns[:size]}"
+        ]
       end)
 
     if rest[:href] || rest[:navigate] || rest[:patch] do
@@ -261,7 +276,7 @@ defmodule MiseWeb.CoreComponents do
           name={@name}
           class={[@class || "w-full select", @errors != [] && (@error_class || "select-error")]}
           multiple={@multiple}
-          aria-invalid={@errors != []}
+          aria-invalid={to_string(@errors != [])}
           aria-describedby={@errors != [] && "#{@id}-error"}
           {@rest}
         >
@@ -286,7 +301,7 @@ defmodule MiseWeb.CoreComponents do
             @class || "w-full textarea",
             @errors != [] && (@error_class || "textarea-error")
           ]}
-          aria-invalid={@errors != []}
+          aria-invalid={to_string(@errors != [])}
           aria-describedby={@errors != [] && "#{@id}-error"}
           {@rest}
         >{Form.normalize_value("textarea", @value)}</textarea>
@@ -311,7 +326,7 @@ defmodule MiseWeb.CoreComponents do
             @class || "w-full input",
             @errors != [] && (@error_class || "input-error")
           ]}
-          aria-invalid={@errors != []}
+          aria-invalid={to_string(@errors != [])}
           aria-describedby={@errors != [] && "#{@id}-error"}
           {@rest}
         />
@@ -615,7 +630,7 @@ defmodule MiseWeb.CoreComponents do
       title="Copy public recipe link"
     >
       <.icon name="hero-share" class="size-4" />
-      <span data-copy-label>Share</span>
+      <span data-copy-label aria-live="polite">Share</span>
     </button>
     """
   end
@@ -690,8 +705,8 @@ defmodule MiseWeb.CoreComponents do
 
   def field(assigns) do
     ~H"""
-    <div class={["space-y-1", @class]}>
-      <label for={@for} class="block text-sm font-medium">{@label}</label>
+    <div class={["space-y-1.5", @class]}>
+      <label for={@for} class="block text-[0.8125rem] font-medium">{@label}</label>
       {render_slot(@inner_block)}
       <p :if={@hint} class="text-xs muted">{@hint}</p>
     </div>
@@ -991,7 +1006,7 @@ defmodule MiseWeb.CoreComponents do
   `phx-click` and by phoenix_html for form submissions.
   """
   attr :message, :string, required: true
-  attr :class, :any, default: "btn btn-error btn-sm"
+  attr :class, :any, default: "btn btn-error btn-outline btn-sm"
   attr :type, :string, default: "button"
   attr :rest, :global, include: ~w(name value phx-click disabled)
   slot :inner_block, required: true

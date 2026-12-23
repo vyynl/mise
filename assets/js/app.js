@@ -29,6 +29,8 @@ import IngredientReorder from "./ingredient_reorder"
 import BarcodeScanner from "./barcode_scanner"
 // Service worker registration and sign-out cleanup of device-scoped state.
 import {registerServiceWorker, installLogoutCleanup} from "./pwa"
+// Shared pointer-origin highlights and result swap transitions.
+import {installUiPolish} from "./ui_polish"
 // Establish Phoenix Socket and LiveView configuration.
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
@@ -91,14 +93,17 @@ const CopyLink = {
   flash(text) {
     if (!this.label) return
     clearTimeout(this.timer)
+    this.el.classList.add("is-copied")
     this.label.textContent = text
     this.timer = setTimeout(() => {
       this.label.textContent = this.original
+      this.el.classList.remove("is-copied")
     }, 1600)
   },
 
   destroyed() {
     clearTimeout(this.timer)
+    this.el.classList.remove("is-copied")
     this.el.removeEventListener("click", this.onClick)
   },
 }
@@ -156,6 +161,9 @@ window.liveSocket = liveSocket
 // PWA: cache the static shell; clear device state on sign-out.
 registerServiceWorker()
 installLogoutCleanup()
+
+// Shared interaction polish (pointer-origin highlights, result swaps).
+installUiPolish()
 
 // The More drawer and user menu are local UI: toggle/close them in the next
 // frame without a server round-trip.
@@ -371,8 +379,6 @@ const syncThemeButtons = () => {
   document.querySelectorAll("[data-theme-option]").forEach(button => {
     const active = button.dataset.themeOption === current
     button.setAttribute("aria-pressed", active ? "true" : "false")
-    button.classList.toggle("bg-base-100", active)
-    button.classList.toggle("shadow-sm", active)
   })
 }
 

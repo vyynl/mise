@@ -170,7 +170,7 @@ defmodule MiseWeb.Layouts do
 
   defp brand_link(assigns) do
     ~H"""
-    <.link navigate="/" class="flex min-h-11 items-center gap-2 rounded-field">
+    <.link navigate="/" class="hl flex min-h-11 items-center gap-2 rounded-field px-1">
       <.brand_mark class="size-7 -translate-y-0.5" />
       <span class="font-display text-xl font-semibold tracking-tight">Mise</span>
     </.link>
@@ -259,7 +259,7 @@ defmodule MiseWeb.Layouts do
 
     <aside
       id="more-drawer-panel"
-      class="fixed inset-y-0 right-0 z-50 w-[min(20rem,88vw)] translate-x-full overflow-y-auto overscroll-contain border-l border-base-300 bg-base-100 p-4 shadow-2xl transition-transform duration-150 peer-checked:translate-x-0 lg:hidden"
+      class="more-drawer-panel fixed inset-y-0 right-0 z-50 w-[min(20rem,88vw)] translate-x-full overflow-y-auto overscroll-contain border-l border-base-300 bg-base-100 p-4 shadow-2xl peer-checked:translate-x-0 lg:hidden"
       aria-label="More"
       aria-hidden="true"
       inert
@@ -334,7 +334,7 @@ defmodule MiseWeb.Layouts do
     ~H"""
     <header class="border-b border-base-300">
       <div class={["page flex min-h-14 items-center justify-between gap-3", @wide && "max-w-none"]}>
-        <.link navigate={~p"/"} class="flex min-h-11 items-center gap-2">
+        <.link navigate={~p"/"} class="hl flex min-h-11 items-center gap-2 rounded-field px-1">
           <.brand_mark class="size-[26px] -translate-y-0.5" />
           <span class="font-display text-lg font-semibold">Mise</span>
         </.link>
@@ -347,7 +347,9 @@ defmodule MiseWeb.Layouts do
           >
             Open Mise
           </.link>
-          <.link :if={!@current_user} navigate={~p"/login"} class="btn btn-sm">Sign in</.link>
+          <.link :if={!@current_user} navigate={~p"/login"} class="btn btn-outline btn-sm">
+            Sign in
+          </.link>
         </nav>
       </div>
     </header>
@@ -448,7 +450,7 @@ defmodule MiseWeb.Layouts do
     ~H"""
     <div
       class={[
-        "inline-flex items-center gap-0.5 rounded-full border border-base-300 bg-base-200 p-0.5",
+        "theme-toggle inline-flex items-center gap-0.5 rounded-full border border-base-300 bg-base-200 p-0.5",
         @class
       ]}
       role="group"
@@ -456,7 +458,7 @@ defmodule MiseWeb.Layouts do
     >
       <button
         type="button"
-        class="grid size-9 place-items-center rounded-full text-base-content/70 hover:bg-base-100 hover:text-base-content"
+        class="hl grid size-9 place-items-center rounded-full text-base-content/70 hover:text-base-content"
         phx-click={JS.dispatch("phx:set-theme")}
         data-phx-theme="system"
         data-theme-option="system"
@@ -468,7 +470,7 @@ defmodule MiseWeb.Layouts do
       </button>
       <button
         type="button"
-        class="grid size-9 place-items-center rounded-full text-base-content/70 hover:bg-base-100 hover:text-base-content"
+        class="hl grid size-9 place-items-center rounded-full text-base-content/70 hover:text-base-content"
         phx-click={JS.dispatch("phx:set-theme")}
         data-phx-theme="light"
         data-theme-option="light"
@@ -480,7 +482,7 @@ defmodule MiseWeb.Layouts do
       </button>
       <button
         type="button"
-        class="grid size-9 place-items-center rounded-full text-base-content/70 hover:bg-base-100 hover:text-base-content"
+        class="hl grid size-9 place-items-center rounded-full text-base-content/70 hover:text-base-content"
         phx-click={JS.dispatch("phx:set-theme")}
         data-phx-theme="dark"
         data-theme-option="dark"
