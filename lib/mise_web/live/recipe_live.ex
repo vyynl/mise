@@ -12,6 +12,7 @@ defmodule MiseWeb.RecipeLive do
 
   use MiseWeb, :live_view
 
+  alias Mise.Cookbooks
   alias Mise.Ingredients.Matcher
   alias Mise.Recipes
 
@@ -89,6 +90,7 @@ defmodule MiseWeb.RecipeLive do
       {:noreply,
        socket
        |> assign(:recipe, recipe)
+       |> assign(:cookbooks, Cookbooks.list_cookbooks_for_recipe(recipe.id))
        |> assign(:ingredients, ingredients)
        |> assign(:ingredient_summary, IngredientSummary.summarize(ingredients))
        |> assign(:sections, sections)
@@ -309,6 +311,7 @@ defmodule MiseWeb.RecipeLive do
         <% @recipe -> %>
           <.recipe_preview
             recipe={@recipe}
+            cookbooks={@cookbooks}
             ingredients={@ingredients}
             ingredient_summary={@ingredient_summary}
             sections={@sections}
@@ -342,6 +345,7 @@ defmodule MiseWeb.RecipeLive do
   # ---------------------------------------------------------------------------
 
   attr :recipe, :any, required: true
+  attr :cookbooks, :list, required: true
   attr :ingredients, :list, required: true
   attr :ingredient_summary, :list, required: true
   attr :sections, :list, required: true
@@ -524,6 +528,18 @@ defmodule MiseWeb.RecipeLive do
               </dd>
             </div>
           </dl>
+          <div :if={@cookbooks != []} class="mt-4 border-t border-base-200 pt-4">
+            <p class="eyebrow mb-2">Cookbooks</p>
+            <div class="flex flex-wrap gap-1">
+              <.link
+                :for={cookbook <- @cookbooks}
+                navigate={~p"/cookbooks/#{cookbook.slug}"}
+                class="badge badge-outline badge-sm"
+              >
+                {cookbook.title}
+              </.link>
+            </div>
+          </div>
           <div class="mt-4 grid gap-2 border-t border-base-200 pt-4">
             <button
               type="button"
@@ -882,6 +898,7 @@ defmodule MiseWeb.RecipeLive do
             id={"recipe-section-#{index}"}
             data-recipe-section
             data-section-index={index}
+            draggable="true"
             class="space-y-3 rounded-box border border-base-300 p-3 sm:p-4"
           >
             <% steps = preview_steps(section) %>
@@ -967,6 +984,7 @@ defmodule MiseWeb.RecipeLive do
                       class={match_row_class(row)}
                       data-ingredient-row
                       data-ingredient-index={row_index}
+                      draggable="true"
                     >
                       <td class="w-10 align-top">
                         <span

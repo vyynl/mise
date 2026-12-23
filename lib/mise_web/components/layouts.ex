@@ -23,6 +23,7 @@ defmodule MiseWeb.Layouts do
   ]
 
   @secondary_nav [
+    {:cookbooks, "/cookbooks", "Cookbooks", "hero-rectangle-stack"},
     {:ingredients, "/pantry", "Pantry", "hero-archive-box"},
     {:chat, "/chat", "Chat", "hero-chat-bubble-left-right"},
     {:planning, "/settings/planning", "Planning", "hero-adjustments-horizontal"},

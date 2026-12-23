@@ -19,6 +19,7 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Accounts` | `users`, `passkeys`, `identities`, `user_tokens` | Public read/session API; `MiseWeb.UserAuth` and `MiseWeb.Auth` consume it |
 | `Mise.Ingredients` | `ingredients` | `Mise.Ingredients.InternalApi` for recipes/planner |
 | `Mise.Recipes` | `recipes`, `recipe_ingredients`, `recipe_links` | `Mise.Recipes.InternalApi` for planner/shopping |
+| `Mise.Cookbooks` | `cookbooks`, `cookbook_chapters`, `cookbook_recipes` | Cookbook metadata, chapters, recipe ordering/membership, and public read-only cookbook pages; reads recipes through `Mise.Recipes.InternalApi` |
 | `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements`, `planning_fallback_meals` | `Mise.Planning.InternalApi` (reads) for planner |
 | `Mise.WeekPlans` | `week_plans`, `week_plan_slots`, `week_plan_prep_sessions` | `Mise.WeekPlans.InternalApi` for planner/shopping; Sunday-start weeks and typed prep producers |
 | `Mise.Planner` | `planner_waste_acknowledgements` | Pool, solver, waste audit, approval gate, narrative; slot writes go through `WeekPlans.InternalApi` |
@@ -175,6 +176,13 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   scattering parsed notes and weights. Imported JSON-LD descriptions and HTML
   meta descriptions populate the existing `recipes.notes` field; line endings
   and stray control characters normalize on import and save.
+- **Cookbooks.** Recipes can belong to several public or private cookbooks.
+  Cookbooks and chapters have optional descriptions (hidden when blank), default
+  to newest-first recipe order, and support drag reordering across chapters.
+  Public cookbook pages reuse the recipe card/list-grid styling with read-only
+  links; signed-in users edit membership, chapters, and notes from
+  `/cookbooks/:slug/edit`. Drag reorder works from anywhere on a row except
+  interactive controls such as inputs and buttons.
 - **Preview, Edit and Cook modes.** Clicking a recipe opens the preview at
   `/recipes/:id`. `/recipes/:id/edit` is the sectioned editor, where sections
   and ingredient rows can be added, removed, and drag-reordered. Each section

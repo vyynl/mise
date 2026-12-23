@@ -79,6 +79,8 @@ defmodule MiseWeb.Router do
 
     live "/", HomeLive, :home
     live "/recipes", RecipesLive, :index
+    live "/cookbooks", CookbooksLive, :index
+    live "/cookbooks/:slug", CookbookLive, :show
   end
 
   scope "/", MiseWeb do
@@ -106,6 +108,7 @@ defmodule MiseWeb.Router do
     live "/recipes/:id/cook", RecipeCookLive, :show
     live "/recipes/:id/edit", RecipeLive, :edit
     live "/recipes/:id", RecipeLive, :show
+    live "/cookbooks/:slug/edit", CookbookLive, :edit
     live "/plans", PlansLive, :index
     live "/plans/:week_start", PlanLive, :show
     live "/shopping", ShoppingLive, :index

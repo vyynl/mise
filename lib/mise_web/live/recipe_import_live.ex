@@ -832,6 +832,7 @@ defmodule MiseWeb.RecipeImportLive do
                               :for={row <- section.ingredients}
                               data-ingredient-row
                               data-ingredient-index={row.index}
+                              draggable="true"
                             >
                               <td class="w-20">
                                 <div class="flex items-center gap-0.5">

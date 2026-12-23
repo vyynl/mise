@@ -25,6 +25,13 @@ Unauthenticated visitors get a read-only public home with a recipe spotlight at
 the household dashboard and full recipe catalog at the same paths. Public
 responses never include unpublished recipes or household data.
 
+## Public cookbooks: `GET /cookbooks`, `GET /cookbooks/:slug`
+
+`/cookbooks` lists cookbooks marked public. `/cookbooks/:slug` shows one public
+cookbook with its optional introduction, ordered chapters and chapter notes,
+and recipe grid/list view. Anonymous access is read-only; signed-in visitors
+keep the household cookbook catalog and editor links.
+
 ## Public recipe page: `GET /r/:slug`
 
 Returns HTML containing schema.org `Recipe` JSON-LD plus the shared cook
@@ -269,6 +276,8 @@ exists.
 | `/recipes/:id` | Recipe preview with description, combined ingredients, sectioned ingredients and steps, *Cook* and *Edit* links, *Add to meal plan* (today or later, overwrites the slot and locks it), *Add to shopping list* (core ingredients at master default quantities), and delete. |
 | `/recipes/:id/edit` | Sectioned recipe editor: edit the title, description, times, tags, and add, remove, or drag-reorder sections and ingredient rows. Each section has a title, structured ingredient rows (quantity, measure, ingredient, notes, ranked existing match or new ingredient) with weak saved matches flagged, steps, and a live per-section step preview. Advanced raw text remains available. |
 | `/recipes/:id/cook` | Read-only Cook mode using the shared full-width cook layout also used by `/r/:slug`: click any step row to toggle it, with compact step rows, cooking progress, section ingredients, and a timer panel with suggested durations from recipe times and step text plus custom timers. |
+| `/cookbooks`, `/cookbooks/:slug` | Signed-in cookbook catalog and public/private cookbook pages with chapter notes, queued chapters, recipe grid/list views, and copyable public links. |
+| `/cookbooks/:slug/edit` | Cookbook editor: title, introduction, public toggle, chapter create/rename/delete/drag reorder, and a top add-recipe form. Drag any recipe row to reorder or drop it into another chapter; chapters sticky order is saved. New recipes start newest-first. |
 | `/plans` | Week-plan list and "start a week". |
 | `/plans/:week_start` | Calendar preview with manual schedule blocks (one-off or repeating every 1 to 4 weeks), agenda, prep sessions, planner propose/apply, waste panel, approval, week summary (any date resolves to its Sunday). Schedule blocks reduce the cook's dinner active-minute budget on blocked days. |
 | `/shopping` | Rolling + plan-generated shopping list with live co-edit. |

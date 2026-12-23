@@ -353,8 +353,13 @@
   .ingredient-dragging { opacity: 0.45; }
   tr.ingredient-drop-before > td { box-shadow: inset 0 2px 0 var(--color-primary); }
   tr.ingredient-drop-after > td { box-shadow: inset 0 -2px 0 var(--color-primary); }
-  [data-recipe-section].ingredient-drop-before { box-shadow: inset 0 2px 0 var(--color-primary); }
-  [data-recipe-section].ingredient-drop-after { box-shadow: inset 0 -2px 0 var(--color-primary); }
+  [data-recipe-section].ingredient-drop-before,
+  [data-chapter-row].ingredient-drop-before,
+  [data-recipe-row].ingredient-drop-before { box-shadow: inset 0 2px 0 var(--color-primary); }
+  [data-recipe-section].ingredient-drop-after,
+  [data-chapter-row].ingredient-drop-after,
+  [data-recipe-row].ingredient-drop-after { box-shadow: inset 0 -2px 0 var(--color-primary); }
+  .ingredient-drop-inside { box-shadow: inset 0 0 0 2px var(--color-primary); }
 
   /* Flash countdown: the bar drains for the same window the client timer uses. */
   .flash-progress {

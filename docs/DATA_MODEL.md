@@ -317,6 +317,23 @@ breakfast/lunch/dinner only, so snack planning is opt-in per weekday.
    previous assigns. Offline replay sets an explicit state (last-write-wins per
    field). Every write re-authorizes.
 
+## Cookbooks
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `cookbooks` | `title`, `slug` (unique), `description`, `public` | Named collections. `public` gates anonymous `/cookbooks` and `/cookbooks/:slug` visibility. |
+| `cookbook_chapters` | `cookbook_id`, `title`, `description`, `position` | Ordered chapters inside one cookbook. Deleting a chapter keeps its recipes in the cookbook as unassigned. |
+| `cookbook_recipes` | `cookbook_id`, `chapter_id` (nullable), `recipe_id`, `position` | Membership join; unique per `(cookbook_id, recipe_id)`, so one recipe can sit in several cookbooks. |
+
+**Invariants**
+
+1. Recipes default to newest-first inside a cookbook or chapter until explicit
+   positions are saved by reordering.
+2. A chapter can only hold recipes from its own cookbook; deleting a cookbook
+   cascades chapters and memberships, while recipes themselves remain intact.
+3. Cookbook writes stay in `Mise.Cookbooks`; recipe reads use
+   `Mise.Recipes.InternalApi`. Public cookbook pages are read-only.
+
 ## LLM cache and router turns
 
 | Table | Key columns | Notes |

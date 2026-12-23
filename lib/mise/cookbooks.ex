@@ -1,0 +1,381 @@
+defmodule Mise.Cookbooks do
+  @moduledoc """
+  Household cookbooks: named collections of recipes with optional ordered
+  chapters, descriptions, and public read-only pages.
+
+  This context owns `cookbooks`, `cookbook_chapters` and `cookbook_recipes`.
+  Recipes are read through `Mise.Recipes.InternalApi`; cookbook writes never
+  touch recipe rows directly.
+  """
+
+  import Ecto.Query
+
+  alias Mise.Cookbooks.{Chapter, Cookbook, CookbookRecipe}
+  alias Mise.Recipes.InternalApi, as: RecipesApi
+  alias Mise.Recipes.Slug
+  alias Mise.Repo
+
+  def list_cookbooks(opts \\ []) do
+    Cookbook
+    |> filter_public(opts[:public])
+    |> order_by([c], desc: c.inserted_at, desc: c.id)
+    |> Repo.all()
+  end
+
+  def list_public_cookbooks, do: list_cookbooks(public: true)
+
+  def get_cookbook(id) when is_integer(id), do: Repo.get(Cookbook, id)
+  def get_cookbook(_id), do: nil
+
+  def get_cookbook_by_slug(slug) when is_binary(slug), do: Repo.get_by(Cookbook, slug: slug)
+  def get_cookbook_by_slug(_slug), do: nil
+
+  def get_cookbook_by_slug!(slug) do
+    Repo.get_by!(Cookbook, slug: slug)
+  end
+
+  def create_cookbook(attrs, %Mise.Accounts.User{}) do
+    insert_with_unique_slug(attrs)
+  end
+
+  def create_cookbook(_attrs, _user), do: {:error, :forbidden}
+
+  def update_cookbook(%Cookbook{} = cookbook, attrs) do
+    cookbook
+    |> Cookbook.changeset(attrs)
+    |> Repo.update()
+  end
+
+  def delete_cookbook(%Cookbook{} = cookbook), do: Repo.delete(cookbook)
+
+  @doc """
+  Cookbook contents grouped into ordered chapters plus unassigned recipes.
+
+  Each chapter includes its ordered recipes; recipes default to newest-first
+  until explicit positions exist.
+  """
+  def contents(%Cookbook{id: cookbook_id} = cookbook) do
+    chapters =
+      Repo.all(
+        from c in Chapter,
+          where: c.cookbook_id == ^cookbook_id,
+          order_by: [asc: c.position, asc: c.id]
+      )
+
+    memberships =
+      Repo.all(
+        from cr in CookbookRecipe,
+          where: cr.cookbook_id == ^cookbook_id,
+          order_by: [asc: cr.position, desc: cr.inserted_at, desc: cr.id]
+      )
+
+    recipes =
+      memberships
+      |> Enum.map(& &1.recipe_id)
+      |> RecipesApi.get_recipes()
+
+    chapter_entries =
+      Enum.map(chapters, fn chapter ->
+        chapter_memberships =
+          memberships
+          |> Enum.filter(&(&1.chapter_id == chapter.id))
+          |> Enum.map(& &1.recipe_id)
+
+        %{
+          chapter: chapter,
+          recipes: recipes_for(chapter_memberships, recipes)
+        }
+      end)
+
+    unassigned_memberships =
+      memberships
+      |> Enum.filter(&is_nil(&1.chapter_id))
+      |> Enum.map(& &1.recipe_id)
+
+    %{
+      cookbook: cookbook,
+      chapters: chapter_entries,
+      unassigned: recipes_for(unassigned_memberships, recipes)
+    }
+  end
+
+  defp recipes_for(ids, recipes_by_id) do
+    ids
+    |> Enum.map(&Map.get(recipes_by_id, &1))
+    |> Enum.reject(&is_nil/1)
+  end
+
+  @doc "Cookbooks that contain a recipe."
+  def list_cookbooks_for_recipe(recipe_id) when is_integer(recipe_id) do
+    Repo.all(
+      from c in Cookbook,
+        join: cr in CookbookRecipe,
+        on: cr.cookbook_id == c.id,
+        where: cr.recipe_id == ^recipe_id,
+        order_by: [asc: c.title]
+    )
+  end
+
+  def list_cookbooks_for_recipe(_recipe_id), do: []
+
+  @doc "Recipe ids already in a cookbook."
+  def member_recipe_ids(%Cookbook{id: cookbook_id}) do
+    Repo.all(
+      from cr in CookbookRecipe,
+        where: cr.cookbook_id == ^cookbook_id,
+        select: cr.recipe_id
+    )
+  end
+
+  @doc "Adds a recipe to a cookbook. Idempotent by (cookbook_id, recipe_id)."
+  def add_recipe(cookbook, recipe_id, chapter_id \\ nil)
+
+  def add_recipe(%Cookbook{} = cookbook, recipe_id, chapter_id) when is_integer(recipe_id) do
+    chapter_id = normalize_chapter_id(chapter_id)
+
+    with {:ok, recipe} <- valid_recipe(recipe_id),
+         :ok <- valid_chapter(cookbook, chapter_id) do
+      %CookbookRecipe{}
+      |> CookbookRecipe.changeset(%{
+        cookbook_id: cookbook.id,
+        chapter_id: chapter_id,
+        recipe_id: recipe.id,
+        position: 0
+      })
+      |> Repo.insert(on_conflict: :nothing, conflict_target: [:cookbook_id, :recipe_id])
+    end
+  end
+
+  def add_recipe(_cookbook, _recipe_id, _chapter_id), do: {:error, :not_found}
+
+  def remove_recipe(%Cookbook{} = cookbook, recipe_id) when is_integer(recipe_id) do
+    {count, _} =
+      Repo.delete_all(
+        from cr in CookbookRecipe,
+          where: cr.cookbook_id == ^cookbook.id and cr.recipe_id == ^recipe_id
+      )
+
+    {:ok, count}
+  end
+
+  def remove_recipe(_cookbook, _recipe_id), do: {:error, :not_found}
+
+  def move_recipe(%Cookbook{} = cookbook, recipe_id, chapter_id) when is_integer(recipe_id) do
+    chapter_id = normalize_chapter_id(chapter_id)
+
+    with :ok <- valid_chapter(cookbook, chapter_id),
+         %CookbookRecipe{} = membership <- get_membership(cookbook, recipe_id) do
+      membership
+      |> CookbookRecipe.changeset(%{chapter_id: chapter_id, position: 0})
+      |> Repo.update()
+    else
+      nil -> {:error, :not_found}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  def move_recipe(_cookbook, _recipe_id, _chapter_id), do: {:error, :not_found}
+
+  def create_chapter(%Cookbook{} = cookbook, attrs) do
+    position = next_chapter_position(cookbook)
+
+    %Chapter{}
+    |> Chapter.changeset(
+      attrs
+      |> Map.new()
+      |> Map.put(:cookbook_id, cookbook.id)
+      |> Map.put(:position, position)
+    )
+    |> Repo.insert()
+  end
+
+  def update_chapter(%Chapter{} = chapter, attrs) do
+    chapter
+    |> Chapter.changeset(Map.take(Map.new(attrs), [:title, :description]))
+    |> Repo.update()
+  end
+
+  def delete_chapter(%Chapter{} = chapter), do: Repo.delete(chapter)
+
+  def get_chapter(id) when is_integer(id), do: Repo.get(Chapter, id)
+  def get_chapter(_id), do: nil
+
+  def reorder_chapters(%Cookbook{} = cookbook, ordered_ids) when is_list(ordered_ids) do
+    ids = parse_ids(ordered_ids)
+    existing_ids = Repo.all(from c in Chapter, where: c.cookbook_id == ^cookbook.id, select: c.id)
+
+    if ids != [] and Enum.sort(ids) == Enum.sort(existing_ids) do
+      persist_chapter_order(cookbook, ids)
+    else
+      {:error, :invalid_order}
+    end
+  end
+
+  def reorder_chapters(_cookbook, _ordered_ids), do: {:error, :invalid_order}
+
+  def reorder_recipes(%Cookbook{} = cookbook, chapter_id, ordered_recipe_ids)
+      when is_list(ordered_recipe_ids) do
+    normalized_chapter = normalize_chapter_id(chapter_id)
+    ids = parse_ids(ordered_recipe_ids)
+
+    existing_ids =
+      Repo.all(
+        from cr in CookbookRecipe,
+          where: cr.cookbook_id == ^cookbook.id and cr.chapter_id == ^normalized_chapter,
+          select: cr.recipe_id
+      )
+
+    if ids != [] and Enum.sort(ids) == Enum.sort(existing_ids) do
+      persist_recipe_order(cookbook, normalized_chapter, ids)
+    else
+      {:error, :invalid_order}
+    end
+  end
+
+  def reorder_recipes(_cookbook, _chapter_id, _ordered_recipe_ids), do: {:error, :invalid_order}
+
+  defp persist_chapter_order(cookbook, ids) do
+    result =
+      Repo.transaction(fn ->
+        ids
+        |> Enum.with_index()
+        |> Enum.each(&update_chapter_position(cookbook, &1))
+      end)
+
+    case result do
+      {:ok, _result} -> {:ok, :reordered}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp update_chapter_position(cookbook, {id, index}) do
+    Repo.update_all(
+      from(c in Chapter, where: c.id == ^id and c.cookbook_id == ^cookbook.id),
+      set: [position: index]
+    )
+  end
+
+  defp persist_recipe_order(cookbook, chapter_id, recipe_ids) do
+    result =
+      Repo.transaction(fn ->
+        recipe_ids
+        |> Enum.with_index()
+        |> Enum.each(&update_recipe_position(cookbook, chapter_id, &1))
+      end)
+
+    case result do
+      {:ok, _result} -> {:ok, :reordered}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp update_recipe_position(cookbook, chapter_id, {recipe_id, index}) do
+    Repo.update_all(
+      from(cr in CookbookRecipe,
+        where:
+          cr.cookbook_id == ^cookbook.id and cr.chapter_id == ^chapter_id and
+            cr.recipe_id == ^recipe_id
+      ),
+      set: [position: index]
+    )
+  end
+
+  defp valid_recipe(recipe_id) do
+    case RecipesApi.get_recipe(recipe_id) do
+      nil -> {:error, :not_found}
+      recipe -> {:ok, recipe}
+    end
+  end
+
+  defp valid_chapter(_cookbook, nil), do: :ok
+
+  defp valid_chapter(%Cookbook{id: cookbook_id}, chapter_id) when is_integer(chapter_id) do
+    if Repo.exists?(
+         from c in Chapter, where: c.id == ^chapter_id and c.cookbook_id == ^cookbook_id
+       ) do
+      :ok
+    else
+      {:error, :invalid_chapter}
+    end
+  end
+
+  defp valid_chapter(_cookbook, _chapter_id), do: {:error, :invalid_chapter}
+
+  defp get_membership(cookbook, recipe_id) do
+    Repo.get_by(CookbookRecipe, cookbook_id: cookbook.id, recipe_id: recipe_id)
+  end
+
+  defp next_chapter_position(cookbook) do
+    max_position =
+      Repo.one(
+        from c in Chapter,
+          where: c.cookbook_id == ^cookbook.id,
+          select: max(c.position)
+      )
+
+    (max_position || -1) + 1
+  end
+
+  defp insert_with_unique_slug(attrs, attempt \\ 0) do
+    attrs = Map.new(attrs)
+    slug_value = attrs[:slug] || attrs["slug"] || attrs[:title] || attrs["title"] || "cookbook"
+    attrs = Map.put(attrs, :slug, unique_slug(slug_value))
+
+    case %Cookbook{} |> Cookbook.changeset(attrs) |> Repo.insert() do
+      {:error, %Ecto.Changeset{errors: errors} = changeset} when attempt < 3 ->
+        if Keyword.has_key?(errors, :slug) do
+          insert_with_unique_slug(attrs, attempt + 1)
+        else
+          {:error, changeset}
+        end
+
+      result ->
+        result
+    end
+  end
+
+  defp unique_slug(value) do
+    base = Slug.slugify(to_string(value))
+
+    if Repo.exists?(from c in Cookbook, where: c.slug == ^base) do
+      unique_slug(Slug.with_suffix(base))
+    else
+      base
+    end
+  end
+
+  defp normalize_chapter_id(nil), do: nil
+  defp normalize_chapter_id(""), do: nil
+  defp normalize_chapter_id("unassigned"), do: nil
+  defp normalize_chapter_id(id) when is_integer(id), do: id
+
+  defp normalize_chapter_id(id) when is_binary(id) do
+    case Integer.parse(id) do
+      {value, _rest} -> value
+      :error -> nil
+    end
+  end
+
+  defp normalize_chapter_id(_id), do: nil
+
+  defp parse_ids(ids) do
+    ids
+    |> Enum.map(&parse_id/1)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp parse_id(id) when is_integer(id), do: id
+
+  defp parse_id(id) when is_binary(id) do
+    case Integer.parse(id) do
+      {value, _rest} -> value
+      :error -> nil
+    end
+  end
+
+  defp parse_id(_id), do: nil
+
+  defp filter_public(query, nil), do: query
+  defp filter_public(query, true), do: where(query, [c], c.public == true)
+  defp filter_public(query, false), do: where(query, [c], c.public == false)
+end

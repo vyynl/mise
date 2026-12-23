@@ -9,10 +9,11 @@ manual entry, not a write API.
 
 ## Decision
 
-- `/`, `/recipes`, `/r/:slug` and `/browse` expose a **read-only** public
-  surface without a session. Anonymous `/` is a public recipe spotlight and
-  anonymous `/recipes` lists only published recipes; signed-in visitors keep the
-  household dashboard and full catalog. Cookies or headers never unlock a write.
+- `/`, `/recipes`, `/r/:slug`, `/cookbooks`, `/cookbooks/:slug` and `/browse`
+  expose a **read-only** public surface without a session. Anonymous `/` is a
+  public recipe spotlight, `/recipes` lists published recipes, and `/cookbooks`
+  lists public cookbooks; signed-in visitors keep the household dashboard, full
+  catalog, and cookbook editor. Cookies or headers never unlock a write.
 - The recipe page embeds JSON-LD built from the catalog; `url`, `name`,
   `recipeIngredient`, `recipeInstructions`, `recipeYield` and timing fields are
   stable. Component recipes appear as ingredient names, not their raw lines.

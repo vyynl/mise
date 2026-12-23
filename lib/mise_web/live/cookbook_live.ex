@@ -1,0 +1,975 @@
+defmodule MiseWeb.CookbookLive do
+  @moduledoc """
+  Public and signed-in cookbook page plus the cookbook editor.
+
+  Anonymous visitors can only see cookbooks marked public; the page stays
+  read-only. Signed-in editors manage metadata, chapters, descriptions, and
+  recipe membership/order. Recipe reordering defaults to newest-first until
+  explicit positions are saved.
+  """
+
+  use MiseWeb, :live_view
+
+  alias Mise.{Cookbooks, Recipes}
+  alias Mise.Recipes.Recipe
+
+  on_mount {MiseWeb.Auth, :current_user}
+
+  @impl true
+  def mount(_params, _session, socket) do
+    {:ok,
+     socket
+     |> assign(:page_title, "Cookbooks")
+     |> assign(:active, :cookbooks)
+     |> assign(:cookbook, nil)
+     |> assign(:contents, %{cookbook: nil, chapters: [], unassigned: []})
+     |> assign(:available_recipes, [])
+     |> assign(:view, "grid")}
+  end
+
+  @impl true
+  def handle_params(%{"slug" => slug}, _uri, socket) do
+    if connected?(socket) or socket.assigns.live_action == :show do
+      load_cookbook(socket, slug)
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_params(_params, _uri, socket), do: {:noreply, socket}
+
+  defp load_cookbook(socket, slug) do
+    case Cookbooks.get_cookbook_by_slug(slug) do
+      nil ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "That cookbook no longer exists.")
+         |> push_navigate(to: ~p"/cookbooks")}
+
+      %{public: false} = cookbook when is_nil(socket.assigns.current_user) ->
+        _ = cookbook
+
+        {:noreply,
+         socket
+         |> put_flash(:error, "That cookbook is private.")
+         |> push_navigate(to: ~p"/cookbooks")}
+
+      cookbook ->
+        contents = Cookbooks.contents(cookbook)
+        member_ids = cookbook |> Cookbooks.member_recipe_ids() |> MapSet.new()
+
+        available =
+          if socket.assigns.live_action == :edit do
+            Recipes.list_recipes()
+            |> Enum.reject(&MapSet.member?(member_ids, &1.id))
+            |> Enum.sort_by(&String.downcase(&1.title))
+          else
+            []
+          end
+
+        {:noreply,
+         socket
+         |> assign(:cookbook, cookbook)
+         |> assign(:contents, contents)
+         |> assign(:available_recipes, available)
+         |> assign(:page_title, cookbook.title)}
+    end
+  end
+
+  defp reload(socket) do
+    case socket.assigns.cookbook do
+      %Cookbooks.Cookbook{id: id} ->
+        case Cookbooks.get_cookbook(id) do
+          nil ->
+            socket
+            |> put_flash(:error, "That cookbook no longer exists.")
+            |> push_navigate(to: ~p"/cookbooks")
+
+          cookbook ->
+            contents = Cookbooks.contents(cookbook)
+            member_ids = Cookbooks.member_recipe_ids(cookbook) |> MapSet.new()
+
+            available =
+              Recipes.list_recipes()
+              |> Enum.reject(&MapSet.member?(member_ids, &1.id))
+              |> Enum.sort_by(&String.downcase(&1.title))
+
+            socket
+            |> assign(:cookbook, cookbook)
+            |> assign(:contents, contents)
+            |> assign(:available_recipes, available)
+            |> assign(:page_title, cookbook.title)
+        end
+
+      _other ->
+        socket
+    end
+  end
+
+  @impl true
+  def handle_event("set_view", %{"view" => view}, socket) when view in ["list", "grid"] do
+    {:noreply, assign(socket, :view, view)}
+  end
+
+  def handle_event("set_view", _params, socket), do: {:noreply, socket}
+
+  def handle_event("update_cookbook", %{"cookbook" => params}, socket) do
+    authorize_event(socket, fn socket ->
+      attrs = %{
+        title: params["title"] |> to_string() |> String.trim(),
+        description: blank_to_nil(params["description"]),
+        public: params["public"] == "true"
+      }
+
+      case Cookbooks.update_cookbook(socket.assigns.cookbook, attrs) do
+        {:ok, _cookbook} ->
+          socket = socket |> reload() |> put_flash(:info, "Cookbook saved.")
+          {:noreply, socket}
+
+        {:error, %Ecto.Changeset{}} ->
+          {:noreply, put_flash(socket, :error, "Could not save that cookbook.")}
+      end
+    end)
+  end
+
+  def handle_event("delete_cookbook", _params, socket) do
+    authorize_event(socket, fn socket ->
+      _ = Cookbooks.delete_cookbook(socket.assigns.cookbook)
+
+      {:noreply,
+       socket
+       |> put_flash(:info, "Cookbook deleted.")
+       |> push_navigate(to: ~p"/cookbooks")}
+    end)
+  end
+
+  def handle_event("create_chapter", %{"chapter" => params}, socket) do
+    authorize_event(socket, fn socket ->
+      attrs = %{
+        title: params["title"] |> to_string() |> String.trim(),
+        description: blank_to_nil(params["description"])
+      }
+
+      case Cookbooks.create_chapter(socket.assigns.cookbook, attrs) do
+        {:ok, _chapter} ->
+          {:noreply, socket |> reload() |> put_flash(:info, "Chapter added.")}
+
+        {:error, %Ecto.Changeset{}} ->
+          {:noreply, put_flash(socket, :error, "Give that chapter a title.")}
+      end
+    end)
+  end
+
+  def handle_event("update_chapter", %{"chapter" => params}, socket) do
+    authorize_event(socket, &update_chapter(&1, params))
+  end
+
+  def handle_event("delete_chapter", %{"id" => id}, socket) do
+    authorize_event(socket, &delete_chapter(&1, id))
+  end
+
+  def handle_event("reorder_chapter", %{"from" => from, "to" => to}, socket) do
+    authorize_event(socket, fn socket ->
+      ids = Enum.map(socket.assigns.contents.chapters, & &1.chapter.id)
+      reordered = move_item(ids, parse_id(from), parse_id(to))
+
+      case Cookbooks.reorder_chapters(socket.assigns.cookbook, reordered) do
+        {:ok, _result} -> {:noreply, reload(socket)}
+        {:error, _reason} -> {:noreply, put_flash(socket, :error, "Could not reorder chapters.")}
+      end
+    end)
+  end
+
+  def handle_event("add_recipe", %{"recipe_id" => recipe_id, "chapter_id" => chapter_id}, socket) do
+    authorize_event(socket, fn socket ->
+      chapter = parse_chapter_id(chapter_id)
+
+      case Cookbooks.add_recipe(socket.assigns.cookbook, parse_id(recipe_id), chapter) do
+        {:ok, _membership} ->
+          {:noreply, socket |> reload() |> put_flash(:info, "Recipe added to cookbook.")}
+
+        {:error, _reason} ->
+          {:noreply, put_flash(socket, :error, "Could not add that recipe.")}
+      end
+    end)
+  end
+
+  def handle_event("remove_recipe", %{"recipe_id" => recipe_id}, socket) do
+    authorize_event(socket, fn socket ->
+      _ = Cookbooks.remove_recipe(socket.assigns.cookbook, parse_id(recipe_id))
+      {:noreply, socket |> reload() |> put_flash(:info, "Recipe removed from cookbook.")}
+    end)
+  end
+
+  def handle_event("move_recipe", %{"recipe_id" => recipe_id} = params, socket) do
+    authorize_event(socket, fn socket ->
+      chapter = parse_chapter_id(params["chapter_id"])
+      recipe_id = parse_id(recipe_id)
+
+      case Cookbooks.move_recipe(socket.assigns.cookbook, recipe_id, chapter) do
+        {:ok, _membership} ->
+          {:noreply,
+           reorder_after_move(
+             reload(socket),
+             chapter,
+             recipe_id,
+             parse_id(params["target_recipe_id"]),
+             params["placement"]
+           )}
+
+        {:error, _reason} ->
+          {:noreply, put_flash(socket, :error, "Could not move that recipe.")}
+      end
+    end)
+  end
+
+  def handle_event(
+        "reorder_recipe",
+        %{"section" => section, "from" => from, "to" => to},
+        socket
+      ) do
+    authorize_event(socket, fn socket ->
+      chapter_id = parse_chapter_id(section)
+      recipes = recipes_in_section(socket.assigns.contents, chapter_id)
+      ids = Enum.map(recipes, & &1.id)
+      reordered = move_item(ids, parse_id(from), parse_id(to))
+
+      case Cookbooks.reorder_recipes(socket.assigns.cookbook, chapter_id, reordered) do
+        {:ok, _result} -> {:noreply, reload(socket)}
+        {:error, _reason} -> {:noreply, put_flash(socket, :error, "Could not reorder recipes.")}
+      end
+    end)
+  end
+
+  defp reorder_after_move(socket, chapter_id, recipe_id, target_id, placement) do
+    ids =
+      socket.assigns.contents
+      |> recipes_in_section(chapter_id)
+      |> Enum.map(& &1.id)
+      |> Enum.reject(&(&1 == recipe_id))
+
+    ordered =
+      cond do
+        is_integer(target_id) and target_id in ids ->
+          index = Enum.find_index(ids, &(&1 == target_id))
+          insert_at = if placement == "after", do: index + 1, else: index
+          List.insert_at(ids, insert_at, recipe_id)
+
+        placement == "start" ->
+          [recipe_id | ids]
+
+        true ->
+          ids ++ [recipe_id]
+      end
+
+    _ = Cookbooks.reorder_recipes(socket.assigns.cookbook, chapter_id, ordered)
+    reload(socket)
+  end
+
+  defp update_chapter(socket, params) do
+    case fetch_chapter(socket, params["id"]) do
+      {:ok, chapter} ->
+        attrs = %{
+          title: params["title"] |> to_string() |> String.trim(),
+          description: blank_to_nil(params["description"])
+        }
+
+        case Cookbooks.update_chapter(chapter, attrs) do
+          {:ok, _chapter} ->
+            {:noreply, socket |> reload() |> put_flash(:info, "Chapter saved.")}
+
+          {:error, %Ecto.Changeset{}} ->
+            {:noreply, put_flash(socket, :error, "Give that chapter a title.")}
+        end
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "That chapter no longer exists.")}
+    end
+  end
+
+  defp delete_chapter(socket, id) do
+    case fetch_chapter(socket, id) do
+      {:ok, chapter} ->
+        _ = Cookbooks.delete_chapter(chapter)
+        {:noreply, socket |> reload() |> put_flash(:info, "Chapter removed.")}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "That chapter no longer exists.")}
+    end
+  end
+
+  defp authorize_event(socket, fun) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} -> fun.(socket)
+      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  defp fetch_chapter(socket, id) do
+    case Cookbooks.get_chapter(parse_id(id)) do
+      %Cookbooks.Chapter{cookbook_id: cookbook_id} = chapter
+      when cookbook_id == socket.assigns.cookbook.id ->
+        {:ok, chapter}
+
+      _other ->
+        {:error, :not_found}
+    end
+  end
+
+  defp recipes_in_section(contents, nil), do: contents.unassigned
+
+  defp recipes_in_section(contents, chapter_id) do
+    case Enum.find(contents.chapters, &(&1.chapter.id == chapter_id)) do
+      %{recipes: recipes} -> recipes
+      nil -> []
+    end
+  end
+
+  @impl true
+  def render(assigns) do
+    case {assigns.live_action, assigns.cookbook} do
+      {:edit, nil} -> render_loading(assigns)
+      {:edit, _cookbook} -> render_edit(assigns)
+      _show -> render_show(assigns)
+    end
+  end
+
+  defp render_loading(assigns) do
+    ~H"""
+    <Layouts.app flash={@flash} current_user={@current_user} active={@active} wide>
+      <div class="space-y-3" aria-busy="true" aria-live="polite">
+        <p class="sr-only">Loading cookbook…</p>
+        <div class="skeleton-line w-1/3"></div>
+        <div class="skeleton-line w-2/3"></div>
+      </div>
+    </Layouts.app>
+    """
+  end
+
+  defp render_show(assigns) do
+    ~H"""
+    <%= if @current_user do %>
+      <Layouts.app flash={@flash} current_user={@current_user} active={@active}>
+        <.cookbook_show_body
+          cookbook={@cookbook}
+          contents={@contents}
+          view={@view}
+          signed_in?={true}
+        />
+      </Layouts.app>
+    <% else %>
+      <Layouts.public flash={@flash} current_user={@current_user}>
+        <.cookbook_show_body
+          cookbook={@cookbook}
+          contents={@contents}
+          view={@view}
+          signed_in?={false}
+        />
+      </Layouts.public>
+    <% end %>
+    """
+  end
+
+  attr :cookbook, :any, required: true
+  attr :contents, :map, required: true
+  attr :view, :string, required: true
+  attr :signed_in?, :boolean, required: true
+
+  defp cookbook_show_body(assigns) do
+    ~H"""
+    <div :if={@cookbook} class="space-y-8">
+      <.page_header>
+        <span class="flex flex-wrap items-center gap-2">
+          {@cookbook.title}
+          <.badge :if={@cookbook.public} tone={:success}>public</.badge>
+          <.badge :if={!@cookbook.public and @signed_in?} tone={:muted}>private</.badge>
+        </span>
+        <:actions>
+          <.link :if={@signed_in?} navigate={~p"/cookbooks"} class="btn btn-ghost btn-sm">
+            All cookbooks
+          </.link>
+          <.link
+            :if={@signed_in?}
+            navigate={~p"/cookbooks/#{@cookbook.slug}/edit"}
+            class="btn btn-outline btn-sm"
+          >
+            Edit cookbook
+          </.link>
+          <button
+            :if={@cookbook.public}
+            type="button"
+            id="cookbook-share-button"
+            class="btn btn-outline btn-sm"
+            phx-hook="CopyLink"
+            data-copy-url={public_url(@cookbook)}
+            aria-label="Copy public cookbook link"
+            title="Copy public cookbook link"
+          >
+            <.icon name="hero-share" class="size-4" />
+            <span data-copy-label>Share</span>
+          </button>
+        </:actions>
+      </.page_header>
+
+      <section
+        :if={present?(@cookbook.description)}
+        class="rounded-box border-l-4 border-l-primary/60 border-y border-r border-base-300 p-4 sm:p-5"
+      >
+        <p class="whitespace-pre-line leading-relaxed">{@cookbook.description}</p>
+      </section>
+
+      <div :if={@contents.chapters != [] or @contents.unassigned != []} class="flex justify-end">
+        <.view_toggle view={@view} />
+      </div>
+
+      <div :if={@contents.chapters != []} class="space-y-10">
+        <section
+          :for={entry <- @contents.chapters}
+          id={"cookbook-chapter-view-#{entry.chapter.id}"}
+          class="space-y-4"
+        >
+          <header class="space-y-1">
+            <h2 class="font-display text-2xl font-semibold">{entry.chapter.title}</h2>
+            <p
+              :if={present?(entry.chapter.description)}
+              class="whitespace-pre-line text-sm opacity-75"
+            >
+              {entry.chapter.description}
+            </p>
+          </header>
+          <.recipe_collection
+            recipes={entry.recipes}
+            view={@view}
+            signed_in?={@signed_in?}
+          />
+        </section>
+      </div>
+
+      <section :if={@contents.unassigned != []} class="space-y-4">
+        <h2
+          :if={@contents.chapters != []}
+          class="font-display text-2xl font-semibold"
+        >
+          Recipes
+        </h2>
+        <.recipe_collection
+          recipes={@contents.unassigned}
+          view={@view}
+          signed_in?={@signed_in?}
+        />
+      </section>
+
+      <.empty_state
+        :if={@contents.chapters == [] and @contents.unassigned == []}
+        icon="hero-rectangle-stack"
+        title="No recipes in this cookbook yet"
+      >
+        {if @signed_in?, do: "Open the editor to add recipes and chapters.", else: "Check back soon."}
+        <:action>
+          <.link
+            :if={@signed_in?}
+            navigate={~p"/cookbooks/#{@cookbook.slug}/edit"}
+            class="btn btn-primary btn-sm"
+          >
+            Edit cookbook
+          </.link>
+        </:action>
+      </.empty_state>
+    </div>
+    """
+  end
+
+  attr :recipes, :list, required: true
+  attr :view, :string, required: true
+  attr :signed_in?, :boolean, required: true
+
+  defp recipe_collection(assigns) do
+    ~H"""
+    <div
+      :if={@recipes != []}
+      class={[
+        if(@view == "list",
+          do: "divide-y divide-base-200",
+          else: "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+        )
+      ]}
+    >
+      <article
+        :for={recipe <- @recipes}
+        class={[
+          "group relative border border-base-300 bg-base-100 transition hover:border-primary/50",
+          if(@view == "list",
+            do: "flex flex-wrap items-center gap-3 rounded-field px-2 py-3 hover:bg-base-200/40",
+            else: "flex h-full flex-col overflow-hidden rounded-box"
+          )
+        ]}
+      >
+        <%= if @signed_in? do %>
+          <.link
+            navigate={~p"/recipes/#{recipe.id}"}
+            class="absolute inset-0 z-0"
+            aria-label={"Open #{recipe.title}"}
+          >
+            <span class="sr-only">Open {recipe.title}</span>
+          </.link>
+        <% else %>
+          <.link
+            href={~p"/r/#{recipe.slug}"}
+            class="absolute inset-0 z-0"
+            aria-label={"Open #{recipe.title}"}
+          >
+            <span class="sr-only">Open {recipe.title}</span>
+          </.link>
+        <% end %>
+
+        <%= if @view == "list" do %>
+          <div class="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
+            <div class="grid size-12 shrink-0 place-items-center overflow-hidden rounded-field bg-base-200">
+              <img
+                :if={recipe.image_url}
+                src={recipe.image_url}
+                alt=""
+                loading="lazy"
+                class="size-full object-cover"
+              />
+              <.icon
+                :if={!recipe.image_url}
+                name="hero-photo"
+                class="size-4 text-base-content/30"
+              />
+            </div>
+            <div class="min-w-0 flex-1">
+              <h3 class="font-medium group-hover:underline">{recipe.title}</h3>
+              <p class="text-xs muted">
+                {recipe.servings} servings · {time_summary(recipe)}
+                <span :if={recipe.cuisine}> · {recipe.cuisine}</span>
+              </p>
+            </div>
+          </div>
+        <% else %>
+          <div class="pointer-events-none relative z-10 flex h-full flex-col">
+            <div class="h-36 bg-base-200">
+              <img
+                :if={recipe.image_url}
+                src={recipe.image_url}
+                alt=""
+                loading="lazy"
+                class="h-full w-full object-cover"
+              />
+            </div>
+            <div class="space-y-1 p-4">
+              <h3 class="font-display text-lg font-semibold group-hover:underline">
+                {recipe.title}
+              </h3>
+              <p :if={recipe.notes} class="line-clamp-2 text-sm opacity-75">{recipe.notes}</p>
+              <p class="text-xs muted">
+                {recipe.servings} servings · {time_summary(recipe)}
+                <span :if={recipe.cuisine}> · {recipe.cuisine}</span>
+              </p>
+            </div>
+          </div>
+        <% end %>
+      </article>
+    </div>
+    """
+  end
+
+  attr :view, :string, required: true
+
+  defp view_toggle(assigns) do
+    ~H"""
+    <div
+      id="cookbook-view-toggle"
+      class="inline-flex items-center rounded-field border border-base-300 bg-base-200/60 p-0.5"
+      role="group"
+      aria-label="Cookbook layout"
+      phx-hook="ViewPreference"
+      data-view-key="cookbooks"
+      data-current-view={@view}
+    >
+      <button
+        type="button"
+        phx-click="set_view"
+        phx-value-view="list"
+        data-view-option="list"
+        class={["btn btn-ghost btn-xs gap-1", @view == "list" && "bg-base-100 shadow-sm"]}
+        aria-pressed={@view == "list"}
+        title="List view"
+      >
+        <.icon name="hero-list-bullet" class="size-3.5" />
+        <span class="hidden sm:inline">List</span>
+      </button>
+      <button
+        type="button"
+        phx-click="set_view"
+        phx-value-view="grid"
+        data-view-option="grid"
+        class={["btn btn-ghost btn-xs gap-1", @view == "grid" && "bg-base-100 shadow-sm"]}
+        aria-pressed={@view == "grid"}
+        title="Grid view"
+      >
+        <.icon name="hero-squares-2x2" class="size-3.5" />
+        <span class="hidden sm:inline">Grid</span>
+      </button>
+    </div>
+    """
+  end
+
+  defp render_edit(assigns) do
+    ~H"""
+    <Layouts.app flash={@flash} current_user={@current_user} active={@active} wide>
+      <.page_header>
+        Editing {@cookbook.title}
+        <:subtitle>
+          Shape the cookbook introduction, chapters, and recipe order.
+        </:subtitle>
+        <:actions>
+          <.link navigate={~p"/cookbooks"} class="btn btn-ghost btn-sm">All cookbooks</.link>
+          <.link navigate={~p"/cookbooks/#{@cookbook.slug}"} class="btn btn-outline btn-sm">
+            View cookbook
+          </.link>
+        </:actions>
+      </.page_header>
+
+      <div class="mt-6 space-y-6">
+        <div class="grid gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <.section_card title="Cookbook details" class="h-full border-l-4 border-l-primary/50">
+            <:actions>
+              <.badge :if={@cookbook.public} tone={:success}>public</.badge>
+              <.badge :if={!@cookbook.public} tone={:muted}>private</.badge>
+            </:actions>
+            <form id="cookbook-meta-form" phx-submit="update_cookbook" class="space-y-3">
+              <.field for="cookbook-edit-title" label="Title">
+                <input
+                  id="cookbook-edit-title"
+                  type="text"
+                  name="cookbook[title]"
+                  value={@cookbook.title}
+                  required
+                  maxlength="200"
+                  class="input input-bordered w-full"
+                />
+              </.field>
+              <.field
+                for="cookbook-edit-description"
+                label="Introduction"
+                hint="Optional. Shown above the cookbook list when filled in."
+              >
+                <textarea
+                  id="cookbook-edit-description"
+                  name="cookbook[description]"
+                  rows="4"
+                  class="textarea textarea-bordered w-full"
+                >{@cookbook.description}</textarea>
+              </.field>
+              <.checkbox_field
+                id="cookbook-edit-public"
+                name="cookbook[public]"
+                label="Publish cookbook"
+                checked={@cookbook.public}
+                hint="Public cookbooks are read-only and can be opened without signing in."
+              />
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button type="submit" class="btn btn-primary btn-sm">Save details</button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm text-error"
+                  phx-click="delete_cookbook"
+                  data-confirm={"Delete #{@cookbook.title}? Recipes themselves are not deleted."}
+                >
+                  <.icon name="hero-trash" class="size-4" /> Delete cookbook
+                </button>
+              </div>
+            </form>
+          </.section_card>
+
+          <.section_card
+            title="Add a recipe"
+            subtitle="Pick a recipe and optionally a chapter. Recipes can belong to several cookbooks."
+            id="add-recipes"
+            class="h-full border-l-4 border-l-accent/50"
+          >
+            <:actions>
+              <.badge tone={:muted}>{length(@available_recipes)} available</.badge>
+            </:actions>
+            <form id="add-recipe-form" phx-submit="add_recipe" class="space-y-3">
+              <.field for="add-recipe-select" label="Recipe">
+                <select
+                  id="add-recipe-select"
+                  name="recipe_id"
+                  required
+                  class="select select-bordered select-sm w-full"
+                >
+                  <option value="">Choose a recipe…</option>
+                  <option :for={recipe <- @available_recipes} value={recipe.id}>
+                    {recipe.title}
+                  </option>
+                </select>
+              </.field>
+              <.field for="add-recipe-chapter" label="Chapter">
+                <select
+                  id="add-recipe-chapter"
+                  name="chapter_id"
+                  class="select select-bordered select-sm w-full"
+                >
+                  <option value="">Unassigned</option>
+                  <option :for={entry <- @contents.chapters} value={entry.chapter.id}>
+                    {entry.chapter.title}
+                  </option>
+                </select>
+              </.field>
+              <button type="submit" class="btn btn-primary btn-sm">
+                <.icon name="hero-plus" class="size-4" /> Add to cookbook
+              </button>
+              <p :if={@available_recipes == []} class="text-xs muted">
+                Every recipe is already in this cookbook.
+              </p>
+            </form>
+          </.section_card>
+        </div>
+
+        <.section_card
+          title="Chapters and recipes"
+          subtitle="Drag chapters or recipes to reorder. Drag a recipe into another chapter to move it."
+        >
+          <:actions>
+            <.badge tone={:muted}>{length(@contents.chapters)} chapters</.badge>
+          </:actions>
+          <div
+            id="cookbook-chapters"
+            class="space-y-4 rounded-box bg-base-200/40 p-3 sm:p-4"
+            phx-hook="IngredientReorder"
+            data-reorder-scope
+            data-reorder-event="reorder_chapter"
+            data-reorder-items="[data-chapter-row]"
+            data-reorder-index="data-chapter-index"
+          >
+            <section
+              :for={{entry, index} <- Enum.with_index(@contents.chapters)}
+              id={"cookbook-chapter-#{entry.chapter.id}"}
+              data-chapter-row
+              data-chapter-index={index}
+              draggable="true"
+              class="space-y-3 rounded-box border border-base-300 bg-base-100 p-3 shadow-sm sm:p-4"
+            >
+              <div class="flex items-center justify-between gap-2 border-b border-base-200 pb-2">
+                <p class="eyebrow">Chapter {index + 1}</p>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs text-error"
+                  phx-click="delete_chapter"
+                  phx-value-id={entry.chapter.id}
+                  data-confirm={"Delete chapter #{entry.chapter.title}? Its recipes stay in the cookbook."}
+                  aria-label={"Delete chapter #{entry.chapter.title}"}
+                  title="Delete chapter"
+                >
+                  <.icon name="hero-trash" class="size-3.5" /> Remove
+                </button>
+              </div>
+              <div class="flex items-start gap-2">
+                <span
+                  class="btn btn-ghost btn-xs mt-6 cursor-grab active:cursor-grabbing"
+                  draggable="true"
+                  data-drag-handle
+                  role="button"
+                  tabindex="0"
+                  aria-label={"Drag chapter #{entry.chapter.title} to reorder"}
+                  title="Drag to reorder chapter"
+                >
+                  <.icon name="hero-bars-3" class="size-4" />
+                </span>
+                <form
+                  id={"chapter-form-#{entry.chapter.id}"}
+                  phx-submit="update_chapter"
+                  class="grid min-w-0 flex-1 gap-2 sm:grid-cols-2"
+                >
+                  <input type="hidden" name="chapter[id]" value={entry.chapter.id} />
+                  <.field for={"chapter-title-#{entry.chapter.id}"} label="Chapter title">
+                    <input
+                      id={"chapter-title-#{entry.chapter.id}"}
+                      type="text"
+                      name="chapter[title]"
+                      value={entry.chapter.title}
+                      required
+                      maxlength="200"
+                      class="input input-bordered input-sm w-full font-semibold"
+                    />
+                  </.field>
+                  <div class="flex items-end gap-2 sm:col-span-2">
+                    <div class="min-w-0 flex-1">
+                      <.field
+                        for={"chapter-description-#{entry.chapter.id}"}
+                        label="Chapter note"
+                        hint="Optional. Shown under the chapter heading when filled in."
+                      >
+                        <textarea
+                          id={"chapter-description-#{entry.chapter.id}"}
+                          name="chapter[description]"
+                          rows="2"
+                          class="textarea textarea-bordered textarea-sm w-full"
+                        >{entry.chapter.description}</textarea>
+                      </.field>
+                    </div>
+                    <button type="submit" class="btn btn-outline btn-sm">Save</button>
+                  </div>
+                </form>
+              </div>
+
+              <.recipe_editor_list recipes={entry.recipes} chapter_id={entry.chapter.id} />
+            </section>
+          </div>
+
+          <form
+            id="new-chapter-form"
+            phx-submit="create_chapter"
+            class="mt-4 grid gap-2 rounded-box border border-dashed border-base-300 bg-base-200/20 p-3 sm:grid-cols-2"
+          >
+            <.field for="new-chapter-title" label="New chapter title">
+              <input
+                id="new-chapter-title"
+                type="text"
+                name="chapter[title]"
+                required
+                maxlength="200"
+                placeholder="Weeknight dinners"
+                class="input input-bordered input-sm w-full"
+              />
+            </.field>
+            <.field for="new-chapter-description" label="Chapter note">
+              <textarea
+                id="new-chapter-description"
+                name="chapter[description]"
+                rows="2"
+                placeholder="Optional note shown under the chapter heading"
+                class="textarea textarea-bordered textarea-sm w-full"
+              ></textarea>
+            </.field>
+            <div class="sm:col-span-2">
+              <button type="submit" class="btn btn-outline btn-sm">
+                <.icon name="hero-plus" class="size-4" /> Add chapter
+              </button>
+            </div>
+          </form>
+        </.section_card>
+
+        <.section_card
+          title="Unassigned recipes"
+          subtitle="Recipes without a chapter. Drag one here to move it out of a chapter."
+          class="border-l-4 border-l-secondary/40"
+        >
+          <:actions>
+            <.badge tone={:muted}>{length(@contents.unassigned)} recipes</.badge>
+          </:actions>
+          <.recipe_editor_list recipes={@contents.unassigned} chapter_id={nil} />
+        </.section_card>
+      </div>
+    </Layouts.app>
+    """
+  end
+
+  attr :recipes, :list, required: true
+  attr :chapter_id, :any, required: true
+
+  defp recipe_editor_list(assigns) do
+    ~H"""
+    <div
+      id={"recipe-editor-#{@chapter_id || "unassigned"}"}
+      class="min-h-14 space-y-1 rounded-field border border-dashed border-base-300 bg-base-200/30 p-2"
+      phx-hook="IngredientReorder"
+      data-reorder-scope
+      data-reorder-event="reorder_recipe"
+      data-reorder-move-event="move_recipe"
+      data-reorder-accept="move_recipe"
+      data-reorder-items="[data-recipe-row]"
+      data-reorder-index="data-recipe-index"
+      data-reorder-section={@chapter_id || "unassigned"}
+    >
+      <p :if={@recipes != []} class="px-1 text-xs muted">
+        Drag to reorder or move to another chapter. New recipes start newest-first.
+      </p>
+      <div
+        :for={{recipe, index} <- Enum.with_index(@recipes)}
+        data-recipe-row
+        data-recipe-index={index}
+        data-move-id={recipe.id}
+        draggable="true"
+        class="flex flex-wrap items-center gap-2 rounded-field border border-base-200 bg-base-100 px-1 py-1.5 transition hover:border-primary/40"
+      >
+        <span
+          class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
+          draggable="true"
+          data-drag-handle
+          role="button"
+          tabindex="0"
+          aria-label={"Drag #{recipe.title} to reorder"}
+          title="Drag to reorder or move chapter"
+        >
+          <.icon name="hero-bars-3" class="size-3.5" />
+        </span>
+        <span class="min-w-0 flex-1 truncate text-sm font-medium">{recipe.title}</span>
+        <button
+          type="button"
+          class="btn btn-ghost btn-xs text-error"
+          phx-click="remove_recipe"
+          phx-value-recipe-id={recipe.id}
+          aria-label={"Remove #{recipe.title} from cookbook"}
+          title="Remove from cookbook"
+        >
+          <.icon name="hero-x-mark" class="size-3.5" />
+        </button>
+      </div>
+      <p :if={@recipes == []} class="px-1 py-2 text-xs muted">
+        No recipes here yet. Drag a recipe in, or use Add a recipe.
+      </p>
+    </div>
+    """
+  end
+
+  defp public_url(cookbook) do
+    String.trim_trailing(MiseWeb.Endpoint.url(), "/") <> ~p"/cookbooks/#{cookbook.slug}"
+  end
+
+  defp move_item(items, from, to)
+       when is_integer(from) and is_integer(to) and from != to and
+              from >= 0 and from < length(items) and to >= 0 and to < length(items) do
+    {item, rest} = List.pop_at(items, from)
+    List.insert_at(rest, to, item)
+  end
+
+  defp move_item(items, _from, _to), do: items
+
+  defp parse_id(nil), do: nil
+  defp parse_id(id) when is_integer(id), do: id
+
+  defp parse_id(id) when is_binary(id) do
+    case Integer.parse(id) do
+      {value, _rest} -> value
+      :error -> nil
+    end
+  end
+
+  defp parse_id(_id), do: nil
+
+  defp parse_chapter_id(nil), do: nil
+  defp parse_chapter_id(""), do: nil
+  defp parse_chapter_id("unassigned"), do: nil
+  defp parse_chapter_id(id), do: parse_id(id)
+
+  defp blank_to_nil(nil), do: nil
+
+  defp blank_to_nil(value) do
+    case String.trim(to_string(value)) do
+      "" -> nil
+      text -> text
+    end
+  end
+
+  defp present?(value), do: is_binary(value) and String.trim(value) != ""
+
+  defp time_summary(recipe) do
+    case Recipe.elapsed_minutes(recipe) do
+      0 -> "time unknown"
+      total -> "#{total} min"
+    end
+  end
+end

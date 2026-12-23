@@ -40,7 +40,7 @@ Open the printed one-time link on the device that will hold the passkey. That is
 
 ## What it does
 
-- **Recipes without retyping.** Import from a public URL or one or more cookbook photos from your camera, photo library, or computer. Pages with several recipes are split into a chooser so you can review and import one or more as separate recipes, then share any recipe as a read-only public page.
+- **Recipes without retyping.** Import from a public URL or one or more cookbook photos from your camera, photo library, or computer. Pages with several recipes are split into a chooser so you can review and import one or more as separate recipes, then share any recipe as a read-only public page. Organize recipes into public or private cookbooks with chapters and notes.
 - **A week that wastes less.** The planner weighs who cooks, their time and their preferences, then blocks approval until leftover perishables in the waste panel are resolved. Editing a plan clears approval and refreshes the shopping list.
 - **One shared shopping list.** Two people can edit it live, and a Master checklist keeps every ingredient ever logged with editable default quantities for quick reuse. On a phone it installs as an app and keeps working offline, replaying queued changes safely when the connection returns.
 - **Chat that confirms.** Ask in plain language. The model proposes; typed validators commit; every change comes back as a card. No model writes to the database.
