@@ -336,24 +336,25 @@ const closeDialog = (dialog) => {
 }
 
 const watchDialog = (dialog) => {
-  if (dialog._openWatcher) return
+  if (dialog._dialogBindings) return
 
+  dialog._dialogBindings = true
   dialog.addEventListener("cancel", () => openDialogs.delete(dialog.id))
   dialog.addEventListener("close", () => openDialogs.delete(dialog.id))
 
-  // LiveView may remove the `open` attribute added by showModal() on the next
-  // patch. Re-open while the dialog is still marked open so the modal and its
-  // focus trap survive a server render. Defer so a native Escape/backdrop close
-  // can run its close event first instead of being reopened mid-close.
-  const watcher = new MutationObserver(() => {
-    if (openDialogs.has(dialog.id) && !dialog.open) {
-      setTimeout(() => {
-        if (openDialogs.has(dialog.id) && !dialog.open) dialog.showModal()
-      }, 0)
-    }
+  // LiveView patches leave `open` alone via JS.ignore_attributes/1, so a
+  // native close (backdrop click or Escape) is final. Treat any click outside
+  // the modal box as a backdrop click and close once, explicitly.
+  dialog.addEventListener("click", (event) => {
+    if (!dialog.open) return
+
+    const box = dialog.querySelector(":scope > .modal-box")
+    if (box && box.contains(event.target)) return
+
+    event.preventDefault()
+    openDialogs.delete(dialog.id)
+    closeDialog(dialog)
   })
-  watcher.observe(dialog, { attributes: true, attributeFilter: ["open"] })
-  dialog._openWatcher = watcher
 }
 
 window.addEventListener("phx:open-dialog", (event) => {
