@@ -27,12 +27,14 @@ responses never include unpublished recipes or household data.
 
 ## Public recipe page: `GET /r/:slug`
 
-Returns HTML containing schema.org `Recipe` JSON-LD plus a human-readable page.
+Returns HTML containing schema.org `Recipe` JSON-LD plus the shared cook
+interface: compact clickable steps, progress, ingredients, and a kitchen timer.
 Every recipe has a URL, whether or not it is listed in the public catalog.
 
 **Access:** unauthenticated, GET only. Rate limited to 120 requests/minute per
-client by socket peer address. Forwarded headers are not trusted. Writes to this
-URL return 404; no cookie or header changes that.
+client by socket peer address. Forwarded headers are not trusted. Step and timer
+events only update session-local LiveView state and never write database rows.
+Non-GET requests to this URL return 404; no cookie or header changes that.
 
 ### JSON-LD contract
 
@@ -189,7 +191,7 @@ introduced by the PWA.
 ## Chat surface: `GET /chat`
 
 Authenticated LiveView. There is no chat HTTP/JSON endpoint and no public chat
-route; `/r/:slug` and `/browse` remain read-only and carry no action endpoint.
+route; `/r/:slug` and `/browse` remain read-only and carry no write endpoint.
 
 One text box routes a turn through `Mise.Router.handle/2`:
 `{:commit, action}` (a typed handler wrote something), `{:reply, text}` (filtered
@@ -263,10 +265,10 @@ exists.
 |---|---|
 | `/` | Signed-in landing page. |
 | `/pantry`, `/pantry/scan` | Pantry ingredient curation and barcode confirmation. The old `/ingredients` paths remain aliases. The scan page offers optional camera scanning when the browser supports it; manual entry is the fallback. |
-| `/recipes`, `/recipes/import` | Recipe catalog, manual creation, URL import and cookbook-photo import (up to five photos per recipe, including mobile camera/photo library). Multi-recipe pages show a chooser and can import selected recipes as separate recipes in one transaction. The import review groups ingredients and steps by editable section title. Every import is reviewed before saving. |
+| `/recipes`, `/recipes/import` | Recipe catalog, manual creation, URL import and cookbook-photo import (up to five photos per recipe, including mobile camera/photo library). The catalog has list and grid views, whole-card links to open a recipe, public new-tab links, and clickable meal, role, and cuisine chips that apply filters. Multi-recipe pages show a chooser and can import selected recipes as separate recipes in one transaction. The import review groups ingredients and steps by editable section title. Every import is reviewed before saving. |
 | `/recipes/:id` | Recipe preview with description, combined ingredients, sectioned ingredients and steps, *Cook* and *Edit* links, *Add to meal plan* (today or later, overwrites the slot and locks it), *Add to shopping list* (core ingredients at master default quantities), and delete. |
-| `/recipes/:id/edit` | Sectioned recipe editor: edit the title, description, times, tags, and add/remove sections. Each section has a title, structured ingredient rows (quantity, measure, ingredient, notes, existing match or new ingredient), and steps. Advanced raw text remains available. |
-| `/recipes/:id/cook` | Read-only Cook mode using the full-width recipe layout: checkable step checkboxes, cooking progress, section ingredients, and a timer panel with suggested durations from recipe times and step text plus custom timers. |
+| `/recipes/:id/edit` | Sectioned recipe editor: edit the title, description, times, tags, and add, remove, or drag-reorder sections and ingredient rows. Each section has a title, structured ingredient rows (quantity, measure, ingredient, notes, ranked existing match or new ingredient) with weak saved matches flagged, steps, and a live per-section step preview. Advanced raw text remains available. |
+| `/recipes/:id/cook` | Read-only Cook mode using the shared full-width cook layout also used by `/r/:slug`: click any step row to toggle it, with compact step rows, cooking progress, section ingredients, and a timer panel with suggested durations from recipe times and step text plus custom timers. |
 | `/plans` | Week-plan list and "start a week". |
 | `/plans/:week_start` | Calendar preview with manual schedule blocks (one-off or repeating every 1 to 4 weeks), agenda, prep sessions, planner propose/apply, waste panel, approval, week summary (any date resolves to its Sunday). Schedule blocks reduce the cook's dinner active-minute budget on blocked days. |
 | `/shopping` | Rolling + plan-generated shopping list with live co-edit. |

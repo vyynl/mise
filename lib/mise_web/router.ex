@@ -44,6 +44,10 @@ defmodule MiseWeb.Router do
     plug MiseWeb.Plugs.RateLimit, name: "public_surface", limit: 120, window_ms: 60_000
   end
 
+  pipeline :public_recipe do
+    plug MiseWeb.Plugs.PublicRecipe
+  end
+
   # Container/orchestrator probe. Unauthenticated, no household data.
   scope "/", MiseWeb do
     pipe_through :api
@@ -77,10 +81,15 @@ defmodule MiseWeb.Router do
     live "/recipes", RecipesLive, :index
   end
 
+  scope "/", MiseWeb do
+    pipe_through [:browser, :public_surface, :public_recipe]
+
+    live "/r/:slug", RecipeCookLive, :public
+  end
+
   scope "/", MiseWeb.Public do
     pipe_through [:browser, :public_surface]
 
-    get "/r/:slug", RecipeController, :show
     get "/browse", BrowseController, :index
   end
 

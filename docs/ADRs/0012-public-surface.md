@@ -16,6 +16,10 @@ manual entry, not a write API.
 - The recipe page embeds JSON-LD built from the catalog; `url`, `name`,
   `recipeIngredient`, `recipeInstructions`, `recipeYield` and timing fields are
   stable. Component recipes appear as ingredient names, not their raw lines.
+- `/r/:slug` renders the shared cook interface. It is a public LiveView with no
+  auth gate, but its events only change session-local checklist and timer state;
+  it writes no database rows and rejects non-GET requests. JSON-LD stays in the
+  initial HTML response.
 - Pairings are excluded from `recipeIngredient`, matching the planner's core
   ingredient rule.
 - There is no API token, OAuth scope, CORS write surface or JSON write endpoint
@@ -49,8 +53,10 @@ to review: there is no write path to protect.
   stale personal data; it contains catalog recipes only.
 - Any future public write feature needs a new ADR and an explicit auth model; do
   not quietly add a POST route.
-- `/browse` and `/r/:slug` must continue to work without a session; LiveView and
-  auth plugs stay off those routes.
+- `/browse` and `/r/:slug` must continue to work without a session. `/browse`
+  stays a static GET controller; `/r/:slug` is a public LiveView whose events
+  only touch session-local checklist and timer state. Auth plugs stay off both
+  routes.
 - Rate limiting depends on the proxy passing a client address; a misconfigured
   proxy weakens it (documented in `SECURITY.md`).
 - Public recipes are discoverable by URL even if not listed in public listings;

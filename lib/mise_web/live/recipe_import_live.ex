@@ -784,7 +784,12 @@ defmodule MiseWeb.RecipeImportLive do
                   Each section keeps its ingredients and steps together. Edit a section title
                   once to rename both sides; raw ingredient lines stay visible for auditing.
                 </p>
-                <div id="ingredient-rows" class="space-y-4" phx-hook="IngredientReorder">
+                <div
+                  id="ingredient-rows"
+                  class="space-y-4"
+                  phx-hook="IngredientReorder"
+                  data-reorder-scope
+                >
                   <section
                     :for={{section, section_index} <- Enum.with_index(review_sections(@proposal))}
                     id={"import-section-#{section_index}"}

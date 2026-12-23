@@ -598,6 +598,28 @@ defmodule MiseWeb.CoreComponents do
     """
   end
 
+  @doc "A button that copies a recipe's public URL with client-side feedback."
+  attr :id, :string, required: true
+  attr :url, :string, required: true
+  attr :class, :any, default: "btn btn-outline btn-sm"
+
+  def share_link_button(assigns) do
+    ~H"""
+    <button
+      id={@id}
+      type="button"
+      class={@class}
+      phx-hook="CopyLink"
+      data-copy-url={@url}
+      aria-label="Copy public recipe link"
+      title="Copy public recipe link"
+    >
+      <.icon name="hero-share" class="size-4" />
+      <span data-copy-label>Share</span>
+    </button>
+    """
+  end
+
   @doc "Gentle color classes for meal-tag badges."
   def meal_tag_class(tag) do
     case meal_tag_atom(tag) do

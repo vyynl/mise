@@ -177,11 +177,18 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   and stray control characters normalize on import and save.
 - **Preview, Edit and Cook modes.** Clicking a recipe opens the preview at
   `/recipes/:id`. `/recipes/:id/edit` is the sectioned editor, where sections
-  and ingredient rows can be added or removed. Each section carries one title,
-  structured ingredient rows with quantity, measure, name, notes, and an
-  existing-ingredient match or new-ingredient choice, plus its steps.
-  `/recipes/:id/cook` is the focused read-only cooking
-  view with per-step checkboxes, progress, and a timer panel.
+  and ingredient rows can be added, removed, and drag-reordered. Each section
+  carries one title, structured ingredient rows with quantity, measure, name,
+  notes, and a ranked catalog match or new-ingredient choice, plus its steps
+  and a live step preview. Existing ingredient links are scored against
+  the typed name; a weak saved link is marked for review while explicit match
+  choices stay selected across form changes.
+  `/recipes/:id/cook` is the focused read-only cooking view where the whole
+  step row toggles completion, with compact step rows, progress, and a timer
+  panel. `/r/:slug` renders the same cook interface for the public page, keeping
+  step and timer state session-local while embedding JSON-LD in the initial
+  HTML. The recipe catalog offers list and grid views with whole-card links and
+  clickable meal, role, and cuisine filter chips.
   `Mise.Recipes.CookTimers` suggests timers from prep/cook times and durations
   written in steps, alongside custom timers. Recipe and Cook pages use the full
   window width with a responsive section layout instead of a narrow reading
@@ -224,8 +231,10 @@ accounted for automatically. External calendar sync is intentionally deferred.
 no session is present. Anonymous `/` shows a public recipe spotlight; anonymous
 `/recipes` lists only published recipes. Signed-in `/` and `/recipes` keep the
 household dashboard and full recipe catalog. Public pages run through the
-rate-limiting plug and define no write routes. `public` controls whether a
-recipe appears in the public listings; every recipe still has a public URL at
+rate-limiting plug and define no write routes. `/r/:slug` mounts the shared cook
+interface LiveView without an auth gate; its step and timer events are
+session-local and perform no database writes. `public` controls whether a recipe
+appears in the public listings; every recipe still has a public URL at
 `/r/:slug`, as the spec requires.
 
 ## Nutrition safety

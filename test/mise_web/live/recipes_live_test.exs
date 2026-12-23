@@ -113,8 +113,104 @@ defmodule MiseWeb.RecipesLiveTest do
     assert html =~ public.title
     refute html =~ "Private Dinner"
     refute html =~ "New recipe"
+    assert has_element?(view, ~s(a[aria-label="Open #{public.title}"]))
+    assert has_element?(view, ~s(button[phx-click="filter_meal"][phx-value-meal="lunch"]))
+
+    view
+    |> element(~s(button[phx-click="filter_meal"][phx-value-meal="lunch"]))
+    |> render_click()
+
+    assert render_async(view) =~ public.title
 
     assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/recipes/import")
+  end
+
+  test "recipe list has whole-row links, clickable tag filters, and a layout toggle", %{
+    conn: conn
+  } do
+    user = user_fixture()
+
+    {:ok, lunch} =
+      Recipes.create_recipe(
+        %{
+          title: "Indian Lunch",
+          role: :entree,
+          cuisine: "Indian",
+          public: true,
+          raw_ingredients: "1 onion"
+        },
+        user
+      )
+
+    {:ok, dessert} =
+      Recipes.create_recipe(
+        %{title: "Chocolate Cake", role: :dessert, cuisine: "French", meal_snacks: true},
+        user
+      )
+
+    conn = log_in(conn, user)
+    {:ok, view, _html} = live(conn, ~p"/recipes")
+    html = render_async(view)
+
+    assert html =~ lunch.title
+    assert html =~ dessert.title
+    assert html =~ "Indian"
+    assert has_element?(view, ~s(a[aria-label="Open #{lunch.title}"]))
+    refute has_element?(view, ~s(a.btn[href="/recipes/#{lunch.id}"]))
+    assert has_element?(view, ~s(a[href="/r/#{lunch.slug}"][target="_blank"]))
+
+    view
+    |> element(~s(button[phx-click="filter_meal"][phx-value-meal="lunch"]))
+    |> render_click()
+
+    filtered = render_async(view)
+    assert filtered =~ lunch.title
+    refute filtered =~ dessert.title
+
+    view
+    |> element(~s(button[phx-click="clear_filters"]))
+    |> render_click()
+
+    render_async(view)
+
+    view
+    |> element(~s(button[phx-click="filter_cuisine"][phx-value-cuisine="Indian"]))
+    |> render_click()
+
+    filtered = render_async(view)
+    assert filtered =~ lunch.title
+    refute filtered =~ dessert.title
+
+    view
+    |> element(~s(button[phx-click="clear_filters"]))
+    |> render_click()
+
+    render_async(view)
+
+    view
+    |> element(~s(button[phx-click="filter_role"][phx-value-role="dessert"]))
+    |> render_click()
+
+    filtered = render_async(view)
+    assert filtered =~ dessert.title
+    refute filtered =~ lunch.title
+
+    assert has_element?(
+             view,
+             "#recipe-view-toggle[phx-hook='ViewPreference'][data-view-key='recipes']"
+           )
+
+    view
+    |> element(~s(button[phx-click="set_view"][phx-value-view="grid"]))
+    |> render_click()
+
+    assert has_element?(view, "#recipe-results[data-view='grid']")
+
+    view
+    |> element(~s(button[phx-click="set_view"][phx-value-view="list"]))
+    |> render_click()
+
+    assert has_element?(view, "#recipe-results[data-view='list']")
   end
 
   test "creates a recipe on its dedicated page", %{conn: conn} do
@@ -154,6 +250,11 @@ defmodule MiseWeb.RecipesLiveTest do
     refute html =~ ~s(id="recipe-form")
     assert has_element?(view, ~s(a[href="/recipes/#{recipe.id}/cook"]))
     assert has_element?(view, ~s(a[href="/recipes/#{recipe.id}/edit"]))
+
+    assert has_element?(
+             view,
+             ~s(button[phx-hook="CopyLink"][data-copy-url="#{MiseWeb.Endpoint.url()}/r/#{recipe.slug}"])
+           )
   end
 
   test "edits an existing recipe from its edit page", %{conn: conn} do
@@ -388,17 +489,27 @@ defmodule MiseWeb.RecipesLiveTest do
 
     {:ok, view, html} = live(log_in(conn, user), ~p"/recipes/#{recipe.id}/cook")
 
+    assert html =~ "View recipe"
+    refute html =~ "Edit recipe"
+    refute html =~ "Public page"
     assert html =~ "0 of 2 steps done"
-    assert has_element?(view, ~s(input[type="checkbox"][phx-click="toggle_step"]))
+
+    assert has_element?(
+             view,
+             ~s(button[phx-click="toggle_step"][phx-value-section="0"][phx-value-step="0"]),
+             "Simmer for 10 minutes."
+           )
+
     assert html =~ "Timer"
 
     checked =
       view
-      |> element(~s(input[type="checkbox"][phx-value-section="0"][phx-value-step="0"]))
+      |> element(~s(button[phx-click="toggle_step"][phx-value-section="0"][phx-value-step="0"]))
       |> render_click()
 
     assert checked =~ "1 of 2 steps done"
-    assert has_element?(view, ~s(input[type="checkbox"][phx-value-step="0"][checked]))
+
+    assert checked =~ "line-through"
 
     html = render_click(view, "toggle_timer")
     assert html =~ "From this recipe"
@@ -484,6 +595,139 @@ defmodule MiseWeb.RecipesLiveTest do
     {:ok, _edit_view, edit_html} = live(conn, ~p"/recipes/#{recipe.id}/edit")
     assert edit_html =~ "Create new ingredient"
     assert edit_html =~ onion.canonical_name
+  end
+
+  test "shows a live per-section step preview in the editor", %{conn: conn} do
+    user = user_fixture()
+
+    {:ok, recipe} =
+      Recipes.create_recipe(
+        %{
+          title: "Preview Steps",
+          raw_ingredients: "1 onion",
+          instructions: "1. Chop the onion.\n2. Fry until golden."
+        },
+        user
+      )
+
+    conn = log_in(conn, user)
+    {:ok, view, html} = live(conn, ~p"/recipes/#{recipe.id}/edit")
+
+    assert html =~ "Step preview"
+    assert has_element?(view, "#recipe-section-0-preview", "Chop the onion.")
+    assert has_element?(view, "#recipe-section-0-preview", "Fry until golden.")
+
+    view
+    |> form("#recipe-form", %{
+      "recipe[sections][0][instructions]" => "Simmer for 5 minutes.\n- Rest."
+    })
+    |> render_change()
+
+    assert has_element?(view, "#recipe-section-0-preview", "Simmer for 5 minutes.")
+    assert has_element?(view, "#recipe-section-0-preview", "Rest.")
+    refute has_element?(view, "#recipe-section-0-preview", "Chop the onion.")
+  end
+
+  test "flags weak saved ingredient matches and preserves an explicit alternative", %{conn: conn} do
+    {:ok, pork_stock} =
+      Mise.Ingredients.create_ingredient(%{canonical_name: "pork stock", category: :meat})
+
+    {:ok, shoulder} =
+      Mise.Ingredients.create_ingredient(%{canonical_name: "pork shoulder", category: :meat})
+
+    user = user_fixture()
+
+    {:ok, recipe} =
+      Recipes.create_recipe(
+        %{title: "Stale Match Soup", raw_ingredients: "500 g pork shoulder"},
+        user
+      )
+
+    [line] = Recipes.core_ingredients(recipe)
+
+    line
+    |> Ecto.Changeset.change(raw_text: "500 g pork stock")
+    |> Mise.Repo.update!()
+
+    conn = log_in(conn, user)
+    {:ok, view, html} = live(conn, ~p"/recipes/#{recipe.id}/edit")
+
+    assert line.ingredient_id == shoulder.id
+    assert html =~ "saved match is weak"
+    assert html =~ "pork stock"
+    assert html =~ "100%"
+
+    assert has_element?(
+             view,
+             ~s(select[name="recipe[sections][0][ingredients][0][match_id]"] option[value="#{pork_stock.id}"])
+           )
+
+    changed =
+      view
+      |> form("#recipe-form", %{
+        "recipe[sections][0][ingredients][0][match_id]" => Integer.to_string(pork_stock.id)
+      })
+      |> render_change()
+
+    assert changed =~ "auto-linked at 100%"
+
+    view
+    |> form("#recipe-form", %{
+      "recipe[sections][0][ingredients][0][match_id]" => Integer.to_string(pork_stock.id)
+    })
+    |> render_submit()
+
+    saved = Recipes.get_recipe(recipe.id)
+    [saved_line] = Recipes.core_ingredients(saved)
+    assert saved_line.ingredient_id == pork_stock.id
+  end
+
+  test "reorders sections and ingredient rows in the editor", %{conn: conn} do
+    user = user_fixture()
+
+    {:ok, recipe} =
+      Recipes.create_recipe(
+        %{
+          title: "Reorder Editor",
+          raw_ingredients: "Broth:\n1 onion\n2 cups water\nFinish:\n1 lemon",
+          instructions: "Broth:\n1. Boil.\n\nFinish:\n1. Squeeze."
+        },
+        user
+      )
+
+    conn = log_in(conn, user)
+    {:ok, view, _html} = live(conn, ~p"/recipes/#{recipe.id}/edit")
+
+    assert has_element?(
+             view,
+             "#recipe-sections[phx-hook='IngredientReorder'][data-reorder-event='reorder_section']"
+           )
+
+    assert has_element?(
+             view,
+             "#recipe-section-0-ingredients[data-reorder-event='reorder_section_ingredient']"
+           )
+
+    assert has_element?(view, "[data-drag-handle][draggable='true']")
+
+    view
+    |> render_hook("reorder_section_ingredient", %{"section" => 0, "from" => 0, "to" => 1})
+
+    assert has_element?(
+             view,
+             ~s(input[name="recipe[sections][0][ingredients][0][name]"][value="water"])
+           )
+
+    assert has_element?(
+             view,
+             ~s(input[name="recipe[sections][0][ingredients][1][name]"][value="onion"])
+           )
+
+    view
+    |> render_hook("reorder_section", %{"from" => 0, "to" => 1})
+
+    assert has_element?(view, ~s(input[name="recipe[sections][0][title]"][value="Finish"]))
+    assert has_element?(view, ~s(input[name="recipe[sections][1][title]"][value="Broth"]))
   end
 
   test "import review groups a single section title across ingredients and steps", %{
@@ -588,6 +832,7 @@ defmodule MiseWeb.RecipesLiveTest do
       })
 
     assert html =~ "Added Plan Me to Dinner"
+    assert html =~ "Approve the week plan to add its ingredients to the shopping list."
 
     plan = WeekPlans.get_week_plan_by_week_start(Week.start(date))
     assert plan

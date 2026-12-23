@@ -160,6 +160,31 @@ defmodule MiseWeb.RecipeLive do
     end)
   end
 
+  def handle_event(
+        "reorder_section_ingredient",
+        %{"section" => section, "from" => from, "to" => to},
+        socket
+      ) do
+    authorize_state(socket, fn socket ->
+      sections =
+        update_section(socket.assigns.edit_sections, parse_index(section), fn section ->
+          %{
+            section
+            | ingredients: move_item(section.ingredients, parse_index(from), parse_index(to))
+          }
+        end)
+
+      assign(socket, :edit_sections, sections)
+    end)
+  end
+
+  def handle_event("reorder_section", %{"from" => from, "to" => to}, socket) do
+    authorize_state(socket, fn socket ->
+      sections = move_item(socket.assigns.edit_sections, parse_index(from), parse_index(to))
+      assign(socket, :edit_sections, sections)
+    end)
+  end
+
   def handle_event("open_plan_add", _params, socket) do
     case socket.assigns.recipe do
       %Recipe{} = recipe ->
@@ -240,6 +265,15 @@ defmodule MiseWeb.RecipeLive do
       rows
     end
   end
+
+  defp move_item(items, from, to)
+       when is_integer(from) and is_integer(to) and from != to and
+              from >= 0 and from < length(items) and to >= 0 and to < length(items) do
+    {item, rest} = List.pop_at(items, from)
+    List.insert_at(rest, to, item)
+  end
+
+  defp move_item(items, _from, _to), do: items
 
   defp update_section(sections, position, fun) do
     if is_integer(position) and position >= 0 and position < length(sections) do
@@ -347,14 +381,7 @@ defmodule MiseWeb.RecipeLive do
         <.link navigate={~p"/recipes/#{@recipe.id}/edit"} class="btn btn-outline btn-sm">
           <.icon name="hero-pencil-square" class="size-4" /> Edit
         </.link>
-        <.link
-          :if={@recipe.public}
-          href={~p"/r/#{@recipe.slug}"}
-          target="_blank"
-          class="btn btn-ghost btn-sm"
-        >
-          Public page
-        </.link>
+        <.share_link_button id="recipe-share-button" url={public_url(@recipe)} />
       </:actions>
     </.page_header>
 
@@ -841,13 +868,35 @@ defmodule MiseWeb.RecipeLive do
           sections as needed; saving keeps ingredients and instructions grouped together.
         </p>
 
-        <div class="space-y-4">
+        <div
+          id="recipe-sections"
+          class="space-y-4"
+          phx-hook="IngredientReorder"
+          data-reorder-scope
+          data-reorder-event="reorder_section"
+          data-reorder-items="section[data-recipe-section]"
+          data-reorder-index="data-section-index"
+        >
           <section
             :for={{section, index} <- Enum.with_index(@sections)}
             id={"recipe-section-#{index}"}
+            data-recipe-section
+            data-section-index={index}
             class="space-y-3 rounded-box border border-base-300 p-3 sm:p-4"
           >
-            <div class="flex items-start gap-2">
+            <% steps = preview_steps(section) %>
+            <div class="flex items-start gap-1">
+              <span
+                class="btn btn-ghost btn-sm mt-6 cursor-grab active:cursor-grabbing"
+                draggable="true"
+                data-drag-handle
+                role="button"
+                tabindex="0"
+                aria-label={"Drag section #{index + 1} to reorder"}
+                title="Drag to reorder section"
+              >
+                <.icon name="hero-bars-3" class="size-4" />
+              </span>
               <div class="min-w-0 flex-1">
                 <.field for={"recipe-section-#{index}-title"} label="Section title">
                   <input
@@ -891,10 +940,19 @@ defmodule MiseWeb.RecipeLive do
                 </button>
               </div>
 
-              <div :if={section.ingredients != []} class="overflow-x-auto">
+              <div
+                :if={section.ingredients != []}
+                id={"recipe-section-#{index}-ingredients"}
+                class="overflow-x-auto"
+                phx-hook="IngredientReorder"
+                data-reorder-scope
+                data-reorder-event="reorder_section_ingredient"
+                data-reorder-section={index}
+              >
                 <table class="table table-sm">
                   <thead>
                     <tr>
+                      <th scope="col">Reorder</th>
                       <th scope="col">Quantity</th>
                       <th scope="col">Measure</th>
                       <th scope="col">Ingredient</th>
@@ -904,7 +962,27 @@ defmodule MiseWeb.RecipeLive do
                     </tr>
                   </thead>
                   <tbody>
-                    <tr :for={{row, row_index} <- Enum.with_index(section.ingredients)}>
+                    <tr
+                      :for={{row, row_index} <- Enum.with_index(section.ingredients)}
+                      class={match_row_class(row)}
+                      data-ingredient-row
+                      data-ingredient-index={row_index}
+                    >
+                      <td class="w-10 align-top">
+                        <span
+                          class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
+                          draggable="true"
+                          data-drag-handle
+                          role="button"
+                          tabindex="0"
+                          aria-label={
+                            "Drag section #{index + 1} ingredient #{row_index + 1} to reorder"
+                          }
+                          title="Drag to reorder"
+                        >
+                          <.icon name="hero-bars-3" class="size-3.5" />
+                        </span>
+                      </td>
                       <td class="min-w-20">
                         <input
                           type="text"
@@ -961,7 +1039,7 @@ defmodule MiseWeb.RecipeLive do
                             {candidate.name} · {percent(candidate.score)}
                           </option>
                         </select>
-                        <p class="mt-1 text-xs muted">{match_hint(row)}</p>
+                        <p class={["mt-1 text-xs", match_hint_class(row)]}>{match_hint(row)}</p>
                       </td>
                       <td class="align-top">
                         <button
@@ -1054,6 +1132,25 @@ defmodule MiseWeb.RecipeLive do
                 class="textarea textarea-bordered w-full"
               >{section.instructions}</textarea>
             </.field>
+
+            <div
+              :if={steps != []}
+              id={"recipe-section-#{index}-preview"}
+              class="rounded-field border border-base-200 bg-base-200/40 p-3"
+            >
+              <p class="eyebrow mb-2">Step preview</p>
+              <ol class="space-y-1 text-sm">
+                <li
+                  :for={{step, step_index} <- Enum.with_index(steps, 1)}
+                  class="flex items-start gap-2"
+                >
+                  <span class="w-5 shrink-0 text-right text-xs font-semibold muted">
+                    {preview_marker(section, step, step_index)}
+                  </span>
+                  <span class="min-w-0">{step.text}</span>
+                </li>
+              </ol>
+            </div>
           </section>
         </div>
 
@@ -1194,7 +1291,8 @@ defmodule MiseWeb.RecipeLive do
            |> put_flash(
              :info,
              "Added #{recipe.title} to #{Week.slot_label(slot.slot_type)} on " <>
-               Calendar.strftime(slot.date, "%a %d %b") <> "."
+               Calendar.strftime(slot.date, "%a %d %b") <>
+               ". Approve the week plan to add its ingredients to the shopping list."
            )}
 
         {:error, :past_date} ->
@@ -1493,29 +1591,39 @@ defmodule MiseWeb.RecipeLive do
       original_quantity: line.quantity,
       original_unit: line.unit || "",
       original_notes: line.notes || "",
-      match: recipe_line_match(line, existing)
+      match: recipe_line_match(line, existing, name)
     }
   end
 
-  defp recipe_line_match(line, existing) do
+  defp recipe_line_match(line, existing, name) do
     candidate =
       if line.ingredient_id && existing do
-        %{
-          ingredient_id: line.ingredient_id,
-          name: existing.canonical_name,
-          score: 1.0,
-          reason: :current
-        }
+        existing_candidate(line.ingredient_id, existing, name)
       end
 
     %{
       selected_id: line.ingredient_id,
       selected_name: existing && existing.canonical_name,
       candidates: if(candidate, do: [candidate], else: []),
-      status: if(line.ingredient_id, do: :auto, else: :new),
-      confidence: line.match_confidence,
-      reason: atom(line.match_reason),
+      status: if(line.ingredient_id, do: :suggested, else: :new),
+      confidence: candidate && candidate.score,
+      reason: (candidate && candidate.reason) || atom(line.match_reason),
       conversions: nil
+    }
+  end
+
+  defp existing_candidate(ingredient_id, existing, name) do
+    score =
+      case Matcher.candidates(name, ingredients: [existing], limit: 1) do
+        [candidate | _] -> %{score: candidate.score, reason: candidate.reason}
+        [] -> %{score: 0.0, reason: :none}
+      end
+
+    %{
+      ingredient_id: ingredient_id,
+      name: existing.canonical_name,
+      score: score.score,
+      reason: score.reason
     }
   end
 
@@ -1700,67 +1808,96 @@ defmodule MiseWeb.RecipeLive do
     annotated = Importer.annotate(%{ingredients: rows}).ingredients
 
     annotated
+    |> Enum.zip(rows)
     |> Enum.with_index()
-    |> Enum.map(fn {row, index} ->
-      merge_row_match(row, Enum.at(old_rows, index))
+    |> Enum.map(fn {{row, original_row}, index} ->
+      merge_row_match(row, Enum.at(old_rows, index), original_row)
     end)
   end
 
-  defp merge_row_match(row, old_row) do
-    old_match = (old_row && old_row.match) || %{}
+  defp merge_row_match(row, old_row, original_row) do
+    previous_match = match_or_empty(old_row)
+    original_match = match_or_empty(original_row)
+    old_match = if map_size(previous_match) == 0, do: original_match, else: previous_match
     new_match = row.match
-    selected_id = selected_match_id(row, new_match, old_match)
+    selected_id = selected_match_id(row, new_match, previous_match, original_match)
+    candidates = row_candidates(previous_match, original_match, new_match, selected_id, old_match)
 
-    candidates =
-      merge_candidates(
-        Map.get(old_match, :candidates, []),
-        new_match.candidates || [],
-        selected_id,
-        old_match
-      )
+    %{row | match: build_row_match(new_match, candidates, selected_id, old_match, row.create_new)}
+  end
 
+  defp match_or_empty(%{match: match}) when is_map(match), do: match
+  defp match_or_empty(_row), do: %{}
+
+  defp row_candidates(previous_match, original_match, new_match, selected_id, old_match) do
+    merge_candidates(
+      candidates_of(previous_match) ++ candidates_of(original_match),
+      candidates_of(new_match),
+      selected_id,
+      old_match
+    )
+  end
+
+  defp candidates_of(match), do: List.wrap(Map.get(match, :candidates))
+
+  defp build_row_match(new_match, candidates, selected_id, old_match, create_new) do
     selected = Enum.find(candidates, &(&1.ingredient_id == selected_id))
 
-    status =
-      row_match_status(
-        %{create_new: row.create_new, match: %{selected_id: selected_id}},
-        candidates
-      )
-
-    match = %{
+    %{
       selected_id: selected_id,
       selected_name: selected && selected.name,
       candidates: candidates,
-      status: status,
-      confidence: match_confidence_value(new_match, old_match, selected),
-      reason: match_reason_value(new_match, old_match, selected),
+      status:
+        row_match_status(
+          %{create_new: create_new, match: %{selected_id: selected_id}},
+          candidates
+        ),
+      confidence: selected && selected.score,
+      reason: selected && selected.reason,
       conversions: new_match.conversions || Map.get(old_match, :conversions)
     }
-
-    %{row | match: match}
   end
 
-  defp selected_match_id(%{create_new: true}, _new_match, _old_match), do: nil
+  defp selected_match_id(%{create_new: true}, _new_match, _previous_match, _original_match),
+    do: nil
 
-  defp selected_match_id(_row, new_match, old_match),
-    do: new_match.selected_id || old_match.selected_id
+  defp selected_match_id(row, new_match, previous_match, original_match) do
+    param_selected = Map.get(original_match, :selected_id)
+    previous_selected = Map.get(previous_match, :selected_id)
+    name_changed? = row.name != Map.get(row, :original_name, row.name)
 
-  defp match_confidence_value(new_match, old_match, selected) do
-    new_match.confidence || Map.get(old_match, :confidence) || (selected && selected.score)
+    cond do
+      is_integer(param_selected) and param_selected != previous_selected ->
+        param_selected
+
+      name_changed? ->
+        new_match.selected_id || param_selected || previous_selected
+
+      is_integer(param_selected) ->
+        param_selected
+
+      is_integer(previous_selected) ->
+        previous_selected
+
+      true ->
+        new_match.selected_id
+    end
   end
 
-  defp match_reason_value(new_match, old_match, selected) do
-    new_match.reason || Map.get(old_match, :reason) || (selected && selected.reason)
-  end
-
-  defp merge_candidates(old_candidates, new_candidates, selected_id, old_match) do
-    candidates = (old_candidates ++ new_candidates) |> Enum.uniq_by(& &1.ingredient_id)
+  defp merge_candidates(selected_candidates, new_candidates, selected_id, old_match) do
+    candidates =
+      (selected_candidates ++ new_candidates)
+      |> Enum.uniq_by(& &1.ingredient_id)
+      |> Enum.sort_by(fn candidate ->
+        score = candidate.score || 0.0
+        {-score, to_string(candidate.name)}
+      end)
 
     if is_integer(selected_id) and not Enum.any?(candidates, &(&1.ingredient_id == selected_id)) do
       selected_candidate = %{
         ingredient_id: selected_id,
         name: Map.get(old_match, :selected_name) || "Current ingredient",
-        score: 1.0,
+        score: Map.get(old_match, :confidence) || 0.0,
         reason: :current
       }
 
@@ -1775,11 +1912,15 @@ defmodule MiseWeb.RecipeLive do
   defp row_match_status(%{match: %{selected_id: selected_id}}, candidates)
        when is_integer(selected_id) do
     case Enum.find(candidates, &(&1.ingredient_id == selected_id)) do
-      %{score: score} ->
-        if score >= Matcher.auto_threshold(), do: :auto, else: :suggested
+      %{score: score} when is_number(score) ->
+        cond do
+          score >= Matcher.auto_threshold() -> :auto
+          score >= Matcher.suggest_threshold() -> :suggested
+          true -> :review
+        end
 
-      nil ->
-        :suggested
+      _other ->
+        :review
     end
   end
 
@@ -1923,6 +2064,15 @@ defmodule MiseWeb.RecipeLive do
   defp match_reason(%{match: %{reason: reason}}), do: reason
   defp match_reason(_row), do: nil
 
+  defp match_hint(%{create_new: true, match: %{candidates: candidates}})
+       when candidates != [] do
+    "keeping as a new ingredient; choose a match above if one fits"
+  end
+
+  defp match_hint(%{create_new: true}) do
+    "no close match; a new ingredient will be created"
+  end
+
   defp match_hint(%{match: %{status: :auto, confidence: confidence}}) do
     "auto-linked at #{percent(confidence)}"
   end
@@ -1931,7 +2081,32 @@ defmodule MiseWeb.RecipeLive do
     "suggested (#{percent(confidence)}); confirm or create new"
   end
 
+  defp match_hint(%{match: %{status: :review, confidence: confidence}}) do
+    "saved match is weak (#{percent(confidence)}); review or choose another"
+  end
+
   defp match_hint(_row), do: "no close match; a new ingredient will be created"
+
+  defp match_row_class(%{match: %{status: :review}}), do: "bg-warning/5"
+  defp match_row_class(_row), do: nil
+
+  defp match_hint_class(%{match: %{status: :review}}), do: "text-warning"
+  defp match_hint_class(_row), do: "muted"
+
+  defp preview_steps(section) do
+    section
+    |> Map.get(:instructions, "")
+    |> Instructions.parse()
+    |> Enum.flat_map(& &1.steps)
+  end
+
+  defp preview_marker(section, step, index) do
+    if preview_numbered?(section) and step.numbered, do: "#{index}.", else: "•"
+  end
+
+  defp preview_numbered?(section) do
+    Instructions.numbering?(%Instructions.Section{title: Map.get(section, :title)})
+  end
 
   defp percent(nil), do: "—"
   defp percent(score) when is_number(score), do: "#{round(score * 100)}%"
@@ -2065,6 +2240,10 @@ defmodule MiseWeb.RecipeLive do
     do: Enum.find(Recipe.roles(), :entree, &(Atom.to_string(&1) == role))
 
   defp role_atom(_role), do: :entree
+
+  defp public_url(recipe) do
+    String.trim_trailing(MiseWeb.Endpoint.url(), "/") <> ~p"/r/#{recipe.slug}"
+  end
 
   defp blank_string(nil), do: ""
   defp blank_string(value), do: to_string(value)

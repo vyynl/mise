@@ -50,11 +50,93 @@ const ChatScroll = {
   },
 }
 
+const CopyLink = {
+  mounted() {
+    this.label = this.el.querySelector("[data-copy-label]")
+    this.original = this.label ? this.label.textContent : null
+    this.timer = null
+
+    this.onClick = async () => {
+      const url = this.el.dataset.copyUrl
+      if (!url) return
+
+      try {
+        await this.copy(url)
+        this.flash("Copied")
+      } catch (_error) {
+        this.flash("Copy failed")
+      }
+    }
+
+    this.el.addEventListener("click", this.onClick)
+  },
+
+  async copy(url) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(url)
+    }
+
+    const input = document.createElement("textarea")
+    input.value = url
+    input.setAttribute("readonly", "")
+    input.style.position = "fixed"
+    input.style.opacity = "0"
+    document.body.appendChild(input)
+    input.select()
+    const copied = document.execCommand("copy")
+    document.body.removeChild(input)
+    if (!copied) throw new Error("copy failed")
+  },
+
+  flash(text) {
+    if (!this.label) return
+    clearTimeout(this.timer)
+    this.label.textContent = text
+    this.timer = setTimeout(() => {
+      this.label.textContent = this.original
+    }, 1600)
+  },
+
+  destroyed() {
+    clearTimeout(this.timer)
+    this.el.removeEventListener("click", this.onClick)
+  },
+}
+
+const ViewPreference = {
+  mounted() {
+    this.key = `mise:view:${this.el.dataset.viewKey || "default"}`
+    this.onClick = (event) => {
+      const option = event.target.closest("[data-view-option]")
+      if (!option) return
+      try {
+        localStorage.setItem(this.key, option.dataset.viewOption)
+      } catch (_error) {
+        // Private modes can refuse storage; the live view still toggles.
+      }
+    }
+    this.el.addEventListener("click", this.onClick)
+
+    try {
+      const saved = localStorage.getItem(this.key)
+      if (saved && saved !== this.el.dataset.currentView) {
+        this.pushEvent("set_view", {view: saved})
+      }
+    } catch (_error) {
+      // Ignore storage failures.
+    }
+  },
+
+  destroyed() {
+    this.el.removeEventListener("click", this.onClick)
+  },
+}
+
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, BarcodeScanner, ChatScroll},
+  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, BarcodeScanner, ChatScroll, CopyLink, ViewPreference},
 })
 
 // Show progress bar on live navigation and form submits

@@ -1,5 +1,7 @@
-// Drag-and-drop ordering for the recipe import review.
+// Drag-and-drop ordering for the recipe import review and sectioned editor.
 //
+// Containers configure items, index attribute, event name, and optional section
+// through data-reorder-* attributes. Nested scopes only handle their own drags.
 // The server owns the order, so a drop pushes one event with the source and
 // insertion indices. The handle is the only draggable element; inputs keep
 // their normal text/select behavior.
@@ -13,25 +15,35 @@ const IngredientReorder = {
     this.dropTarget = null
     this.pointerDrag = null
     this.scrollFrame = null
+    this.itemSelector = this.el.dataset.reorderItems || "tr[data-ingredient-row]"
+    this.indexAttribute = this.el.dataset.reorderIndex || "data-ingredient-index"
+    this.eventName = this.el.dataset.reorderEvent || "reorder_ingredient"
+
+    this.handleFromEvent = (event) => {
+      const handle = event.target.closest("[data-drag-handle]")
+      if (!handle) return null
+      if (handle.closest("[data-reorder-scope]") !== this.el) return null
+      return handle
+    }
 
     this.onDragStart = (event) => {
-      const handle = event.target.closest("[data-drag-handle]")
+      const handle = this.handleFromEvent(event)
       if (!handle) return
 
-      const row = handle.closest("tr[data-ingredient-row]")
+      const row = this.itemFromTarget(handle)
       if (!row) return
 
       this.dragged = row
       row.classList.add("ingredient-dragging")
       event.dataTransfer.effectAllowed = "move"
-      event.dataTransfer.setData("text/plain", row.dataset.ingredientIndex)
+      event.dataTransfer.setData("text/plain", this.itemIndex(row))
       if (event.dataTransfer.setDragImage) event.dataTransfer.setDragImage(row, 24, 24)
     }
 
     this.onDragOver = (event) => {
       if (!this.dragged) return
 
-      const row = this.rowFromTarget(event.target)
+      const row = this.itemFromTarget(event.target)
       if (!row || row === this.dragged) return
 
       event.preventDefault()
@@ -54,10 +66,10 @@ const IngredientReorder = {
     this.onPointerDown = (event) => {
       if (event.pointerType === "mouse") return
 
-      const handle = event.target.closest("[data-drag-handle]")
+      const handle = this.handleFromEvent(event)
       if (!handle) return
 
-      const row = handle.closest("tr[data-ingredient-row]")
+      const row = this.itemFromTarget(handle)
       if (!row) return
 
       // The handle sets touch-action: none, so no scroll has started yet.
@@ -73,7 +85,7 @@ const IngredientReorder = {
       event.preventDefault()
 
       const under = document.elementFromPoint(event.clientX, event.clientY)
-      const row = this.rowFromTarget(under)
+      const row = this.itemFromTarget(under)
 
       if (row && row !== this.dragged) {
         this.setDropTarget(row, event.clientY)
@@ -104,12 +116,21 @@ const IngredientReorder = {
     this.el.addEventListener("pointercancel", this.onPointerCancel)
   },
 
-  rowFromTarget(target) {
-    const tr = target && target.closest && target.closest("tr")
+  itemFromTarget(target) {
+    if (!target || !target.closest) return null
+
+    const direct = target.closest(this.itemSelector)
+    if (direct && this.el.contains(direct)) return direct
+
+    const tr = target.closest("tr")
     if (!tr) return null
-    if (tr.matches("tr[data-ingredient-row]")) return tr
     const previous = tr.previousElementSibling
-    return previous && previous.matches("tr[data-ingredient-row]") ? previous : null
+    if (previous && previous.matches(this.itemSelector)) return previous
+    return null
+  },
+
+  itemIndex(item) {
+    return Number.parseInt(item.getAttribute(this.indexAttribute), 10)
   },
 
   setDropTarget(row, clientY) {
@@ -119,16 +140,19 @@ const IngredientReorder = {
     this.markTarget(row, after)
   },
 
-  // Moves the row once for a completed drag. The indices are resolved at drop
+  // Moves the item once for a completed drag. The indices are resolved at drop
   // time so a server re-render mid-drag cannot desynchronise them.
   commitDrop() {
-    const from = Number.parseInt(this.dragged.dataset.ingredientIndex, 10)
-    const target = Number.parseInt(this.dropTarget.row.dataset.ingredientIndex, 10)
+    const from = this.itemIndex(this.dragged)
+    const target = this.itemIndex(this.dropTarget.row)
     let to = this.dropTarget.after ? target + 1 : target
     if (from < to) to -= 1
 
     if (Number.isInteger(from) && Number.isInteger(to) && from !== to) {
-      this.pushEvent("reorder_ingredient", {from, to})
+      const payload = {from, to}
+      const section = this.el.dataset.reorderSection
+      if (section !== undefined) payload.section = Number.parseInt(section, 10)
+      this.pushEvent(this.eventName, payload)
     }
 
     this.cleanup()
@@ -169,7 +193,7 @@ const IngredientReorder = {
   },
 
   clearTarget() {
-    this.el.querySelectorAll("tr[data-ingredient-row]").forEach((row) => {
+    this.el.querySelectorAll(this.itemSelector).forEach((row) => {
       row.classList.remove("ingredient-drop-before", "ingredient-drop-after")
     })
   },

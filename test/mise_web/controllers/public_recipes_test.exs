@@ -2,6 +2,7 @@ defmodule MiseWeb.PublicRecipesTest do
   use MiseWeb.ConnCase, async: false
 
   import Mise.AccountsFixtures
+  import Phoenix.LiveViewTest
 
   alias Mise.Recipes
 
@@ -53,6 +54,50 @@ defmodule MiseWeb.PublicRecipesTest do
     assert html_response(conn, 200) =~ "Secret Dinner"
   end
 
+  test "public recipe page is the cook interface with session-only controls", %{
+    conn: conn,
+    public: recipe,
+    user: user
+  } do
+    {:ok, view, html} = live(conn, ~p"/r/#{recipe.slug}")
+
+    refute html =~ "Cook mode"
+    assert html =~ "Browse recipes"
+    assert html =~ "application/ld+json"
+    refute html =~ "Edit recipe"
+    refute html =~ "Open in app"
+
+    assert has_element?(
+             view,
+             ~s(button[phx-hook="CopyLink"][data-copy-url="#{MiseWeb.Endpoint.url()}/r/#{recipe.slug}"])
+           )
+
+    {:ok, signed_in_view, _html} = live(log_in(conn, user), ~p"/r/#{recipe.slug}")
+
+    assert has_element?(
+             signed_in_view,
+             ~s(a[href="/recipes/#{recipe.id}"])
+           )
+
+    refute has_element?(
+             signed_in_view,
+             ~s(a[href="/recipes/#{recipe.id}/cook"])
+           )
+
+    assert has_element?(
+             view,
+             ~s(button[phx-click="toggle_step"][phx-value-section="0"][phx-value-step="0"]),
+             "Soak the rice."
+           )
+
+    checked = render_click(view, "toggle_step", %{"section" => "0", "step" => "0"})
+    assert checked =~ "1 of 2 steps done"
+    assert checked =~ "line-through"
+
+    timer_html = render_click(view, "toggle_timer")
+    assert timer_html =~ ~s(id="custom-timer-form")
+  end
+
   test "unknown slugs are 404", %{conn: conn} do
     conn = get(conn, "/r/does-not-exist")
     assert response(conn, 404)
@@ -85,11 +130,16 @@ defmodule MiseWeb.PublicRecipesTest do
 
     Recipes.add_link(parent, %{to_type: :recipe, to_id: rice.id, link_type: :pairing})
 
-    json_ld =
+    html =
       conn
       |> get(~p"/r/#{parent.slug}")
       |> html_response(200)
-      |> json_ld_from_html()
+
+    assert html =~ "Serve with"
+    assert html =~ "Steamed Basmati"
+    assert html =~ ~s(href="/r/steamed-basmati")
+
+    json_ld = json_ld_from_html(html)
 
     assert "Steamed Basmati" not in json_ld["recipeIngredient"]
     assert json_ld["@type"] == "Recipe"
