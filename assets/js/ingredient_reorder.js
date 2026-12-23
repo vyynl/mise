@@ -18,6 +18,8 @@ const IngredientReorder = {
     this.pendingPointer = null
     this.lastDownTarget = null
     this.scrollFrame = null
+    this.autoScrollDelta = 0
+    this.autoScrollLast = 0
     this.itemSelector = this.el.dataset.reorderItems || "tr[data-ingredient-row]"
     this.indexAttribute = this.el.dataset.reorderIndex || "data-ingredient-index"
     this.eventName = this.el.dataset.reorderEvent || "reorder_ingredient"
@@ -44,6 +46,12 @@ const IngredientReorder = {
       const row = this.itemFromTarget(origin) || this.itemFromTarget(event.target)
       if (!row || row.dataset.reorderDisabled === "true") {
         event.preventDefault()
+        return
+      }
+
+      if (this.offlineMoveBlocked()) {
+        event.preventDefault()
+        this.notifyOfflineMove()
         return
       }
 
@@ -152,6 +160,13 @@ const IngredientReorder = {
         if (distance < 8) return
 
         event.preventDefault()
+
+        if (this.offlineMoveBlocked()) {
+          this.pendingPointer = null
+          this.notifyOfflineMove()
+          return
+        }
+
         this.pointerDrag = {
           pointerId: pending.pointerId,
           captureTarget: pending.captureTarget,
@@ -414,6 +429,20 @@ const IngredientReorder = {
     }
   },
 
+  offlineMoveBlocked() {
+    return this.moveEvent && this.moveMode === "master" && this.isOffline()
+  },
+
+  notifyOfflineMove() {
+    window.dispatchEvent(
+      new CustomEvent("mise:outbox-note", {
+        detail: {
+          message: "Moving master items needs a connection. Try again once you are back online.",
+        },
+      })
+    )
+  },
+
   commitExternalDrop() {
     if (!activeExternalDrag) return
 
@@ -423,16 +452,20 @@ const IngredientReorder = {
     if (activeExternalDrag.moveMode === "shopping" || activeExternalDrag.moveMode === "master") {
       const category = section === undefined ? "misc" : section
 
-      if (activeExternalDrag.moveMode === "shopping" && this.isOffline()) {
-        this.el.dispatchEvent(
-          new CustomEvent("mise:outbox-shopping-move", {
-            bubbles: true,
-            detail: {
-              itemUuid: activeExternalDrag.itemUuid,
-              category,
-            },
-          })
-        )
+      if (this.isOffline()) {
+        if (activeExternalDrag.moveMode === "shopping") {
+          this.el.dispatchEvent(
+            new CustomEvent("mise:outbox-shopping-move", {
+              bubbles: true,
+              detail: {
+                itemUuid: activeExternalDrag.itemUuid,
+                category,
+              },
+            })
+          )
+        } else {
+          this.notifyOfflineMove()
+        }
       } else {
         this.pushEvent(activeExternalDrag.eventName, {
           item_id: activeExternalDrag.itemId,
@@ -459,8 +492,12 @@ const IngredientReorder = {
     const margin = 48
     let delta = 0
 
-    if (clientY < margin) delta = clientY - margin
-    else if (clientY > window.innerHeight - margin) delta = clientY - (window.innerHeight - margin)
+    if (clientY < margin) delta = Math.max(clientY - margin, -margin)
+    else if (clientY > window.innerHeight - margin) {
+      delta = Math.min(clientY - (window.innerHeight - margin), margin)
+    }
+
+    this.autoScrollDelta = delta
 
     if (delta === 0) {
       this.cancelAutoScroll()
@@ -469,8 +506,21 @@ const IngredientReorder = {
 
     if (this.scrollFrame) return
 
-    const step = () => {
-      window.scrollBy(0, delta)
+    this.autoScrollLast = performance.now()
+    const step = (now) => {
+      const elapsed = Math.min(Math.max(now - this.autoScrollLast, 0), 64)
+      this.autoScrollLast = now
+
+      const current = this.autoScrollDelta
+      if (current === 0) {
+        this.scrollFrame = null
+        return
+      }
+
+      // Speed scales with edge depth and caps near 0.6px/ms so the page moves
+      // smoothly instead of jumping by the raw pointer distance every frame.
+      const speed = (current / margin) * 0.6
+      window.scrollBy(0, speed * elapsed)
       this.scrollFrame = window.requestAnimationFrame(step)
     }
 
@@ -480,6 +530,7 @@ const IngredientReorder = {
   cancelAutoScroll() {
     if (this.scrollFrame) window.cancelAnimationFrame(this.scrollFrame)
     this.scrollFrame = null
+    this.autoScrollDelta = 0
   },
 
   markTarget(row, after) {

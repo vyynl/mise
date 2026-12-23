@@ -120,6 +120,7 @@ export const ShoppingOutbox = {
     document.removeEventListener("submit", this.onSubmit, true);
     document.removeEventListener("change", this.onChange, true);
     document.removeEventListener("mise:outbox-shopping-move", this.onShoppingMove);
+    window.removeEventListener("mise:outbox-note", this.onNote);
     window.removeEventListener("online", this.onOnline);
     clearTimeout(this.retryTimer);
     clearTimeout(this.noteTimer);
@@ -191,10 +192,16 @@ export const ShoppingOutbox = {
       this.queueShoppingMove(event.detail || {});
     };
 
+    this.onNote = (event) => {
+      const detail = event.detail || {};
+      this.note(detail.message || "That action needs a connection.");
+    };
+
     document.addEventListener("click", this.onClick, true);
     document.addEventListener("submit", this.onSubmit, true);
     document.addEventListener("change", this.onChange, true);
     document.addEventListener("mise:outbox-shopping-move", this.onShoppingMove);
+    window.addEventListener("mise:outbox-note", this.onNote);
     window.addEventListener("online", this.onOnline);
   },
 
