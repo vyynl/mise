@@ -39,6 +39,34 @@ defmodule MiseWeb.HomeLiveTest do
     refute html =~ "Today's meals"
   end
 
+  test "signed-in top navigation follows the requested order and merges settings under Configure",
+       %{conn: conn} do
+    user = user_fixture()
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/")
+    render_async(view)
+
+    labels =
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.find("nav[aria-label='Main'] a")
+      |> Enum.map(&String.trim(Floki.text(&1)))
+
+    assert labels == [
+             "Home",
+             "Plan",
+             "Recipes",
+             "Cookbooks",
+             "Shop",
+             "Pantry",
+             "Chat",
+             "Configure"
+           ]
+
+    refute "Planning" in labels
+    refute "Security" in labels
+  end
+
   test "hidden nutrition renders no nutrition block", %{conn: conn} do
     user = user_fixture(%{show_nutrition: false})
     profile_fixture(user)

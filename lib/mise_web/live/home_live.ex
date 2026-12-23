@@ -514,14 +514,7 @@ defmodule MiseWeb.HomeLive do
         navigate={~p"/settings/planning"}
         class="hl flex items-center gap-2 rounded-field px-1.5 py-1"
       >
-        <.icon name="hero-adjustments-horizontal" class="size-4" /> Planning
-      </.link>
-      <span class="hidden h-4 w-px bg-base-300 sm:block" aria-hidden="true" />
-      <.link
-        navigate={~p"/settings/security"}
-        class="hl flex items-center gap-2 rounded-field px-1.5 py-1"
-      >
-        <.icon name="hero-shield-check" class="size-4" /> Security
+        <.icon name="hero-adjustments-horizontal" class="size-4" /> Configure
       </.link>
     </section>
     """

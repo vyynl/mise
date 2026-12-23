@@ -1304,7 +1304,7 @@ defmodule MiseWeb.ChatLive do
   defp clarify_text(:goal_profile_incomplete, show_nutrition) do
     safe(
       "I need your body metrics or daily targets before I can set a goal. " <>
-        "Open Planning from the menu, add them, then ask again.",
+        "Open Configure from the menu, add them, then ask again.",
       show_nutrition
     )
   end

@@ -515,10 +515,12 @@ See [`PLANNER.md`](PLANNER.md) and
 
 The signed-in shell uses one kitchen-notebook visual system: warm cream/ink
 DaisyUI tokens, a single paprika accent, a serif display face for headings, and
-flat index cards. Desktop has a condensed top navigation with an active state
-and a native `<details>` user menu. Mobile has four bottom tabs (Home / Plan /
-Shop / Recipes) and a checkbox-driven More drawer; both are instant local UI and
-need no server round-trip. The theme toggle is a named three-button group whose
+flat index cards. Desktop has a condensed top navigation ordered Home / Plan /
+Recipes / Cookbooks / Shop / Pantry / Chat / Configure with an active state and
+a native `<details>` user menu. Configure combines the planning profile and
+Security as tabs. Mobile has four bottom tabs (Home / Plan / Shop / Recipes) and
+a checkbox-driven More drawer; both are instant local UI and need no server
+round-trip. The theme toggle is a named three-button group whose
 `aria-pressed` state follows `data-theme`. Every page chooses `page` (wide) or
 `page-reading`; the layout no longer forces a single `max-w-3xl`.
 

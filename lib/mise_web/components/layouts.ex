@@ -15,6 +15,17 @@ defmodule MiseWeb.Layouts do
   # Embed all files in layouts/* within this module.
   embed_templates "layouts/*"
 
+  @top_nav [
+    {:home, "/", "Home", "hero-home"},
+    {:plans, "/plans", "Plan", "hero-calendar-days"},
+    {:recipes, "/recipes", "Recipes", "hero-book-open"},
+    {:cookbooks, "/cookbooks", "Cookbooks", "hero-rectangle-stack"},
+    {:shopping, "/shopping", "Shop", "hero-shopping-cart"},
+    {:ingredients, "/pantry", "Pantry", "hero-archive-box"},
+    {:chat, "/chat", "Chat", "hero-chat-bubble-left-right"},
+    {:configure, "/settings/planning", "Configure", "hero-adjustments-horizontal"}
+  ]
+
   @primary_nav [
     {:home, "/", "Home", "hero-home"},
     {:plans, "/plans", "Plan", "hero-calendar-days"},
@@ -26,8 +37,7 @@ defmodule MiseWeb.Layouts do
     {:cookbooks, "/cookbooks", "Cookbooks", "hero-rectangle-stack"},
     {:ingredients, "/pantry", "Pantry", "hero-archive-box"},
     {:chat, "/chat", "Chat", "hero-chat-bubble-left-right"},
-    {:planning, "/settings/planning", "Planning", "hero-adjustments-horizontal"},
-    {:security, "/settings/security", "Security", "hero-shield-check"}
+    {:configure, "/settings/planning", "Configure", "hero-adjustments-horizontal"}
   ]
 
   attr :flash, :map, required: true
@@ -41,6 +51,7 @@ defmodule MiseWeb.Layouts do
   def app(assigns) do
     assigns =
       assigns
+      |> assign(:top_nav, @top_nav)
       |> assign(:primary_nav, @primary_nav)
       |> assign(:secondary_nav, @secondary_nav)
 
@@ -59,16 +70,9 @@ defmodule MiseWeb.Layouts do
       <div class={["page flex min-h-14 items-center gap-3", @wide && "max-w-none"]}>
         <.brand_link />
 
-        <nav class="ml-auto hidden items-center gap-0.5 lg:flex" aria-label="Main">
+        <nav class="top-nav ml-auto hidden items-center gap-0.5 lg:flex" aria-label="Main">
           <.nav_link
-            :for={{key, path, label, icon} <- @primary_nav}
-            path={path}
-            label={label}
-            icon={icon}
-            active={@active == key}
-          />
-          <.nav_link
-            :for={{key, path, label, icon} <- @secondary_nav}
+            :for={{key, path, label, icon} <- @top_nav}
             path={path}
             label={label}
             icon={icon}
@@ -214,9 +218,10 @@ defmodule MiseWeb.Layouts do
           <span class="truncate text-xs font-normal muted">{@current_user.email}</span>
         </li>
         <li>
-          <.link navigate={~p"/settings/planning"} phx-click={JS.dispatch("phx:close-menus")}>Planning profile</.link>
+          <.link navigate={~p"/settings/planning"} phx-click={JS.dispatch("phx:close-menus")}>
+            Configure
+          </.link>
         </li>
-        <li><.link navigate={~p"/settings/security"}>Security</.link></li>
         <li :if={Mise.Accounts.admin?(@current_user)}>
           <.link navigate={~p"/admin/users"} phx-click={JS.dispatch("phx:close-menus")}>Household</.link>
         </li>

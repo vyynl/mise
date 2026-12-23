@@ -527,6 +527,33 @@ defmodule MiseWeb.CoreComponents do
     """
   end
 
+  @doc """
+  Top-level tabs for the Configure area, which combines planning defaults and
+  account security under one navigation destination.
+  """
+  attr :section, :atom, required: true, values: [:planning, :security]
+
+  def configure_tabs(assigns) do
+    ~H"""
+    <nav class="mt-4 flex flex-wrap items-center gap-1" aria-label="Configure sections">
+      <.link
+        navigate="/settings/planning"
+        class={["btn btn-sm", @section == :planning && "btn-active"]}
+        aria-current={@section == :planning && "page"}
+      >
+        Planning profile
+      </.link>
+      <.link
+        navigate="/settings/security"
+        class={["btn btn-sm", @section == :security && "btn-active"]}
+        aria-current={@section == :security && "page"}
+      >
+        Security
+      </.link>
+    </nav>
+    """
+  end
+
   @doc "An index-card section with an optional title and actions."
   attr :id, :string, default: nil
   attr :title, :string, default: nil

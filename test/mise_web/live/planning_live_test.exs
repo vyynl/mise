@@ -13,6 +13,25 @@ defmodule MiseWeb.PlanningLiveTest do
     assert {:error, {:redirect, %{to: "/login"}}} = live(conn, ~p"/settings/planning")
   end
 
+  test "planning lives under Configure with a Security tab", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, view, html} = live(conn, ~p"/settings/planning")
+
+    assert html =~ "Configure"
+
+    assert has_element?(
+             view,
+             "nav[aria-label='Main'] a[href='/settings/planning'][aria-current='page']"
+           )
+
+    assert has_element?(
+             view,
+             "nav[aria-label='Configure sections'] a[href='/settings/planning'][aria-current='page']"
+           )
+
+    assert has_element?(view, "nav[aria-label='Configure sections'] a[href='/settings/security']")
+  end
+
   test "planning tabs wrap and switch sections on narrow screens", %{conn: conn} do
     conn = log_in(conn, user_fixture())
     {:ok, view, html} = live(conn, ~p"/settings/planning")

@@ -282,6 +282,19 @@
     color: var(--color-base-content);
   }
 
+  /* Eight top-level destinations need a slightly tighter fit before xl. */
+  @media (min-width: 1024px) and (max-width: 1279px) {
+    .top-nav {
+      gap: 0;
+    }
+
+    .top-nav .nav-link {
+      gap: 0.25rem;
+      padding-inline: 0.5rem;
+      font-size: 0.8125rem;
+    }
+  }
+
   .nav-link[aria-current="page"] {
     color: var(--color-primary);
     font-weight: 600;

@@ -28,8 +28,8 @@ defmodule MiseWeb.PlanningLive do
   def mount(_params, _session, socket) do
     socket =
       socket
-      |> assign(:page_title, "Planning profile")
-      |> assign(:active, :planning)
+      |> assign(:page_title, "Configure")
+      |> assign(:active, :configure)
       |> assign(:members, [socket.assigns.current_user])
       |> assign(:selected_user_id, socket.assigns.current_user.id)
       |> assign(:selected_user, socket.assigns.current_user)
@@ -124,12 +124,12 @@ defmodule MiseWeb.PlanningLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user} active={:planning}>
+    <Layouts.app flash={@flash} current_user={@current_user} active={:configure}>
       <.page_header>
-        Planning profile
+        Configure
         <:subtitle>
-          These defaults decide which meals the planner may fill and what a cook
-          can realistically make. Weekly deviations live on the week plan, never here.
+          Planning defaults, security, and account preferences. Weekly deviations
+          live on the week plan, never here.
         </:subtitle>
         <:actions>
           <.link navigate={~p"/plans"} class="btn btn-ghost btn-sm">
@@ -137,6 +137,8 @@ defmodule MiseWeb.PlanningLive do
           </.link>
         </:actions>
       </.page_header>
+
+      <.configure_tabs section={:planning} />
 
       <form
         id="member-switcher"

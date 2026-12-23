@@ -15,11 +15,22 @@ defmodule MiseWeb.SecurityLiveTest do
     passkey_fixture(user, name: "Laptop passkey")
     conn = log_in(conn, user)
 
-    {:ok, _view, html} = live(conn, ~p"/settings/security")
+    {:ok, view, html} = live(conn, ~p"/settings/security")
 
     assert html =~ "Laptop passkey"
     assert html =~ "Not enabled"
     assert html =~ "Add passkey"
+    assert html =~ "Configure"
+
+    assert has_element?(
+             view,
+             "nav[aria-label='Main'] a[href='/settings/planning'][aria-current='page']"
+           )
+
+    assert has_element?(
+             view,
+             "nav[aria-label='Configure sections'] a[href='/settings/security'][aria-current='page']"
+           )
   end
 
   test "enrols TOTP through the UI", %{conn: conn} do

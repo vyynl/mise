@@ -17,7 +17,7 @@ defmodule MiseWeb.SecurityLive do
   def mount(_params, _session, socket) do
     socket =
       socket
-      |> assign(:page_title, "Security")
+      |> assign(:page_title, "Configure")
       |> assign(:qr_svg, nil)
       |> assign(:totp_secret, nil)
       |> assign(:totp_uri, nil)
@@ -120,11 +120,16 @@ defmodule MiseWeb.SecurityLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user} active={:security}>
+    <Layouts.app flash={@flash} current_user={@current_user} active={:configure}>
       <.page_header>
-        Security
-        <:subtitle>Passkeys, authenticator codes, connected accounts and your profile.</:subtitle>
+        Configure
+        <:subtitle>
+          Planning defaults, security, and account preferences. Manage passkeys,
+          authenticator codes, connected accounts and your profile here.
+        </:subtitle>
       </.page_header>
+
+      <.configure_tabs section={:security} />
 
       <div class="mt-6 space-y-6">
         <section class="index-card p-5 sm:p-6 space-y-4">
