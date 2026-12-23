@@ -57,8 +57,9 @@ defmodule MiseWeb.Plugs.PublicRecipe do
             --primary-content: oklch(98.5% 0.012 80);
             --muted: color-mix(in oklab, var(--content) 62%, transparent);
             --border: color-mix(in oklab, var(--content) 14%, transparent);
-            --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-            --display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+            --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            --display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, "Source Serif 4", Georgia, serif;
+            --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
           }
           :root[data-theme="dark"] {
             color-scheme: dark;
@@ -81,6 +82,7 @@ defmodule MiseWeb.Plugs.PublicRecipe do
             line-height: 1.5;
           }
           a { color: inherit; }
+          code, pre { font-family: var(--mono); }
           .page {
             width: 100%;
             max-width: 42rem;
