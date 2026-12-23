@@ -341,7 +341,9 @@ defmodule MiseWeb.RecipesLiveTest do
     assert "Finish" in groups
   end
 
-  test "rates a recipe with a comment and marks it cooked", %{conn: conn} do
+  test "opens the rating popup from Rate this and saves a rating with a comment", %{
+    conn: conn
+  } do
     user = user_fixture()
     {:ok, recipe} = Recipes.create_recipe(%{title: "Rateable Soup"}, user)
     conn = log_in(conn, user)
@@ -349,6 +351,14 @@ defmodule MiseWeb.RecipesLiveTest do
 
     assert html =~ "Rating"
     assert html =~ "Not cooked yet"
+    assert html =~ "Rate this"
+    refute html =~ "I cooked this"
+
+    assert has_element?(
+             view,
+             ~s(button[aria-label="Rate this recipe"][phx-click*="phx:open-dialog"])
+           )
+
     assert has_element?(view, ~s(button[aria-label="Open ratings and comments"]))
     assert has_element?(view, "#recipe-ratings")
     assert has_element?(view, ~s(#recipe-rating-eaten-on[value="#{Date.utc_today()}"]))
@@ -377,10 +387,6 @@ defmodule MiseWeb.RecipesLiveTest do
     assert rating.rating_date == eaten_on
     assert Decimal.equal?(rating.rating, Decimal.new("4.5"))
     assert rating.comment == "Crisp and cozy."
-
-    html = render_click(view, "mark_cooked")
-    assert html =~ "Marked cooked today."
-    assert Recipes.get_recipe(recipe.id).last_cooked_on == Date.utc_today()
   end
 
   test "updating a rating keeps the eaten-on date and closes the drawer", %{conn: conn} do
@@ -646,6 +652,47 @@ defmodule MiseWeb.RecipesLiveTest do
 
     assert html =~ "Tea"
     assert html =~ "05:00"
+  end
+
+  test "cook mode shows the rating interface at the bottom and saves a rating", %{conn: conn} do
+    user = user_fixture()
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Cook Rating Soup"}, user)
+    {:ok, view, html} = live(log_in(conn, user), ~p"/recipes/#{recipe.id}/cook")
+
+    assert html =~ "Rating"
+    assert has_element?(view, "#cook-rating #recipe-rating-form")
+
+    assert has_element?(
+             view,
+             ~s(#cook-rating #recipe-rating-eaten-on[value="#{Date.utc_today()}"])
+           )
+
+    assert has_element?(view, "#cook-rating #recipe-rating-picker")
+    refute html =~ "I cooked this"
+
+    view
+    |> element(~s(#cook-rating button[phx-click="set_rating"][phx-value-rating="4"]))
+    |> render_click()
+
+    eaten_on = Date.add(Date.utc_today(), -1)
+
+    html =
+      view
+      |> form("#cook-rating #recipe-rating-form", %{
+        "rating[rating]" => "4",
+        "rating[comment]" => "Cooked and rated.",
+        "rating[eaten_on]" => Date.to_iso8601(eaten_on)
+      })
+      |> render_submit()
+
+    assert html =~ "Rating saved."
+    assert html =~ "Cooked and rated."
+    assert html =~ "Your rating: 4"
+
+    rating = Recipes.get_recipe_rating(recipe.id, user.id)
+    assert rating.rating_date == eaten_on
+    assert Decimal.equal?(rating.rating, Decimal.new("4"))
+    assert rating.comment == "Cooked and rated."
   end
 
   test "cook mode requires authentication", %{conn: conn} do

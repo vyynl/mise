@@ -296,6 +296,240 @@ defmodule MiseWeb.RecipeComponents do
     """
   end
 
+  @doc "Read-only five-star row with half-star fill clipping."
+  attr :rating, :any, default: nil
+
+  def rating_stars(assigns) do
+    ~H"""
+    <span class="inline-flex items-center gap-0.5" aria-hidden="true">
+      <span :for={index <- 1..5} class="relative inline-grid size-4 shrink-0 place-items-center">
+        <.star_shape class="block size-4 text-base-content/25" />
+        <span
+          class="absolute inset-y-0 left-0 overflow-hidden"
+          style={"width: #{star_fill(@rating, index)}%"}
+        >
+          <.star_shape filled class="block size-4 text-warning" />
+        </span>
+      </span>
+    </span>
+    """
+  end
+
+  attr :filled, :boolean, default: false
+  attr :class, :any, default: nil
+
+  defp star_shape(assigns) do
+    ~H"""
+    <svg
+      viewBox="0 0 24 24"
+      class={@class}
+      fill={if @filled, do: "currentColor", else: "none"}
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M11.48 3.499a.562.562 0 0 1 1.04 0l2.125 5.111a.563.563 0 0 0 .475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 0 0-.182.557l1.285 5.385a.562.562 0 0 1-.84.61l-4.725-2.885a.562.562 0 0 0-.586 0L6.982 20.54a.562.562 0 0 1-.84-.61l1.285-5.386a.562.562 0 0 0-.182-.557l-4.204-3.602a.562.562 0 0 1 .321-.988l5.518-.442a.563.563 0 0 0 .475-.345L11.48 3.5Z" />
+    </svg>
+    """
+  end
+
+  @doc "Half-star rating picker with hover preview."
+  attr :rating, :any, default: nil
+
+  def rating_picker(assigns) do
+    ~H"""
+    <div
+      id="recipe-rating-picker"
+      class="rating-picker inline-flex items-center gap-0.5"
+      role="group"
+      aria-label="Choose star rating"
+      phx-hook="RatingPicker"
+      data-rating-current={@rating || ""}
+    >
+      <div :for={index <- 1..5} class="rating-star relative inline-flex">
+        <span class="pointer-events-none relative inline-grid size-8 shrink-0 place-items-center">
+          <.star_shape class="block size-7 text-base-content/25" />
+          <span
+            class="rating-fill absolute inset-y-0 left-0 overflow-hidden"
+            data-star-fill
+            data-star-index={index}
+            style={"width: #{star_fill(@rating, index)}%"}
+          >
+            <.star_shape filled class="block size-7 text-warning" />
+          </span>
+        </span>
+        <button
+          type="button"
+          class="absolute inset-y-0 left-0 w-1/2 cursor-pointer"
+          phx-click="set_rating"
+          phx-value-rating={index - 0.5}
+          data-rating-value={index - 0.5}
+          aria-label={"Rate #{format_rating(index - 0.5)} of 5 stars"}
+          title={"Rate #{format_rating(index - 0.5)} of 5 stars"}
+        ></button>
+        <button
+          type="button"
+          class="absolute inset-y-0 right-0 w-1/2 cursor-pointer"
+          phx-click="set_rating"
+          phx-value-rating={index}
+          data-rating-value={index}
+          aria-label={"Rate #{format_rating(index)} of 5 stars"}
+          title={"Rate #{format_rating(index)} of 5 stars"}
+        ></button>
+      </div>
+    </div>
+    """
+  end
+
+  @doc "Create/update rating form with eaten-on date and optional comment."
+  attr :my_rating, :any, required: true
+  attr :selected_rating, :any, required: true
+  attr :rating_comment, :string, required: true
+  attr :rating_date, :string, required: true
+  attr :rating_errors, :list, required: true
+
+  def rating_form(assigns) do
+    ~H"""
+    <form
+      id="recipe-rating-form"
+      phx-change="rating_form_changed"
+      phx-submit="save_rating"
+      class="space-y-3"
+    >
+      <div>
+        <p class="text-[0.8125rem] font-medium">Your rating</p>
+        <div class="mt-1.5 flex flex-wrap items-center gap-3">
+          <.rating_picker rating={@selected_rating} />
+          <span class="text-sm muted" data-rating-label>
+            {if @selected_rating,
+              do: "#{format_rating(@selected_rating)} of 5 stars",
+              else: "Choose 0.5 to 5 stars"}
+          </span>
+        </div>
+        <input
+          type="hidden"
+          name="rating[rating]"
+          value={@selected_rating && format_rating(@selected_rating)}
+        />
+      </div>
+      <div class="grid gap-3 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-start">
+        <.field for="recipe-rating-eaten-on" label="Eaten on" hint="Defaults to today.">
+          <input
+            id="recipe-rating-eaten-on"
+            type="date"
+            name="rating[eaten_on]"
+            value={@rating_date}
+            max={Date.to_iso8601(Date.utc_today())}
+            required
+            class="input input-bordered w-full"
+          />
+        </.field>
+        <.field for="recipe-rating-comment" label="Comment" hint="Optional.">
+          <textarea
+            id="recipe-rating-comment"
+            name="rating[comment]"
+            rows="3"
+            placeholder="What did you think?"
+            class="textarea textarea-bordered w-full"
+          >{@rating_comment}</textarea>
+        </.field>
+      </div>
+      <p :for={message <- @rating_errors} class="text-sm text-error">{message}</p>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Saving…">
+          {if @my_rating, do: "Update rating", else: "Save rating"}
+        </button>
+      </div>
+    </form>
+    """
+  end
+
+  @doc "Household ratings and comments list."
+  attr :ratings, :list, required: true
+  attr :users_by_id, :map, required: true
+  attr :heading, :string, default: "All comments"
+  attr :class, :any, default: nil
+
+  def rating_comments(assigns) do
+    ~H"""
+    <div class={["border-t border-base-200 pt-4", @class]}>
+      <h3 class="font-display text-lg font-semibold">{@heading}</h3>
+      <p :if={@ratings == []} class="mt-1 text-sm muted">No ratings or comments yet.</p>
+      <ul :if={@ratings != []} class="mt-2 divide-y divide-base-200">
+        <li :for={rating <- @ratings} class="py-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-medium">{user_name(rating.user_id, @users_by_id)}</span>
+            <span class="text-xs muted">{format_date(rating.rating_date)}</span>
+          </div>
+          <div class="mt-1 flex items-center gap-2">
+            <.rating_stars rating={rating.rating} />
+            <span class="text-xs muted">{format_rating(rating.rating)}</span>
+          </div>
+          <p :if={rating.comment} class="mt-1 whitespace-pre-line text-sm">
+            {rating.comment}
+          </p>
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
+  defp rating_number(nil), do: nil
+  defp rating_number(%Decimal{} = value), do: Decimal.to_float(value)
+  defp rating_number(value) when is_number(value), do: value * 1.0
+  defp rating_number(value) when is_binary(value), do: parse_rating_number(value)
+  defp rating_number(_value), do: nil
+
+  defp parse_rating_number(value) do
+    case Float.parse(String.trim(value)) do
+      {number, ""} -> number
+      _error -> nil
+    end
+  end
+
+  defp star_fill(rating, index) do
+    case rating_number(rating) do
+      nil ->
+        0
+
+      value ->
+        value
+        |> Kernel.-(index - 1)
+        |> max(0.0)
+        |> min(1.0)
+        |> Kernel.*(100)
+        |> round()
+    end
+  end
+
+  defp format_rating(nil), do: "Not rated"
+
+  defp format_rating(rating) do
+    case rating_number(rating) do
+      nil ->
+        "Not rated"
+
+      value ->
+        if value == trunc(value) do
+          Integer.to_string(trunc(value))
+        else
+          :erlang.float_to_binary(value, decimals: 1)
+        end
+    end
+  end
+
+  defp format_date(nil), do: nil
+  defp format_date(%Date{} = date), do: Calendar.strftime(date, "%d %b %Y")
+
+  defp user_name(user_id, users_by_id) do
+    case Map.get(users_by_id, user_id) do
+      %{display_name: name} when is_binary(name) -> name
+      _other -> "Household member"
+    end
+  end
+
   defp open_path(%{mode: :app, recipe: recipe}), do: ~p"/recipes/#{recipe.id}"
   defp open_path(%{mode: :public, recipe: recipe}), do: ~p"/r/#{recipe.slug}"
 

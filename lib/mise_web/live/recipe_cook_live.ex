@@ -10,6 +10,9 @@ defmodule MiseWeb.RecipeCookLive do
 
   use MiseWeb, :live_view
 
+  import MiseWeb.RecipeComponents
+
+  alias Mise.Accounts
   alias Mise.Recipes
 
   alias Mise.Recipes.{
@@ -65,6 +68,20 @@ defmodule MiseWeb.RecipeCookLive do
      |> assign(:timer, nil)
      |> assign(:timer_error, nil)
      |> assign(:timer_form, %{label: "", amount: "", unit: "minutes"})
+     |> assign(:ratings, [])
+     |> assign(:users_by_id, %{})
+     |> assign(:rating_summary, %{
+       average: nil,
+       count: 0,
+       comment_count: 0,
+       praise_count: 0,
+       comments: []
+     })
+     |> assign(:my_rating, nil)
+     |> assign(:selected_rating, nil)
+     |> assign(:rating_comment, "")
+     |> assign(:rating_date, Date.to_iso8601(Date.utc_today()))
+     |> assign(:rating_errors, [])
      |> assign(:page_title, "Cook")
      |> assign(:active, :recipes)}
   end
@@ -115,21 +132,27 @@ defmodule MiseWeb.RecipeCookLive do
         recipe |> Recipes.json_ld(MiseWeb.Endpoint.url()) |> JsonLd.script()
       end
 
-    {:noreply,
-     socket
-     |> assign(:recipe, recipe)
-     |> assign(:sections, sections)
-     |> assign(:ingredient_summary, IngredientSummary.summarize(ingredients))
-     |> assign(:components, components)
-     |> assign(:recommendations, recommendations)
-     |> assign(:parent, parent)
-     |> assign(:timer_suggestions, CookTimers.suggestions(recipe, sections))
-     |> assign(:checked, MapSet.new())
-     |> assign(:timer, nil)
-     |> assign(:timer_open, false)
-     |> assign(:timer_error, nil)
-     |> assign(:json_ld, json_ld)
-     |> assign(:page_title, "Cook #{recipe.title}")}
+    socket =
+      socket
+      |> assign(:recipe, recipe)
+      |> assign(:sections, sections)
+      |> assign(:ingredient_summary, IngredientSummary.summarize(ingredients))
+      |> assign(:components, components)
+      |> assign(:recommendations, recommendations)
+      |> assign(:parent, parent)
+      |> assign(:timer_suggestions, CookTimers.suggestions(recipe, sections))
+      |> assign(:checked, MapSet.new())
+      |> assign(:timer, nil)
+      |> assign(:timer_open, false)
+      |> assign(:timer_error, nil)
+      |> assign(:json_ld, json_ld)
+      |> assign(:page_title, "Cook #{recipe.title}")
+
+    if socket.assigns.public do
+      {:noreply, socket}
+    else
+      {:noreply, load_rating_state(socket, recipe)}
+    end
   end
 
   defp load_recipe(socket, _other), do: missing_recipe(socket)
@@ -240,10 +263,64 @@ defmodule MiseWeb.RecipeCookLive do
     end)
   end
 
+  def handle_event("set_rating", %{"rating" => value}, socket) do
+    authorize_rating_event(socket, fn _user ->
+      case parse_rating_value(value) do
+        {:ok, rating} ->
+          {:noreply, assign(socket, selected_rating: rating, rating_errors: [])}
+
+        :error ->
+          {:noreply, socket}
+      end
+    end)
+  end
+
+  def handle_event("rating_form_changed", %{"rating" => params}, socket) do
+    authorize_rating_event(socket, fn _user ->
+      socket =
+        socket
+        |> assign(:rating_comment, params["comment"] || "")
+        |> assign(:rating_date, params["eaten_on"] || socket.assigns.rating_date)
+
+      socket =
+        case parse_rating_value(params["rating"]) do
+          {:ok, rating} -> assign(socket, :selected_rating, rating)
+          :error -> socket
+        end
+
+      {:noreply, assign(socket, :rating_errors, [])}
+    end)
+  end
+
+  def handle_event("rating_form_changed", _params, socket) do
+    authorize_rating_event(socket, fn _user -> {:noreply, socket} end)
+  end
+
+  def handle_event("save_rating", %{"rating" => params}, socket) do
+    authorize_rating_event(socket, fn user -> save_rating(socket, user, params) end)
+  end
+
+  def handle_event("save_rating", _params, socket) do
+    authorize_rating_event(socket, fn _user ->
+      {:noreply, put_flash(socket, :error, "Choose a rating between 0.5 and 5 stars.")}
+    end)
+  end
+
   defp authorize_event(socket, fun) do
     if socket.assigns.public do
       # Public cook events only change session-local checklist and timer state.
       fun.(socket.assigns.current_user)
+    else
+      case MiseWeb.LiveAuth.authorize(socket) do
+        {:ok, user} -> fun.(user)
+        {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+      end
+    end
+  end
+
+  defp authorize_rating_event(socket, fun) do
+    if socket.assigns.public do
+      {:noreply, put_flash(socket, :error, "Sign in to rate recipes.")}
     else
       case MiseWeb.LiveAuth.authorize(socket) do
         {:ok, user} -> fun.(user)
@@ -397,6 +474,14 @@ defmodule MiseWeb.RecipeCookLive do
             timer_form={@timer_form}
             public={true}
             current_user={@current_user}
+            ratings={@ratings}
+            users_by_id={@users_by_id}
+            rating_summary={@rating_summary}
+            my_rating={@my_rating}
+            selected_rating={@selected_rating}
+            rating_comment={@rating_comment}
+            rating_date={@rating_date}
+            rating_errors={@rating_errors}
           />
           {json_ld_script(@json_ld)}
         <% else %>
@@ -421,6 +506,14 @@ defmodule MiseWeb.RecipeCookLive do
             timer_form={@timer_form}
             public={false}
             current_user={@current_user}
+            ratings={@ratings}
+            users_by_id={@users_by_id}
+            rating_summary={@rating_summary}
+            my_rating={@my_rating}
+            selected_rating={@selected_rating}
+            rating_comment={@rating_comment}
+            rating_date={@rating_date}
+            rating_errors={@rating_errors}
           />
         <% else %>
           <.cook_loading />
@@ -460,6 +553,14 @@ defmodule MiseWeb.RecipeCookLive do
   attr :timer_form, :map, required: true
   attr :public, :boolean, required: true
   attr :current_user, :any, default: nil
+  attr :ratings, :list, required: true
+  attr :users_by_id, :map, required: true
+  attr :rating_summary, :map, required: true
+  attr :my_rating, :any, required: true
+  attr :selected_rating, :any, required: true
+  attr :rating_comment, :string, required: true
+  attr :rating_date, :string, required: true
+  attr :rating_errors, :list, required: true
 
   defp cook_screen(assigns) do
     ~H"""
@@ -771,6 +872,37 @@ defmodule MiseWeb.RecipeCookLive do
           </li>
         </ul>
       </section>
+
+      <section
+        :if={not @public}
+        id="cook-rating"
+        class="index-card space-y-5 p-4 sm:p-5"
+      >
+        <div>
+          <h2 class="font-display text-lg font-semibold">Rating</h2>
+          <div class="mt-1 flex flex-wrap items-center gap-2">
+            <.rating_stars rating={@rating_summary.average} />
+            <span class="font-medium">{format_rating(@rating_summary.average)}</span>
+            <span class="text-xs muted">{rating_count_text(@rating_summary.count)}</span>
+          </div>
+          <p :if={@my_rating} class="mt-1 text-xs muted">
+            Your rating: {format_rating(@my_rating.rating)} · {format_date(@my_rating.rating_date)}
+          </p>
+          <p :if={!@my_rating} class="mt-1 text-xs muted">
+            Click the stars to rate and leave a comment.
+          </p>
+        </div>
+
+        <.rating_form
+          my_rating={@my_rating}
+          selected_rating={@selected_rating}
+          rating_comment={@rating_comment}
+          rating_date={@rating_date}
+          rating_errors={@rating_errors}
+        />
+
+        <.rating_comments ratings={@ratings} users_by_id={@users_by_id} />
+      </section>
     </div>
     """
   end
@@ -854,6 +986,114 @@ defmodule MiseWeb.RecipeCookLive do
   defp format_duration(seconds), do: "#{seconds} sec"
 
   defp pad2(value), do: value |> Integer.to_string() |> String.pad_leading(2, "0")
+
+  defp load_rating_state(socket, recipe) do
+    user = socket.assigns.current_user
+    ratings = Recipes.list_ratings(recipe.id)
+    users_by_id = Map.new(Accounts.list_users(), &{&1.id, &1})
+    my_rating = Enum.find(ratings, &(&1.user_id == user.id))
+
+    rating_date =
+      case my_rating do
+        %{rating_date: %Date{} = date} -> date
+        _other -> Date.utc_today()
+      end
+
+    socket
+    |> assign(:ratings, ratings)
+    |> assign(:users_by_id, users_by_id)
+    |> assign(:rating_summary, Recipes.rating_summary(recipe.id))
+    |> assign(:my_rating, my_rating)
+    |> assign(:selected_rating, my_rating && rating_number(my_rating.rating))
+    |> assign(:rating_comment, (my_rating && my_rating.comment) || "")
+    |> assign(:rating_date, Date.to_iso8601(rating_date))
+    |> assign(:rating_errors, [])
+  end
+
+  defp save_rating(socket, user, params) do
+    case socket.assigns.recipe do
+      %Recipe{} = recipe ->
+        attrs = Map.take(params, ["rating", "comment", "eaten_on"])
+
+        case Recipes.rate_recipe(recipe, user, attrs) do
+          {:ok, _rating} ->
+            {:noreply,
+             socket
+             |> load_rating_state(recipe)
+             |> put_flash(:info, "Rating saved.")}
+
+          {:error, %Ecto.Changeset{} = changeset} ->
+            {:noreply,
+             socket
+             |> assign(:selected_rating, parse_rating_number(params["rating"]))
+             |> assign(:rating_comment, params["comment"] || "")
+             |> assign(:rating_date, params["eaten_on"] || socket.assigns.rating_date)
+             |> assign(:rating_errors, error_messages(changeset))}
+        end
+
+      _other ->
+        {:noreply, put_flash(socket, :error, "That recipe no longer exists.")}
+    end
+  end
+
+  defp parse_rating_value(value) do
+    case parse_rating_number(value) do
+      nil -> :error
+      rating -> {:ok, rating}
+    end
+  end
+
+  defp parse_rating_number(value) when is_binary(value) do
+    case Float.parse(String.trim(value)) do
+      {number, ""} -> normalize_rating_number(number)
+      _error -> nil
+    end
+  end
+
+  defp parse_rating_number(value) when is_number(value), do: normalize_rating_number(value * 1.0)
+  defp parse_rating_number(_value), do: nil
+
+  defp normalize_rating_number(number) when number >= 0.5 and number <= 5 do
+    doubled = number * 2
+
+    if abs(doubled - Float.round(doubled)) < 0.0001 do
+      Float.round(number, 1)
+    end
+  end
+
+  defp normalize_rating_number(_number), do: nil
+
+  defp rating_number(nil), do: nil
+  defp rating_number(%Decimal{} = value), do: Decimal.to_float(value)
+  defp rating_number(value) when is_number(value), do: value * 1.0
+  defp rating_number(value), do: parse_rating_number(value)
+
+  defp format_rating(nil), do: "Not rated"
+
+  defp format_rating(rating) do
+    case rating_number(rating) do
+      nil ->
+        "Not rated"
+
+      value ->
+        if value == trunc(value) do
+          Integer.to_string(trunc(value))
+        else
+          :erlang.float_to_binary(value, decimals: 1)
+        end
+    end
+  end
+
+  defp rating_count_text(0), do: "No ratings"
+  defp rating_count_text(1), do: "1 rating"
+  defp rating_count_text(count), do: "#{count} ratings"
+
+  defp format_date(nil), do: nil
+  defp format_date(%Date{} = date), do: Calendar.strftime(date, "%d %b %Y")
+
+  defp error_messages(%Ecto.Changeset{} = changeset) do
+    Enum.map(changeset.errors, fn {field, {message, _opts}} -> "#{field} #{message}" end)
+  end
 
   defp time_summary(recipe) do
     elapsed = Recipe.elapsed_minutes(recipe)

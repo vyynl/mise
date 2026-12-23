@@ -84,6 +84,14 @@ defmodule MiseWeb.PublicRecipesTest do
              ~s(a[href="/recipes/#{recipe.id}/cook"])
            )
 
+    refute has_element?(view, "#cook-rating")
+    refute has_element?(signed_in_view, "#cook-rating")
+
+    assert render_click(signed_in_view, "save_rating", %{"rating" => %{"rating" => "5"}}) =~
+             "Sign in to rate recipes."
+
+    assert Recipes.get_recipe_rating(recipe.id, user.id) == nil
+
     assert has_element?(
              view,
              ~s(button[phx-click="toggle_step"][phx-value-section="0"][phx-value-step="0"]),

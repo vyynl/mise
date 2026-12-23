@@ -12,6 +12,8 @@ defmodule MiseWeb.RecipeLive do
 
   use MiseWeb, :live_view
 
+  import MiseWeb.RecipeComponents
+
   alias Mise.Accounts
   alias Mise.Cookbooks
   alias Mise.Ingredients.Matcher
@@ -314,13 +316,6 @@ defmodule MiseWeb.RecipeLive do
     {:noreply, put_flash(socket, :error, "Choose a rating between 0.5 and 5 stars.")}
   end
 
-  def handle_event("mark_cooked", _params, socket) do
-    case MiseWeb.LiveAuth.authorize(socket) do
-      {:ok, user} -> mark_cooked(socket, user)
-      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
-    end
-  end
-
   defp remove_section_at(sections, position) do
     sections =
       if is_integer(position) and position >= 0 and position < length(sections) do
@@ -607,10 +602,10 @@ defmodule MiseWeb.RecipeLive do
             <button
               type="button"
               class="btn btn-outline btn-sm"
-              phx-click="mark_cooked"
-              phx-disable-with="Saving…"
+              phx-click={open_drawer("recipe-ratings")}
+              aria-label="Rate this recipe"
             >
-              I cooked this
+              Rate this
             </button>
           </div>
         </.section_card>
@@ -709,164 +704,16 @@ defmodule MiseWeb.RecipeLive do
 
     <.drawer id="recipe-ratings" title="Ratings and comments">
       <div class="space-y-5">
-        <form
-          id="recipe-rating-form"
-          phx-change="rating_form_changed"
-          phx-submit="save_rating"
-          class="space-y-3"
-        >
-          <div>
-            <p class="text-[0.8125rem] font-medium">Your rating</p>
-            <div class="mt-1.5 flex flex-wrap items-center gap-3">
-              <.rating_picker rating={@selected_rating} />
-              <span class="text-sm muted" data-rating-label>
-                {if @selected_rating,
-                  do: "#{format_rating(@selected_rating)} of 5 stars",
-                  else: "Choose 0.5 to 5 stars"}
-              </span>
-            </div>
-            <input
-              type="hidden"
-              name="rating[rating]"
-              value={@selected_rating && format_rating(@selected_rating)}
-            />
-          </div>
-          <div class="grid gap-3 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-start">
-            <.field for="recipe-rating-eaten-on" label="Eaten on" hint="Defaults to today.">
-              <input
-                id="recipe-rating-eaten-on"
-                type="date"
-                name="rating[eaten_on]"
-                value={@rating_date}
-                max={Date.to_iso8601(Date.utc_today())}
-                required
-                class="input input-bordered w-full"
-              />
-            </.field>
-            <.field for="recipe-rating-comment" label="Comment" hint="Optional.">
-              <textarea
-                id="recipe-rating-comment"
-                name="rating[comment]"
-                rows="3"
-                placeholder="What did you think?"
-                class="textarea textarea-bordered w-full"
-              >{@rating_comment}</textarea>
-            </.field>
-          </div>
-          <p :for={message <- @rating_errors} class="text-sm text-error">{message}</p>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Saving…">
-              {if @my_rating, do: "Update rating", else: "Save rating"}
-            </button>
-          </div>
-        </form>
-
-        <div class="border-t border-base-200 pt-4">
-          <h3 class="font-display text-lg font-semibold">All comments</h3>
-          <p :if={@ratings == []} class="mt-1 text-sm muted">No ratings or comments yet.</p>
-          <ul :if={@ratings != []} class="mt-2 divide-y divide-base-200">
-            <li :for={rating <- @ratings} class="py-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-medium">{user_name(rating.user_id, @users_by_id)}</span>
-                <span class="text-xs muted">{format_date(rating.rating_date)}</span>
-              </div>
-              <div class="mt-1 flex items-center gap-2">
-                <.rating_stars rating={rating.rating} />
-                <span class="text-xs muted">{format_rating(rating.rating)}</span>
-              </div>
-              <p :if={rating.comment} class="mt-1 whitespace-pre-line text-sm">
-                {rating.comment}
-              </p>
-            </li>
-          </ul>
-        </div>
+        <.rating_form
+          my_rating={@my_rating}
+          selected_rating={@selected_rating}
+          rating_comment={@rating_comment}
+          rating_date={@rating_date}
+          rating_errors={@rating_errors}
+        />
+        <.rating_comments ratings={@ratings} users_by_id={@users_by_id} />
       </div>
     </.drawer>
-    """
-  end
-
-  attr :rating, :any, default: nil
-
-  defp rating_stars(assigns) do
-    ~H"""
-    <span class="inline-flex items-center gap-0.5" aria-hidden="true">
-      <span :for={index <- 1..5} class="relative inline-grid size-4 shrink-0 place-items-center">
-        <.star_shape class="block size-4 text-base-content/25" />
-        <span
-          class="absolute inset-y-0 left-0 overflow-hidden"
-          style={"width: #{star_fill(@rating, index)}%"}
-        >
-          <.star_shape filled class="block size-4 text-warning" />
-        </span>
-      </span>
-    </span>
-    """
-  end
-
-  attr :filled, :boolean, default: false
-  attr :class, :any, default: nil
-
-  defp star_shape(assigns) do
-    ~H"""
-    <svg
-      viewBox="0 0 24 24"
-      class={@class}
-      fill={if @filled, do: "currentColor", else: "none"}
-      stroke="currentColor"
-      stroke-width="1.5"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M11.48 3.499a.562.562 0 0 1 1.04 0l2.125 5.111a.563.563 0 0 0 .475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 0 0-.182.557l1.285 5.385a.562.562 0 0 1-.84.61l-4.725-2.885a.562.562 0 0 0-.586 0L6.982 20.54a.562.562 0 0 1-.84-.61l1.285-5.386a.562.562 0 0 0-.182-.557l-4.204-3.602a.562.562 0 0 1 .321-.988l5.518-.442a.563.563 0 0 0 .475-.345L11.48 3.5Z" />
-    </svg>
-    """
-  end
-
-  attr :rating, :any, default: nil
-
-  defp rating_picker(assigns) do
-    ~H"""
-    <div
-      id="recipe-rating-picker"
-      class="rating-picker inline-flex items-center gap-0.5"
-      role="group"
-      aria-label="Choose star rating"
-      phx-hook="RatingPicker"
-      data-rating-current={@rating || ""}
-    >
-      <div :for={index <- 1..5} class="rating-star relative inline-flex">
-        <span class="pointer-events-none relative inline-grid size-8 shrink-0 place-items-center">
-          <.star_shape class="block size-7 text-base-content/25" />
-          <span
-            class="rating-fill absolute inset-y-0 left-0 overflow-hidden"
-            data-star-fill
-            data-star-index={index}
-            style={"width: #{star_fill(@rating, index)}%"}
-          >
-            <.star_shape filled class="block size-7 text-warning" />
-          </span>
-        </span>
-        <button
-          type="button"
-          class="absolute inset-y-0 left-0 w-1/2 cursor-pointer"
-          phx-click="set_rating"
-          phx-value-rating={index - 0.5}
-          data-rating-value={index - 0.5}
-          aria-label={"Rate #{format_rating(index - 0.5)} of 5 stars"}
-          title={"Rate #{format_rating(index - 0.5)} of 5 stars"}
-        ></button>
-        <button
-          type="button"
-          class="absolute inset-y-0 right-0 w-1/2 cursor-pointer"
-          phx-click="set_rating"
-          phx-value-rating={index}
-          data-rating-value={index}
-          aria-label={"Rate #{format_rating(index)} of 5 stars"}
-          title={"Rate #{format_rating(index)} of 5 stars"}
-        ></button>
-      </div>
-    </div>
     """
   end
 
@@ -2728,29 +2575,6 @@ defmodule MiseWeb.RecipeLive do
     end
   end
 
-  defp mark_cooked(socket, user) do
-    case socket.assigns.recipe do
-      %Recipe{} = recipe ->
-        case Recipes.mark_cooked(recipe, user) do
-          {:ok, updated} ->
-            last_cooked_on =
-              max_date(updated.last_cooked_on, WeekPlans.last_cooked_on(updated.id))
-
-            {:noreply,
-             socket
-             |> assign(:recipe, updated)
-             |> assign(:last_cooked_on, last_cooked_on)
-             |> put_flash(:info, "Marked cooked today.")}
-
-          {:error, _reason} ->
-            {:noreply, put_flash(socket, :error, "Could not save that cooked date.")}
-        end
-
-      _other ->
-        {:noreply, put_flash(socket, :error, "That recipe no longer exists.")}
-    end
-  end
-
   defp parse_rating_value(value) do
     case parse_rating_number(value) do
       nil -> :error
@@ -2783,21 +2607,6 @@ defmodule MiseWeb.RecipeLive do
   defp rating_number(value) when is_number(value), do: value * 1.0
   defp rating_number(value), do: parse_rating_number(value)
 
-  defp star_fill(rating, index) do
-    case rating_number(rating) do
-      nil ->
-        0
-
-      value ->
-        value
-        |> Kernel.-(index - 1)
-        |> max(0.0)
-        |> min(1.0)
-        |> Kernel.*(100)
-        |> round()
-    end
-  end
-
   defp format_rating(nil), do: "Not rated"
 
   defp format_rating(rating) do
@@ -2826,13 +2635,6 @@ defmodule MiseWeb.RecipeLive do
 
   defp max_date(%Date{} = left, %Date{} = right),
     do: if(Date.compare(left, right) == :lt, do: right, else: left)
-
-  defp user_name(user_id, users_by_id) do
-    case Map.get(users_by_id, user_id) do
-      %{display_name: name} when is_binary(name) -> name
-      _other -> "Household member"
-    end
-  end
 
   defp error_messages(%Ecto.Changeset{} = changeset) do
     Enum.map(changeset.errors, fn {field, {message, _opts}} -> "#{field} #{message}" end)

@@ -191,11 +191,11 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   and a live step preview. Existing ingredient links are scored against
   the typed name; a weak saved link is marked for review while explicit match
   choices stay selected across form changes.
-  `/recipes/:id/cook` is the focused read-only cooking view where the whole
-  step row toggles completion, with compact step rows, progress, and a timer
-  panel. `/r/:slug` renders the same cook interface for the public page, keeping
-  step and timer state session-local while embedding JSON-LD in the initial
-  HTML. The recipe catalog offers list and grid views with whole-card links and
+  `/recipes/:id/cook` is the focused cooking view where the whole step row
+  toggles completion, with compact step rows, progress, a timer panel, and a
+  rating interface with comments at the bottom. `/r/:slug` renders the same cook
+  interface for the public page without account rating controls, keeping step
+  and timer state session-local while embedding JSON-LD in the initial HTML. The recipe catalog offers list and grid views with whole-card links and
   clickable meal, role, and cuisine filter chips.
   `Mise.Recipes.CookTimers` suggests timers from prep/cook times and durations
   written in steps, alongside custom timers. Recipe and Cook pages use the full
@@ -205,10 +205,10 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   plus optional comment per member and recipe (1–5 in 0.5 steps), with an
   editable `Eaten on` date that defaults to today and rejects future dates. The
   signed-in recipe page shows the average rating, opens the full comments
-  drawer when clicked, previews half-star fills on hover, closes the drawer
-  after a successful save, and shows a last-cooked piece (manual "I cooked
-  this" or the latest past plan slot/prep session). Rating summaries and
-  filtered comments are read through
+  drawer from the rating summary or the **Rate this** button, previews
+  half-star fills on hover, closes the drawer after a successful save, and
+  shows a last-cooked piece from the latest past plan slot/prep session or
+  recorded cook date. Rating summaries and filtered comments are read through
   `Mise.Recipes.InternalApi` by the planner pool and solver: high-rated or
   praised recipes get a slightly shorter repeat window and a tie-breaking
   scoring preference, while low-rated recipes get a slightly longer one.
