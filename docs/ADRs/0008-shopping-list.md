@@ -98,17 +98,20 @@ queued operation while the socket is down without changing this live contract.
 ### 6. Grouping and presentation
 
 Items are grouped by the ingredient category vocabulary
-(`Mise.Ingredients.Categories`), in catalog order; within a category unchecked
-items come first, then display order, then name. The view has *To buy*, *Bought*,
-*All* and *Master* filters; plan items carry a small "from plan" badge rather
-than dominating the list.
+(`Mise.Ingredients.Categories`); every category is present, including empty
+"Nothing yet." sections, and items are sorted alphabetically within each
+category. The view has **Shopping List** (all items, checked and unchecked) and
+**Master List** buttons; plan items carry a small "from plan" badge rather than
+dominating the list. Categories can be dragged to reorder, with the per-member
+order kept in `localStorage`. Tapping a row toggles its check state, and
+**Clear bought** removes checked items from the current shopping list.
 
 Plan-generated rows are **checked** when bought, or removed by unapproving or
-editing the week. The UI deliberately does not offer a per-row delete or category
-override for them: reconciliation is authoritative and would silently re-create
-the row or revert the category on the next sync. Manual/rolling rows keep both
-controls. A future "I already have this" action should record a dismissed key
-rather than hard-delete the derived row.
+editing the week. Manual and rolling rows can be dragged to another category.
+Plan-generated rows stay fixed to the plan category (drag moves are refused)
+and have no per-row delete because reconciliation owns them. A future "I already
+have this" action should record a dismissed key rather than hard-delete the
+derived row.
 
 ### 7. Master list of every item ever logged
 
@@ -122,16 +125,17 @@ master entry.
 Checking a master row adds a `:rolling` shopping item using the saved defaults;
 unchecking removes matching rolling/manual/chat rows. Items that exist only
 because of an approved plan refuse the uncheck (`:plan_generated_item`) because
-plan reconciliation owns them. The Master tab comes after *To buy*, *Bought* and
-*All* and edits the default quantity/unit inline.
+plan reconciliation owns them. The **Master List** view edits default
+quantity/unit inline.
 
 ## Consequences
 
 - The shopping list can be rebuilt from approval state at any time; there is no
   second authoritative copy of the plan.
-- Checked plan items survive unapproval and reapproval as purchase history. If a
-  future wave wants "uncheck everything on a new week", that is an explicit
-  action, not a reconciliation side effect.
+- Checked plan items survive unapproval and reapproval as purchase history.
+  **Clear bought** is the explicit action that removes checked rows, including
+  checked plan-generated rows, from the current list; a later plan
+  reconciliation can re-add a still-planned item.
 - Plan deletion cascades plan-generated items (`week_plan_id` FK). Manual items
   are unaffected.
 - The offline outbox replays by UUID through

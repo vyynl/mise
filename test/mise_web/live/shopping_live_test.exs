@@ -34,13 +34,9 @@ defmodule MiseWeb.ShoppingLiveTest do
 
     html = render_click(view, "toggle", %{"id" => to_string(item.id)})
     assert ShoppingList.get_item(item.id).checked
-    assert html =~ "Bought"
-
-    # The bought item is not in the default "to buy" view.
-    refute has_element?(view, "#shopping-item-#{item.id}")
-
-    html = render_click(view, "filter", %{"filter" => "bought"})
     assert html =~ "olive oil"
+    assert html =~ "line-through"
+    assert html =~ "Clear bought"
     assert has_element?(view, "#shopping-item-#{item.id}")
 
     html =
@@ -52,7 +48,8 @@ defmodule MiseWeb.ShoppingLiveTest do
     assert html =~ "Dry goods"
     assert ShoppingList.get_item(item.id).category == :dry_goods
 
-    render_click(view, "delete", %{"id" => to_string(item.id)})
+    html = render_click(view, "clear_bought")
+    assert html =~ "Cleared 1 bought item(s)."
     assert ShoppingList.list_items() == []
   end
 
@@ -68,6 +65,10 @@ defmodule MiseWeb.ShoppingLiveTest do
     render_submit(view, "add", %{"item" => %{"name" => "milk", "category" => "cold"}})
 
     html = render(view)
+    assert html =~ "Shopping List"
+    assert html =~ "Master List"
+    refute html =~ "To buy"
+    refute html =~ ">Bought<"
     assert html =~ "Nothing yet."
     assert has_element?(view, "#shopping-category-produce")
     assert has_element?(view, "#shopping-category-freezer")
@@ -137,8 +138,6 @@ defmodule MiseWeb.ShoppingLiveTest do
 
     render_click(second, "toggle", %{"id" => to_string(item.id)})
     assert ShoppingList.get_item(item.id).checked
-
-    render_click(first, "filter", %{"filter" => "bought"})
     assert render(first) =~ "milk"
   end
 
@@ -262,9 +261,9 @@ defmodule MiseWeb.ShoppingLiveTest do
     assert item.uuid == uuid
     assert item.checked
 
-    # The acting client reloaded from the server; a checked row is in "All".
-    html = render_click(view, "filter", %{"filter" => "all"})
-    assert html =~ "oat milk"
+    # The acting client reloaded from the server; the checked row stays visible
+    # on the unified shopping list.
+    assert render(view) =~ "oat milk"
   end
 
   test "a duplicated outbox batch keeps one row and one written state", %{conn: conn} do
@@ -289,7 +288,7 @@ defmodule MiseWeb.ShoppingLiveTest do
     assert [item] = ShoppingList.list_items()
     assert item.checked
 
-    html = render_click(view, "filter", %{"filter" => "all"})
+    html = render(view)
     assert length(Regex.scan(~r/id="shopping-item-\d+"/, html)) == 1
   end
 

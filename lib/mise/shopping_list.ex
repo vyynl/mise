@@ -18,9 +18,12 @@ defmodule Mise.ShoppingList do
 
   Plan-generated rows should be **checked** when bought, or removed by
   unapproving/editing the plan. The UI does not expose per-row delete or category
-  override for them because reconciliation would re-create the row or revert the
-  category on the next sync. A future "I already have this" action should record
-  a dismissed key rather than hard-delete the derived row.
+  moves for them because reconciliation would re-create the row or revert the
+  category on the next sync. `clear_bought/1` is the explicit bulk action that
+  removes every checked row from the active list, including checked
+  plan-generated rows; a later plan reconciliation can re-add a still-planned
+  item. A future "I already have this" action should record a dismissed key
+  rather than hard-delete the derived row.
 
   ## Derivation, not duplication
 
@@ -328,17 +331,21 @@ defmodule Mise.ShoppingList do
   def delete_item(_item, _user), do: {:error, :forbidden}
 
   @doc """
-  Removes every bought rolling/manual item. Plan-generated rows are kept: they
-  are reconciled from the approved plan and would only be recreated.
+  Removes every bought item from the current shopping list.
 
-  Returns `{:ok, count}`; each removal is announced so other open lists reload.
+  This is the explicit "Clear bought" action: all checked rows in the active
+  list are removed, including checked plan-generated rows. The next plan
+  reconciliation can recreate a plan row if the plan still calls for it.
+
+  Returns `{:ok, count}`; the removal is announced so other open lists reload.
   """
   def clear_bought(%User{} = user) do
-    with {:ok, user} <- authorize(user) do
+    with {:ok, user} <- authorize(user),
+         {:ok, list} <- ensure_default_list() do
       {count, _} =
         Repo.delete_all(
           from i in Item,
-            where: i.checked == true and i.source != :plan_generated
+            where: i.shopping_list_id == ^list.id and i.checked == true
         )
 
       broadcast_change(user.id)

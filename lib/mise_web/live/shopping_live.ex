@@ -38,7 +38,13 @@ defmodule MiseWeb.ShoppingLive do
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
-  @filters %{"to_buy" => :to_buy, "bought" => :bought, "all" => :all, "master" => :master}
+  @filters %{
+    "list" => :list,
+    "master" => :master,
+    "all" => :list,
+    "to_buy" => :list,
+    "bought" => :list
+  }
 
   @impl true
   def mount(_params, _session, socket) do
@@ -46,7 +52,7 @@ defmodule MiseWeb.ShoppingLive do
       socket
       |> assign(:page_title, "Shopping list")
       |> assign(:active, :shopping)
-      |> assign(:filter, :to_buy)
+      |> assign(:filter, :list)
       |> assign(:categories, Item.categories())
       |> assign(:items, [])
       |> assign(:groups, [])
@@ -173,14 +179,12 @@ defmodule MiseWeb.ShoppingLive do
             together. Rolling and manual items are never changed by a plan.
           </:subtitle>
           <:actions>
-            <div class="join" role="group" aria-label="Shopping list filter">
+            <div class="join segmented-toggle" role="group" aria-label="Shopping list view">
               <button
                 :for={
-                  {label, value, atom, count} <- [
-                    {"To buy", "to_buy", :to_buy, @counts.to_buy},
-                    {"Bought", "bought", :bought, @counts.bought},
-                    {"All", "all", :all, @counts.to_buy + @counts.bought},
-                    {"Master", "master", :master, @counts.master}
+                  {label, value, atom} <- [
+                    {"Shopping List", "list", :list},
+                    {"Master List", "master", :master}
                   ]
                 }
                 type="button"
@@ -189,15 +193,15 @@ defmodule MiseWeb.ShoppingLive do
                 aria-pressed={to_string(@filter == atom)}
                 class={["btn btn-sm join-item", @filter == atom && "btn-active"]}
               >
-                {label} <span class="opacity-60">({count})</span>
+                {label}
               </button>
             </div>
             <button
-              :if={@counts.bought > 0}
+              :if={@filter == :list and @counts.bought > 0}
               type="button"
               phx-click="clear_bought"
               data-offline-requires-network
-              data-confirm="Remove all bought items? Plan-generated items are kept."
+              data-confirm="Remove all bought items from the shopping list?"
               class="btn btn-ghost btn-sm"
               phx-disable-with="Clearing…"
             >
@@ -580,9 +584,7 @@ defmodule MiseWeb.ShoppingLive do
     socket |> assign(:items, items) |> reload_items()
   end
 
-  defp filter_items(items, :to_buy), do: Enum.reject(items, & &1.checked)
-  defp filter_items(items, :bought), do: Enum.filter(items, & &1.checked)
-  defp filter_items(items, :all), do: items
+  defp filter_items(items, :list), do: items
   defp filter_items(_items, :master), do: []
 
   # ---------------------------------------------------------------------------
@@ -698,10 +700,10 @@ defmodule MiseWeb.ShoppingLive do
   end
 
   # Bulk clear is optimistic: bought rows disappear immediately, then reconcile
-  # with the server result. Plan-generated rows are kept by the context.
+  # with the server result.
   defp clear_bought(socket, user) do
     previous = socket.assigns.items
-    optimistic = Enum.reject(previous, &(&1.checked and &1.source != :plan_generated))
+    optimistic = Enum.reject(previous, & &1.checked)
     socket = assign_items(socket, optimistic)
 
     case ShoppingList.clear_bought(user) do

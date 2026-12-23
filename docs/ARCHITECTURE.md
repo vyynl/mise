@@ -583,14 +583,16 @@ shopping_items ── source: plan_generated | rolling | manual | chat
   are removed by unapproving or editing the plan. Per-row delete and category
   moves are offered only for manual/rolling items so reconciliation cannot
   silently undo the user's action.
-- **Rows and categories.** Tapping anywhere on a shopping row toggles its
-  check state through the same optimistic/outbox path as the checkbox. Every
-  category is rendered, including empty "Nothing yet." sections; items are
-  always alphabetical within a category. Manual/rolling items can be dragged
-  to another category to recategorize them (offline moves queue as the existing
-  `update` outbox op). Categories are reordered by dragging their header; the
-  order is a per-member client preference kept in `localStorage`, like the
-  recipe view toggle.
+- **Rows and categories.** The page has two views: **Shopping List** (all items,
+  checked and unchecked) and **Master List**. Tapping anywhere on a shopping row
+  toggles its check state through the same optimistic/outbox path as the
+  checkbox; **Clear bought** removes checked items from the current shopping
+  list. Every category is rendered, including empty "Nothing yet." sections;
+  items are always alphabetical within a category. Manual/rolling items can be
+  dragged to another category to recategorize them (offline moves queue as the
+  existing `update` outbox op). Categories are reordered by dragging their
+  header; the order is a per-member client preference kept in `localStorage`,
+  like the recipe view toggle.
 - **Master list.** The *Master* tab after *All* lists every catalog ingredient
   and manual item name ever logged with an editable default quantity and unit.
   Checking adds a `:rolling` item with those defaults; unchecking removes
@@ -711,10 +713,12 @@ service worker ── static shell + /assets/* (stale-while-revalidate)
   and the static shell are covered by ExUnit, and the hook is checked by
   `mix assets.build`. A browser harness is a follow-up.
 - The shopping checkbox is optimistic at the socket level when online and at
-  the DOM level when offline. The offline paint does not regroup an item into
-  *Bought* until the server reload after replay.
+  the DOM level when offline. The offline paint updates the row label and
+  checkbox immediately; full list reconciliation waits for the server reload
+  after replay.
 - Checked plan-generated items are preserved across unapproval and reapproval as
-  purchase history. There is no "clear bought items" action yet.
+  purchase history until **Clear bought** removes checked rows from the current
+  list; a later reconciliation can re-add an item the plan still needs.
 - `Secure` cookies follow `PUBLIC_URL`: `https://…` sets them, `http://…` does
   not. The app sends HSTS for an `https://` origin but does not redirect
   HTTP→HTTPS; add the redirect at the proxy. A mismatched `PUBLIC_URL` shows up

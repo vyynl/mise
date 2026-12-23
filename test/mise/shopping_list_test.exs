@@ -68,6 +68,16 @@ defmodule Mise.ShoppingListTest do
       assert {:error, :forbidden} = ShoppingList.add_item(%{name: "milk"}, user)
       assert {:error, :forbidden} = ShoppingList.add_item(%{name: "milk"}, nil)
     end
+
+    test "clear bought removes every checked item from the current list", %{user: user} do
+      {:ok, bread} = ShoppingList.add_item(%{name: "bread"}, user)
+      {:ok, milk} = ShoppingList.add_item(%{name: "milk"}, user)
+      {:ok, _bread} = ShoppingList.check_item(bread, user, true)
+
+      assert {:ok, 1} = ShoppingList.clear_bought(user)
+      assert [remaining] = ShoppingList.list_items()
+      assert remaining.id == milk.id
+    end
   end
 
   describe "grouped_by_category/1" do
@@ -338,6 +348,22 @@ defmodule Mise.ShoppingListTest do
       {:ok, _stats} = ShoppingList.sync_for_plan(unapproved)
 
       assert Enum.any?(ShoppingList.list_items(), &(&1.id == manual.id))
+    end
+
+    test "clear bought also removes checked plan-generated items from the list", %{
+      user: user,
+      plan: plan
+    } do
+      recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+      planned_slot(plan, recipe, user)
+
+      {:ok, approved} = Planner.approve(plan, user)
+      {:ok, _stats} = ShoppingList.sync_for_plan(approved)
+      [item] = ShoppingList.plan_items(approved)
+      {:ok, _checked} = ShoppingList.check_item(item, user, true)
+
+      assert {:ok, 1} = ShoppingList.clear_bought(user)
+      assert ShoppingList.list_items() == []
     end
 
     test "does nothing for an unapproved plan", %{plan: plan} do
