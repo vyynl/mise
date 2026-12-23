@@ -41,6 +41,7 @@ defmodule MiseWeb.ChatLive do
 
   alias Mise.Nutrition
   alias Mise.Planning
+  alias Mise.Recipes
   alias Mise.Router
   alias Mise.Router.Action
   alias Mise.Router.Handlers
@@ -427,7 +428,8 @@ defmodule MiseWeb.ChatLive do
       show_nutrition: user.show_nutrition,
       state: socket.assigns.state,
       handlers: Handlers.map(),
-      profile: Planning.get_profile_by_user(user)
+      profile: Planning.get_profile_by_user(user),
+      taste_notes: Recipes.taste_notes_for_user(user.id, show_nutrition: user.show_nutrition)
     }
 
     case socket.assigns.pending_proposal do

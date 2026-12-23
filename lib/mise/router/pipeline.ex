@@ -129,6 +129,7 @@ defmodule Mise.Router.Pipeline do
     context =
       %{show_nutrition: show_nutrition?(ctx), input: text, trace_id: intent.trace_id}
       |> maybe_put(:profile, Map.get(ctx, :profile))
+      |> maybe_put(:taste_notes, Map.get(ctx, :taste_notes))
 
     case Llm.propose("qa.general", context) do
       {:ok, proposal} ->

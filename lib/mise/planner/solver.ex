@@ -197,6 +197,19 @@ defmodule Mise.Planner.Solver do
 
     recipes = recipes_for(slots, candidates, opts)
     targets = targets_by_user(profiles)
+    prep_sessions = List.wrap(Keyword.get(opts, :prep_sessions, []))
+
+    rating_ids =
+      (Enum.map(candidates, & &1.recipe_id) ++
+         Enum.map(slots, & &1.recipe_id) ++
+         Enum.map(prep_sessions, & &1.recipe_id))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    ratings =
+      Keyword.get_lazy(opts, :rating_summaries, fn ->
+        RecipesApi.rating_summaries(rating_ids, include_comments: false, show_nutrition: false)
+      end)
 
     %{
       slots: slots,
@@ -210,10 +223,11 @@ defmodule Mise.Planner.Solver do
       targets: targets,
       fallbacks: fallbacks_by_user(profiles, targets),
       cook_user_ids: Keyword.get(opts, :cook_user_ids),
-      prep_sessions: List.wrap(Keyword.get(opts, :prep_sessions, [])),
+      prep_sessions: prep_sessions,
       blocked_minutes: Keyword.get(opts, :blocked_minutes, %{}),
       batch_ok: Keyword.get(opts, :batch_ok),
       non_repeat_days: Keyword.get(opts, :non_repeat_days),
+      ratings: ratings,
       groups: build_groups(slots, profiles)
     }
   end
@@ -827,8 +841,7 @@ defmodule Mise.Planner.Solver do
   defp recipe_repeat_ok?(state, group, recipe_id) do
     Enum.all?(group.members, fn member ->
       window =
-        state.ctx.non_repeat_days ||
-          tunable(state.ctx, member.user_id, group.slot_type).non_repeat_window_days
+        effective_repeat_window(state, member.user_id, group.slot_type, recipe_id)
 
       window == 0 or
         not Enum.any?(eaten_slots(state, member.user_id, group.slot_type), fn slot ->
@@ -836,6 +849,30 @@ defmodule Mise.Planner.Solver do
             abs(Date.diff(slot.date, group.date)) < window
         end)
     end)
+  end
+
+  # Ratings and praise loosen the repeat window slightly for high-rated dishes
+  # and tighten it by one day for low-rated ones. No rating leaves the window
+  # unchanged, so existing plans and tests keep their original behavior.
+  defp effective_repeat_window(state, user_id, slot_type, recipe_id) do
+    base =
+      state.ctx.non_repeat_days ||
+        tunable(state.ctx, user_id, slot_type).non_repeat_window_days
+
+    adjust_repeat_window(base, Map.get(state.ctx.ratings, recipe_id))
+  end
+
+  defp adjust_repeat_window(0, _summary), do: 0
+  defp adjust_repeat_window(base, nil), do: base
+  defp adjust_repeat_window(base, %{count: 0}), do: base
+
+  defp adjust_repeat_window(base, %{average: average, praise_count: praise}) do
+    cond do
+      average >= 4.5 or praise >= 2 -> max(base - 2, 1)
+      average >= 4.0 or praise >= 1 -> max(base - 1, 1)
+      average <= 2.5 -> base + 1
+      true -> base
+    end
   end
 
   defp cuisine_cap_ok?(_state, _group, %{cuisine: nil}), do: true
@@ -1318,8 +1355,28 @@ defmodule Mise.Planner.Solver do
       protein_variety_shortfall(state, ctx),
       -protein_variety(state, ctx),
       prep_preference(state),
+      -rating_preference(state, ctx),
       total_minutes(state, ctx)
     }
+  end
+
+  # Recommendation signal: higher-rated and commented recipes win ties after
+  # waste, macros, overlap, variety and prep preference are settled.
+  defp rating_preference(state, ctx) do
+    state.slots
+    |> Map.values()
+    |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
+    |> Enum.uniq_by(& &1.recipe_id)
+    |> Enum.reduce(0.0, fn slot, acc ->
+      case Map.get(ctx.ratings, slot.recipe_id) do
+        %{count: count, average: average, praise_count: praise} when count > 0 ->
+          acc + average * 10.0 + praise * 2.5
+
+        _none ->
+          acc
+      end
+    end)
+    |> round()
   end
 
   # Waste is still the first objective. Once waste, surplus, macros, overlap

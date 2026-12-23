@@ -47,4 +47,18 @@ defmodule Mise.Recipes.InternalApi do
 
   @doc "Removes recommendation links that point at a deleted ingredient."
   def forget_ingredient(ingredient_id), do: Recipes.forget_ingredient(ingredient_id)
+
+  @doc "Aggregate rating signals for planner preference and repeat rules."
+  def rating_summaries(recipe_ids, opts \\ []), do: Recipes.rating_summaries(recipe_ids, opts)
+
+  @doc "One recipe's aggregate rating summary."
+  def rating_summary(recipe_id, opts \\ []), do: Recipes.rating_summary(recipe_id, opts)
+
+  @doc "A member's own rating comments for chat/planner taste context."
+  def taste_notes_for_user(user_id, opts \\ []),
+    do: Recipes.taste_notes_for_user(user_id, opts)
+
+  @doc "One member's rating for a recipe."
+  def get_recipe_rating(recipe_id, user_id),
+    do: Recipes.get_recipe_rating(recipe_id, user_id)
 end

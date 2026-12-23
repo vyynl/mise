@@ -52,12 +52,15 @@ defmodule Mise.Planner.Pool do
     profiles = Keyword.get_lazy(opts, :profiles, fn -> PlanningApi.list_profiles() end)
     show_nutrition = Keyword.get(opts, :show_nutrition, false)
 
+    rating_summaries =
+      RecipesApi.rating_summaries(Enum.map(recipes, & &1.id), show_nutrition: show_nutrition)
+
     ctx = %{
       show_nutrition: show_nutrition,
       input: "Select and tag candidates for the week of #{week_plan.week_start_date}.",
       week: week_context(week_plan, slots),
       profiles: profile_context(profiles, show_nutrition),
-      recipes: Enum.map(recipes, &recipe_summary/1)
+      recipes: Enum.map(recipes, &recipe_summary(&1, rating_summaries))
     }
 
     case Llm.propose_internal("plan.pool", ctx) do
@@ -180,8 +183,8 @@ defmodule Mise.Planner.Pool do
   defp discovered(values) when is_list(values), do: strings(values)
   defp discovered(_values), do: []
 
-  defp recipe_summary(recipe) do
-    %{
+  defp recipe_summary(recipe, rating_summaries) do
+    base = %{
       recipe_id: recipe.id,
       title: recipe.title,
       role: recipe.role,
@@ -189,8 +192,23 @@ defmodule Mise.Planner.Pool do
       servings: recipe.servings,
       prep_minutes: recipe.prep_minutes,
       cook_minutes: recipe.cook_minutes,
-      active_minutes: Map.get(recipe, :active_minutes)
+      active_minutes: Map.get(recipe, :active_minutes),
+      last_cooked_on: recipe.last_cooked_on && Date.to_iso8601(recipe.last_cooked_on)
     }
+
+    case Map.get(rating_summaries, recipe.id) do
+      %{count: count, average: average} = summary when is_integer(count) and count > 0 ->
+        Map.put(base, :rating, %{
+          average: average,
+          count: count,
+          comment_count: summary.comment_count,
+          praise_count: summary.praise_count,
+          comments: summary.comments
+        })
+
+      _none ->
+        base
+    end
   end
 
   defp week_context(week_plan, slots) do
@@ -215,7 +233,9 @@ defmodule Mise.Planner.Pool do
         user_id: profile.user_id,
         skill_level: PlanningApi.skill_level(profile),
         leftover_preference: profile.leftover_preference,
-        statement: PlanningApi.current_statement_text(profile, show_nutrition)
+        statement: PlanningApi.current_statement_text(profile, show_nutrition),
+        taste_notes:
+          RecipesApi.taste_notes_for_user(profile.user_id, show_nutrition: show_nutrition)
       }
     end)
   end

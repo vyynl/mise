@@ -16,6 +16,7 @@ defmodule Mise.Recipes do
   import Ecto.Query
 
   alias Mise.Ingredients.InternalApi, as: IngredientsApi
+  alias Mise.Nutrition
 
   alias Mise.Recipes.{
     IngredientParser,
@@ -23,6 +24,7 @@ defmodule Mise.Recipes do
     Recipe,
     RecipeIngredient,
     RecipeLink,
+    RecipeRating,
     Slug
   }
 
@@ -191,9 +193,227 @@ defmodule Mise.Recipes do
               (l.to_type == :recipe and l.to_id == ^recipe.id)
       )
 
+      Repo.delete_all(from r in RecipeRating, where: r.recipe_id == ^recipe.id)
       Repo.delete!(recipe)
     end)
   end
+
+  # ---------------------------------------------------------------------------
+  # Ratings and comments
+  # ---------------------------------------------------------------------------
+
+  @doc "All household ratings for a recipe, newest first."
+  def list_ratings(recipe_id) when is_integer(recipe_id) do
+    Repo.all(
+      from r in RecipeRating,
+        where: r.recipe_id == ^recipe_id,
+        order_by: [desc: r.rating_date, desc: r.id]
+    )
+  end
+
+  def list_ratings(_recipe_id), do: []
+
+  @doc "One member's rating for a recipe, if it exists."
+  def get_recipe_rating(recipe_id, user_id)
+      when is_integer(recipe_id) and is_integer(user_id) do
+    Repo.get_by(RecipeRating, recipe_id: recipe_id, user_id: user_id)
+  end
+
+  def get_recipe_rating(_recipe_id, _user_id), do: nil
+
+  @doc """
+  Creates or updates a member's half-star rating and optional comment.
+
+  `rating_date` is set automatically to today's date on every write. A rating
+  outside 0.5–5.0 in half-star steps is rejected by the changeset.
+  """
+  def rate_recipe(%Recipe{id: recipe_id}, %Mise.Accounts.User{id: user_id}, attrs)
+      when is_map(attrs) do
+    rating_attrs =
+      %{
+        recipe_id: recipe_id,
+        user_id: user_id,
+        rating: attr(attrs, :rating),
+        comment: attr(attrs, :comment),
+        rating_date: Date.utc_today()
+      }
+
+    recipe_id
+    |> get_recipe_rating(user_id)
+    |> Kernel.||(%RecipeRating{})
+    |> RecipeRating.changeset(rating_attrs)
+    |> Repo.insert_or_update()
+  end
+
+  @doc "Marks a recipe as cooked on `date` (today by default)."
+  def mark_cooked(recipe, user, date \\ Date.utc_today())
+
+  def mark_cooked(%Recipe{} = recipe, %Mise.Accounts.User{}, %Date{} = date) do
+    if Date.compare(date, Date.utc_today()) == :gt do
+      {:error, :future_date}
+    else
+      recipe
+      |> Recipe.changeset(%{last_cooked_on: date})
+      |> Repo.update()
+    end
+  end
+
+  def mark_cooked(_recipe, _user, _date), do: {:error, :invalid_date}
+
+  @doc """
+  Aggregate rating signals for a set of recipes.
+
+  Returns `%{recipe_id => %{average, count, comment_count, praise_count,
+  comments}}`. Comments are nutrition-filtered with the viewer's flag; set
+  `include_comments: false` for planner scoring that only needs the numbers.
+  """
+  def rating_summaries(recipe_ids, opts \\ []) when is_list(recipe_ids) do
+    ids =
+      recipe_ids
+      |> Enum.filter(&is_integer/1)
+      |> Enum.uniq()
+
+    if ids == [] do
+      %{}
+    else
+      include_comments = Keyword.get(opts, :include_comments, true)
+      show_nutrition = Keyword.get(opts, :show_nutrition, false)
+
+      Repo.all(
+        from r in RecipeRating,
+          where: r.recipe_id in ^ids,
+          order_by: [desc: r.rating_date, desc: r.id]
+      )
+      |> Enum.group_by(& &1.recipe_id)
+      |> Map.new(fn {recipe_id, rows} ->
+        {recipe_id, summarize_ratings(rows, include_comments, show_nutrition)}
+      end)
+    end
+  end
+
+  @doc "Aggregate rating signals for one recipe."
+  def rating_summary(recipe_id, opts \\ [])
+
+  def rating_summary(recipe_id, opts) when is_integer(recipe_id) do
+    recipe_id
+    |> then(&rating_summaries([&1], opts))
+    |> Map.get(recipe_id, empty_rating_summary())
+  end
+
+  def rating_summary(_recipe_id, _opts), do: empty_rating_summary()
+
+  @doc """
+  A member's own rating comments, ready for chat/planner taste context.
+
+  Each entry includes the recipe title, half-star rating, filtered comment and
+  rating date. Comments pass through `Nutrition.filter/2` with the viewer's
+  flag so hidden-nutrition users never leak nutrition prose into a prompt.
+  """
+  def taste_notes_for_user(user_id, opts \\ [])
+
+  def taste_notes_for_user(user_id, opts) when is_integer(user_id) do
+    show_nutrition = Keyword.get(opts, :show_nutrition, false)
+    limit = Keyword.get(opts, :limit, 12)
+
+    Repo.all(
+      from r in RecipeRating,
+        join: recipe in Recipe,
+        on: recipe.id == r.recipe_id,
+        where: r.user_id == ^user_id,
+        order_by: [desc: r.rating_date, desc: r.id],
+        limit: ^limit,
+        select: {r, recipe.id, recipe.title}
+    )
+    |> Enum.map(fn {rating, recipe_id, title} ->
+      %{
+        recipe_id: recipe_id,
+        recipe_title: safe_taste_text(title, show_nutrition) || "Recipe",
+        rating: Decimal.to_float(rating.rating),
+        comment: safe_taste_text(rating.comment, show_nutrition),
+        rating_date: rating.rating_date
+      }
+    end)
+  end
+
+  def taste_notes_for_user(_user_id, _opts), do: []
+
+  defp summarize_ratings(rows, include_comments, show_nutrition) do
+    count = length(rows)
+    total = Enum.reduce(rows, Decimal.new(0), &Decimal.add(&1.rating, &2))
+
+    average =
+      total
+      |> Decimal.div(Decimal.new(count))
+      |> Decimal.round(2)
+      |> Decimal.to_float()
+
+    comment_rows = Enum.filter(rows, &present_comment?/1)
+
+    praise_count =
+      Enum.count(comment_rows, &(Decimal.compare(&1.rating, Decimal.new(4)) != :lt))
+
+    comments =
+      if include_comments do
+        comment_rows
+        |> Enum.map(fn row ->
+          %{
+            user_id: row.user_id,
+            rating: Decimal.to_float(row.rating),
+            comment: safe_taste_text(row.comment, show_nutrition),
+            rating_date: row.rating_date
+          }
+        end)
+        |> Enum.reject(&is_nil(&1.comment))
+        |> Enum.take(5)
+      else
+        []
+      end
+
+    %{
+      average: average,
+      count: count,
+      comment_count: length(comment_rows),
+      praise_count: praise_count,
+      comments: comments
+    }
+  end
+
+  defp empty_rating_summary do
+    %{average: nil, count: 0, comment_count: 0, praise_count: 0, comments: []}
+  end
+
+  defp present_comment?(%RecipeRating{comment: comment}) do
+    is_binary(comment) and String.trim(comment) != ""
+  end
+
+  defp safe_taste_text(text, show_nutrition) when is_binary(text) do
+    text
+    |> String.trim()
+    |> filter_taste_text(show_nutrition)
+  end
+
+  defp safe_taste_text(_text, _show_nutrition), do: nil
+
+  defp filter_taste_text("", _show_nutrition), do: nil
+
+  defp filter_taste_text(trimmed, show_nutrition) do
+    case Nutrition.filter(trimmed, show_nutrition: show_nutrition) do
+      {:ok, filtered} -> present_text(filtered)
+      _blocked -> nil
+    end
+  end
+
+  defp present_text(text) when is_binary(text) do
+    case String.trim(text) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp present_text(_text), do: nil
+
+  defp attr(attrs, key) when is_atom(key),
+    do: Map.get(attrs, key) || Map.get(attrs, Atom.to_string(key))
 
   def add_link(%Recipe{} = recipe, attrs) do
     attrs = Map.merge(%{from_recipe_id: recipe.id}, Map.new(attrs))

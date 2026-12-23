@@ -12,6 +12,7 @@ defmodule MiseWeb.RecipeLive do
 
   use MiseWeb, :live_view
 
+  alias Mise.Accounts
   alias Mise.Cookbooks
   alias Mise.Ingredients.Matcher
   alias Mise.Recipes
@@ -50,8 +51,27 @@ defmodule MiseWeb.RecipeLive do
       |> assign(:plan_form, %{date: "", slot_type: "dinner"})
       |> assign(:plan_errors, [])
       |> assign(:plan_add_nonce, 0)
+      |> assign(:ratings, [])
+      |> assign(:users_by_id, %{})
+      |> assign(:rating_summary, %{
+        average: nil,
+        count: 0,
+        comment_count: 0,
+        praise_count: 0,
+        comments: []
+      })
+      |> assign(:my_rating, nil)
+      |> assign(:selected_rating, nil)
+      |> assign(:rating_comment, "")
+      |> assign(:rating_errors, [])
+      |> assign(:last_cooked_on, nil)
       |> assign(:page_title, "New recipe")
       |> assign(:active, :recipes)
+      |> allow_upload(:image,
+        accept: ~w(.jpg .jpeg .png .webp image/jpeg image/png image/webp),
+        max_entries: 1,
+        max_file_size: 8_000_000
+      )
 
     {:ok, socket}
   end
@@ -104,7 +124,8 @@ defmodule MiseWeb.RecipeLive do
        |> assign(:plan_add_open, false)
        |> assign(:tags_source_role, recipe.role)
        |> assign(:tags_touched, true)
-       |> assign(:page_title, if(action == :edit, do: "Edit #{recipe.title}", else: recipe.title))}
+       |> assign(:page_title, if(action == :edit, do: "Edit #{recipe.title}", else: recipe.title))
+       |> load_rating_state(recipe)}
     else
       _ ->
         {:noreply,
@@ -126,6 +147,8 @@ defmodule MiseWeb.RecipeLive do
      |> assign(:edit_sections, sections)
      |> assign(:tags_touched, touched)}
   end
+
+  def handle_event("form_changed", _params, socket), do: {:noreply, socket}
 
   def handle_event("add_section", _params, socket) do
     authorize_state(socket, fn socket ->
@@ -249,6 +272,51 @@ defmodule MiseWeb.RecipeLive do
     end
   end
 
+  def handle_event("set_rating", %{"rating" => value}, socket) do
+    authorize_state(socket, fn socket ->
+      case parse_rating_value(value) do
+        {:ok, rating} -> assign(socket, selected_rating: rating, rating_errors: [])
+        :error -> socket
+      end
+    end)
+  end
+
+  def handle_event("rating_form_changed", %{"rating" => params}, socket) do
+    authorize_state(socket, fn socket ->
+      socket = assign(socket, :rating_comment, params["comment"] || "")
+
+      socket =
+        case parse_rating_value(params["rating"]) do
+          {:ok, rating} -> assign(socket, :selected_rating, rating)
+          :error -> socket
+        end
+
+      assign(socket, :rating_errors, [])
+    end)
+  end
+
+  def handle_event("rating_form_changed", _params, socket) do
+    authorize_state(socket, & &1)
+  end
+
+  def handle_event("save_rating", %{"rating" => params}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> save_rating(socket, user, params)
+      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  def handle_event("save_rating", _params, socket) do
+    {:noreply, put_flash(socket, :error, "Choose a rating between 0.5 and 5 stars.")}
+  end
+
+  def handle_event("mark_cooked", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> mark_cooked(socket, user)
+      {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
   defp remove_section_at(sections, position) do
     sections =
       if is_integer(position) and position >= 0 and position < length(sections) do
@@ -303,6 +371,7 @@ defmodule MiseWeb.RecipeLive do
             form={@form}
             errors={@errors}
             sections={@edit_sections}
+            uploads={@uploads}
             plan_add_open={@plan_add_open}
             plan_form={@plan_form}
             plan_errors={@plan_errors}
@@ -315,6 +384,14 @@ defmodule MiseWeb.RecipeLive do
             ingredients={@ingredients}
             ingredient_summary={@ingredient_summary}
             sections={@sections}
+            ratings={@ratings}
+            users_by_id={@users_by_id}
+            rating_summary={@rating_summary}
+            my_rating={@my_rating}
+            selected_rating={@selected_rating}
+            rating_comment={@rating_comment}
+            rating_errors={@rating_errors}
+            last_cooked_on={@last_cooked_on}
             plan_add_open={@plan_add_open}
             plan_form={@plan_form}
             plan_errors={@plan_errors}
@@ -332,6 +409,7 @@ defmodule MiseWeb.RecipeLive do
             form={@form}
             errors={@errors}
             sections={@edit_sections}
+            uploads={@uploads}
             tags_touched={@tags_touched}
             title="New recipe"
           />
@@ -349,6 +427,14 @@ defmodule MiseWeb.RecipeLive do
   attr :ingredients, :list, required: true
   attr :ingredient_summary, :list, required: true
   attr :sections, :list, required: true
+  attr :ratings, :list, required: true
+  attr :users_by_id, :map, required: true
+  attr :rating_summary, :map, required: true
+  attr :my_rating, :any, required: true
+  attr :selected_rating, :any, required: true
+  attr :rating_comment, :string, required: true
+  attr :rating_errors, :list, required: true
+  attr :last_cooked_on, :any, required: true
   attr :plan_add_open, :boolean, required: true
   attr :plan_form, :map, required: true
   attr :plan_errors, :list, required: true
@@ -489,6 +575,40 @@ defmodule MiseWeb.RecipeLive do
       </div>
 
       <aside class="space-y-4">
+        <.section_card title="Rating">
+          <button
+            type="button"
+            class="hl flex w-full flex-wrap items-center gap-2 rounded-field px-1 py-1 text-left"
+            phx-click={open_drawer("recipe-ratings")}
+            aria-label="Open ratings and comments"
+          >
+            <.rating_stars rating={@rating_summary.average} />
+            <span class="font-medium">{format_rating(@rating_summary.average)}</span>
+            <span class="text-xs muted">{rating_count_text(@rating_summary.count)}</span>
+            <.icon name="hero-chat-bubble-left-right" class="ml-auto size-4 text-base-content/50" />
+          </button>
+          <p :if={@my_rating} class="mt-1 text-xs muted">
+            Your rating: {format_rating(@my_rating.rating)} · {format_date(@my_rating.rating_date)}
+          </p>
+          <p :if={!@my_rating} class="mt-1 text-xs muted">
+            Click the stars to rate and leave a comment.
+          </p>
+          <div class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-base-200 pt-3">
+            <div>
+              <p class="eyebrow">Last cooked</p>
+              <p class="text-sm font-medium">{format_date(@last_cooked_on) || "Not cooked yet"}</p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              phx-click="mark_cooked"
+              phx-disable-with="Saving…"
+            >
+              I cooked this
+            </button>
+          </div>
+        </.section_card>
+
         <.section_card title="Details">
           <dl class="space-y-3 text-sm">
             <div>
@@ -580,6 +700,127 @@ defmodule MiseWeb.RecipeLive do
       plan_errors={@plan_errors}
       plan_add_nonce={@plan_add_nonce}
     />
+
+    <.drawer id="recipe-ratings" title="Ratings and comments">
+      <div class="space-y-5">
+        <form
+          id="recipe-rating-form"
+          phx-change="rating_form_changed"
+          phx-submit="save_rating"
+          class="space-y-3"
+        >
+          <div>
+            <p class="text-[0.8125rem] font-medium">Your rating</p>
+            <div class="mt-1.5 flex flex-wrap items-center gap-3">
+              <.rating_picker rating={@selected_rating} />
+              <span class="text-sm muted">
+                {if @selected_rating,
+                  do: "#{format_rating(@selected_rating)} of 5 stars",
+                  else: "Choose 0.5 to 5 stars"}
+              </span>
+            </div>
+            <input
+              type="hidden"
+              name="rating[rating]"
+              value={@selected_rating && format_rating(@selected_rating)}
+            />
+          </div>
+          <.field
+            for="recipe-rating-comment"
+            label="Comment"
+            hint="Optional. Saved with today's date."
+          >
+            <textarea
+              id="recipe-rating-comment"
+              name="rating[comment]"
+              rows="3"
+              placeholder="What did you think?"
+              class="textarea textarea-bordered w-full"
+            >{@rating_comment}</textarea>
+          </.field>
+          <p :for={message <- @rating_errors} class="text-sm text-error">{message}</p>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Saving…">
+              {if @my_rating, do: "Update rating", else: "Save rating"}
+            </button>
+          </div>
+        </form>
+
+        <div class="border-t border-base-200 pt-4">
+          <h3 class="font-display text-lg font-semibold">All comments</h3>
+          <p :if={@ratings == []} class="mt-1 text-sm muted">No ratings or comments yet.</p>
+          <ul :if={@ratings != []} class="mt-2 divide-y divide-base-200">
+            <li :for={rating <- @ratings} class="py-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-medium">{user_name(rating.user_id, @users_by_id)}</span>
+                <span class="text-xs muted">{format_date(rating.rating_date)}</span>
+              </div>
+              <div class="mt-1 flex items-center gap-2">
+                <.rating_stars rating={rating.rating} />
+                <span class="text-xs muted">{format_rating(rating.rating)}</span>
+              </div>
+              <p :if={rating.comment} class="mt-1 whitespace-pre-line text-sm">
+                {rating.comment}
+              </p>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </.drawer>
+    """
+  end
+
+  attr :rating, :any, default: nil
+
+  defp rating_stars(assigns) do
+    ~H"""
+    <span class="inline-flex items-center gap-0.5" aria-hidden="true">
+      <span :for={index <- 1..5} class="relative inline-grid size-4 place-items-center">
+        <.icon name="hero-star" class="size-4 text-base-content/25" />
+        <span
+          class="absolute inset-0 overflow-hidden"
+          style={"width: #{star_fill(@rating, index)}%"}
+        >
+          <.icon name="hero-star-solid" class="size-4 text-warning" />
+        </span>
+      </span>
+    </span>
+    """
+  end
+
+  attr :rating, :any, default: nil
+
+  defp rating_picker(assigns) do
+    ~H"""
+    <div class="inline-flex items-center gap-0.5" role="group" aria-label="Choose star rating">
+      <div :for={index <- 1..5} class="relative inline-flex">
+        <span class="pointer-events-none relative inline-grid size-8 place-items-center">
+          <.icon name="hero-star" class="size-7 text-base-content/25" />
+          <span
+            class="absolute inset-0 overflow-hidden"
+            style={"width: #{star_fill(@rating, index)}%"}
+          >
+            <.icon name="hero-star-solid" class="size-7 text-warning" />
+          </span>
+        </span>
+        <button
+          type="button"
+          class="absolute inset-y-0 left-0 w-1/2 cursor-pointer"
+          phx-click="set_rating"
+          phx-value-rating={index - 0.5}
+          aria-label={"Rate #{format_rating(index - 0.5)} of 5 stars"}
+          title={"Rate #{format_rating(index - 0.5)} of 5 stars"}
+        ></button>
+        <button
+          type="button"
+          class="absolute inset-y-0 right-0 w-1/2 cursor-pointer"
+          phx-click="set_rating"
+          phx-value-rating={index}
+          aria-label={"Rate #{format_rating(index)} of 5 stars"}
+          title={"Rate #{format_rating(index)} of 5 stars"}
+        ></button>
+      </div>
+    </div>
     """
   end
 
@@ -591,6 +832,7 @@ defmodule MiseWeb.RecipeLive do
   attr :form, :map, required: true
   attr :errors, :list, required: true
   attr :sections, :list, required: true
+  attr :uploads, :map, required: true
   attr :plan_add_open, :boolean, required: true
   attr :plan_form, :map, required: true
   attr :plan_errors, :list, required: true
@@ -623,6 +865,7 @@ defmodule MiseWeb.RecipeLive do
           form={@form}
           errors={@errors}
           sections={@sections}
+          uploads={@uploads}
           tags_touched={true}
         />
       </.section_card>
@@ -708,6 +951,7 @@ defmodule MiseWeb.RecipeLive do
   attr :form, :map, required: true
   attr :errors, :list, required: true
   attr :sections, :list, required: true
+  attr :uploads, :map, required: true
   attr :tags_touched, :boolean, required: true
   attr :title, :string, required: true
 
@@ -731,6 +975,7 @@ defmodule MiseWeb.RecipeLive do
           form={@form}
           errors={@errors}
           sections={@sections}
+          uploads={@uploads}
           tags_touched={@tags_touched}
         />
       </.section_card>
@@ -742,6 +987,7 @@ defmodule MiseWeb.RecipeLive do
   attr :form, :map, required: true
   attr :errors, :list, required: true
   attr :sections, :list, required: true
+  attr :uploads, :map, required: true
   attr :tags_touched, :boolean, required: true
 
   defp recipe_form_body(assigns) do
@@ -757,7 +1003,7 @@ defmodule MiseWeb.RecipeLive do
       </p>
 
       <fieldset class="space-y-3">
-        <legend class="eyebrow mb-2">Basics</legend>
+        <legend class="eyebrow mb-2">Overview</legend>
         <.field for="recipe-title" label="Title">
           <input
             id="recipe-title"
@@ -770,6 +1016,69 @@ defmodule MiseWeb.RecipeLive do
           />
         </.field>
 
+        <.field
+          for="recipe-notes"
+          label="Short description"
+          hint="Shown under the photo on the recipe page."
+        >
+          <textarea
+            id="recipe-notes"
+            name="recipe[notes]"
+            rows="3"
+            class="textarea textarea-bordered w-full"
+          >{field(@form, :notes)}</textarea>
+        </.field>
+
+        <div>
+          <label for="recipe-image" class="block text-[0.8125rem] font-medium">Image URL</label>
+          <div class="mt-1.5 flex flex-wrap items-start gap-2">
+            <input
+              id="recipe-image"
+              type="url"
+              name="recipe[image_url]"
+              value={field(@form, :image_url)}
+              placeholder="https://example.com/photo.jpg"
+              class="input input-bordered min-w-0 flex-1"
+            />
+            <label class="btn btn-outline btn-sm cursor-pointer">
+              <.icon name="hero-arrow-up-tray" class="size-4" />
+              <span>Upload image</span>
+              <.live_file_input upload={@uploads.image} class="sr-only" />
+            </label>
+          </div>
+          <p class="mt-1 text-xs muted">
+            Paste an image URL or upload a JPEG, PNG, or WebP image from this device.
+          </p>
+          <p :for={error <- upload_errors(@uploads.image)} class="mt-1 text-sm text-error">
+            {upload_error_message(error)}
+          </p>
+          <ul :if={@uploads.image.entries != []} class="mt-2 space-y-2">
+            <li
+              :for={entry <- @uploads.image.entries}
+              class="flex items-center gap-3 rounded-field border border-base-200 bg-base-200/30 p-2 text-sm"
+            >
+              <.live_img_preview entry={entry} class="size-16 rounded-field object-cover" />
+              <div class="min-w-0 flex-1">
+                <p class="truncate font-medium">{entry.client_name}</p>
+                <p class="text-xs muted">{upload_progress(entry)}% uploaded</p>
+              </div>
+            </li>
+          </ul>
+          <p
+            :if={field(@form, :image_url) not in [nil, ""] and @uploads.image.entries == []}
+            class="mt-2"
+          >
+            <img
+              src={field(@form, :image_url)}
+              alt=""
+              class="h-28 max-w-full rounded-field object-cover"
+            />
+          </p>
+        </div>
+      </fieldset>
+
+      <fieldset class="space-y-3">
+        <legend class="eyebrow mb-2">Details</legend>
         <div class="grid gap-3 sm:grid-cols-2">
           <.field for="recipe-role" label="Culinary role">
             <select id="recipe-role" name="recipe[role]" class="select select-bordered w-full">
@@ -960,181 +1269,199 @@ defmodule MiseWeb.RecipeLive do
               <div
                 :if={section.ingredients != []}
                 id={"recipe-section-#{index}-ingredients"}
-                class="overflow-x-auto"
+                class="space-y-2"
                 phx-hook="IngredientReorder"
                 data-reorder-scope
                 data-reorder-event="reorder_section_ingredient"
                 data-reorder-section={index}
+                data-reorder-items="[data-ingredient-row]"
+                data-reorder-index="data-ingredient-index"
               >
-                <table class="table table-sm">
-                  <thead>
-                    <tr>
-                      <th scope="col">Reorder</th>
-                      <th scope="col">Quantity</th>
-                      <th scope="col">Measure</th>
-                      <th scope="col">Ingredient</th>
-                      <th scope="col">Notes</th>
-                      <th scope="col">Match</th>
-                      <th scope="col"><span class="sr-only">Remove</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr
-                      :for={{row, row_index} <- Enum.with_index(section.ingredients)}
-                      class={match_row_class(row)}
-                      data-ingredient-row
-                      data-ingredient-index={row_index}
+                <div
+                  :for={{row, row_index} <- Enum.with_index(section.ingredients)}
+                  class={[
+                    "rounded-field border border-base-200 bg-base-100 p-2",
+                    match_row_class(row)
+                  ]}
+                  data-ingredient-row
+                  data-ingredient-index={row_index}
+                  draggable="true"
+                >
+                  <div class="flex flex-wrap items-start gap-2">
+                    <span
+                      class="btn btn-ghost btn-xs mt-5 cursor-grab active:cursor-grabbing"
                       draggable="true"
+                      data-drag-handle
+                      role="button"
+                      tabindex="0"
+                      aria-label={
+                        "Drag section #{index + 1} ingredient #{row_index + 1} to reorder"
+                      }
+                      title="Drag to reorder"
                     >
-                      <td class="w-10 align-top">
-                        <span
-                          class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
-                          draggable="true"
-                          data-drag-handle
-                          role="button"
-                          tabindex="0"
-                          aria-label={
-                            "Drag section #{index + 1} ingredient #{row_index + 1} to reorder"
-                          }
-                          title="Drag to reorder"
+                      <.icon name="hero-bars-3" class="size-3.5" />
+                    </span>
+
+                    <.field
+                      for={"recipe-section-#{index}-ingredient-#{row_index}-quantity"}
+                      label="Qty"
+                      class="w-16"
+                    >
+                      <input
+                        id={"recipe-section-#{index}-ingredient-#{row_index}-quantity"}
+                        type="text"
+                        name={"recipe[sections][#{index}][ingredients][#{row_index}][quantity]"}
+                        value={decimal(row.quantity)}
+                        placeholder="—"
+                        class="input input-bordered input-xs w-full"
+                      />
+                    </.field>
+
+                    <.field
+                      for={"recipe-section-#{index}-ingredient-#{row_index}-measure"}
+                      label="Measure"
+                      class="w-24"
+                    >
+                      <input
+                        id={"recipe-section-#{index}-ingredient-#{row_index}-measure"}
+                        type="text"
+                        name={"recipe[sections][#{index}][ingredients][#{row_index}][unit]"}
+                        value={row.unit}
+                        placeholder="each"
+                        class="input input-bordered input-xs w-full"
+                      />
+                    </.field>
+
+                    <.field
+                      for={"recipe-section-#{index}-ingredient-#{row_index}-name"}
+                      label="Ingredient"
+                      class="min-w-32 flex-1"
+                    >
+                      <input
+                        id={"recipe-section-#{index}-ingredient-#{row_index}-name"}
+                        type="text"
+                        name={"recipe[sections][#{index}][ingredients][#{row_index}][name]"}
+                        value={row.name}
+                        class="input input-bordered input-xs w-full"
+                      />
+                    </.field>
+
+                    <.field
+                      for={"recipe-section-#{index}-ingredient-#{row_index}-notes"}
+                      label="Notes"
+                      class="min-w-24 flex-1"
+                    >
+                      <input
+                        id={"recipe-section-#{index}-ingredient-#{row_index}-notes"}
+                        type="text"
+                        name={"recipe[sections][#{index}][ingredients][#{row_index}][notes]"}
+                        value={row.notes}
+                        placeholder="—"
+                        class="input input-bordered input-xs w-full"
+                      />
+                    </.field>
+
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs mt-5 text-error"
+                      phx-click="remove_ingredient"
+                      phx-value-section={index}
+                      phx-value-index={row_index}
+                      aria-label={"Remove section #{index + 1} ingredient #{row_index + 1}"}
+                      title="Remove ingredient"
+                    >
+                      <.icon name="hero-trash" class="size-3.5" />
+                    </button>
+                  </div>
+
+                  <div class="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                    <.field
+                      for={"recipe-section-#{index}-ingredient-#{row_index}-match"}
+                      label="Match"
+                    >
+                      <select
+                        id={"recipe-section-#{index}-ingredient-#{row_index}-match"}
+                        name={"recipe[sections][#{index}][ingredients][#{row_index}][match_id]"}
+                        class="select select-bordered select-xs w-full"
+                      >
+                        <option value="new" selected={is_nil(match_id(row))}>
+                          Create new ingredient
+                        </option>
+                        <option
+                          :for={candidate <- match_candidates(row)}
+                          value={candidate.ingredient_id}
+                          selected={match_id(row) == candidate.ingredient_id}
                         >
-                          <.icon name="hero-bars-3" class="size-3.5" />
-                        </span>
-                      </td>
-                      <td class="min-w-20">
-                        <input
-                          type="text"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][quantity]"}
-                          value={decimal(row.quantity)}
-                          placeholder="—"
-                          class="input input-bordered input-xs w-full"
-                          aria-label={"Section #{index + 1} ingredient #{row_index + 1} quantity"}
-                        />
-                      </td>
-                      <td class="min-w-20">
-                        <input
-                          type="text"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][unit]"}
-                          value={row.unit}
-                          placeholder="each"
-                          class="input input-bordered input-xs w-full"
-                          aria-label={"Section #{index + 1} ingredient #{row_index + 1} measure"}
-                        />
-                      </td>
-                      <td class="min-w-36">
-                        <input
-                          type="text"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][name]"}
-                          value={row.name}
-                          class="input input-bordered input-xs w-full"
-                          aria-label={"Section #{index + 1} ingredient #{row_index + 1} name"}
-                        />
-                      </td>
-                      <td class="min-w-32">
-                        <input
-                          type="text"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][notes]"}
-                          value={row.notes}
-                          placeholder="—"
-                          class="input input-bordered input-xs w-full"
-                          aria-label={"Section #{index + 1} ingredient #{row_index + 1} notes"}
-                        />
-                      </td>
-                      <td class="min-w-48">
-                        <select
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][match_id]"}
-                          class="select select-bordered select-xs w-full"
-                          aria-label={"Section #{index + 1} ingredient #{row_index + 1} match"}
-                        >
-                          <option value="new" selected={is_nil(match_id(row))}>
-                            Create new ingredient
-                          </option>
-                          <option
-                            :for={candidate <- match_candidates(row)}
-                            value={candidate.ingredient_id}
-                            selected={match_id(row) == candidate.ingredient_id}
-                          >
-                            {candidate.name} · {percent(candidate.score)}
-                          </option>
-                        </select>
-                        <p class={["mt-1 text-xs", match_hint_class(row)]}>{match_hint(row)}</p>
-                      </td>
-                      <td class="align-top">
-                        <button
-                          type="button"
-                          class="btn btn-ghost btn-xs text-error"
-                          phx-click="remove_ingredient"
-                          phx-value-section={index}
-                          phx-value-index={row_index}
-                          aria-label={"Remove section #{index + 1} ingredient #{row_index + 1}"}
-                          title="Remove ingredient"
-                        >
-                          <.icon name="hero-trash" class="size-3.5" />
-                        </button>
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][raw]"}
-                          value={row.raw}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][original_name]"}
-                          value={row.original_name}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][original_quantity]"}
-                          value={decimal(row.original_quantity)}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][original_unit]"}
-                          value={row.original_unit}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][original_notes]"}
-                          value={row.original_notes}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][amount_dimension]"}
-                          value={row.amount_dimension}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][measurement_kind]"}
-                          value={row.measurement_kind}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][measurement_components]"}
-                          value={Jason.encode!(row.measurement_components || [])}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][grams]"}
-                          value={decimal(row.grams)}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][conversion_source]"}
-                          value={row.conversion_source}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][match_confidence]"}
-                          value={match_confidence(row)}
-                        />
-                        <input
-                          type="hidden"
-                          name={"recipe[sections][#{index}][ingredients][#{row_index}][match_reason]"}
-                          value={match_reason(row)}
-                        />
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+                          {candidate.name} · {percent(candidate.score)}
+                        </option>
+                      </select>
+                    </.field>
+                    <p class={["self-end pb-1 text-xs", match_hint_class(row)]}>
+                      {match_hint(row)}
+                    </p>
+                  </div>
+
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][raw]"}
+                    value={row.raw}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][original_name]"}
+                    value={row.original_name}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][original_quantity]"}
+                    value={decimal(row.original_quantity)}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][original_unit]"}
+                    value={row.original_unit}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][original_notes]"}
+                    value={row.original_notes}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][amount_dimension]"}
+                    value={row.amount_dimension}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][measurement_kind]"}
+                    value={row.measurement_kind}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][measurement_components]"}
+                    value={Jason.encode!(row.measurement_components || [])}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][grams]"}
+                    value={decimal(row.grams)}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][conversion_source]"}
+                    value={row.conversion_source}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][match_confidence]"}
+                    value={match_confidence(row)}
+                  />
+                  <input
+                    type="hidden"
+                    name={"recipe[sections][#{index}][ingredients][#{row_index}][match_reason]"}
+                    value={match_reason(row)}
+                  />
+                </div>
               </div>
               <p :if={section.ingredients == []} class="text-xs muted">
                 No ingredients in this section yet.
@@ -1207,32 +1534,7 @@ defmodule MiseWeb.RecipeLive do
       </fieldset>
 
       <fieldset class="space-y-3 border-t border-base-200 pt-5">
-        <legend class="eyebrow mb-2">Description</legend>
-        <.field
-          for="recipe-notes"
-          label="Short description"
-          hint="Shown under the photo on the recipe page."
-        >
-          <textarea
-            id="recipe-notes"
-            name="recipe[notes]"
-            rows="3"
-            class="textarea textarea-bordered w-full"
-          >{field(@form, :notes)}</textarea>
-        </.field>
-      </fieldset>
-
-      <fieldset class="space-y-3 border-t border-base-200 pt-5">
         <legend class="eyebrow mb-2">Publishing</legend>
-        <.field for="recipe-image" label="Image URL">
-          <input
-            id="recipe-image"
-            type="url"
-            name="recipe[image_url]"
-            value={field(@form, :image_url)}
-            class="input input-bordered w-full"
-          />
-        </.field>
         <.checkbox_field
           id="recipe-public"
           name="recipe[public]"
@@ -1256,6 +1558,17 @@ defmodule MiseWeb.RecipeLive do
   # ---------------------------------------------------------------------------
 
   defp save(socket, user, params) do
+    uploaded_urls =
+      consume_uploaded_entries(socket, :image, fn %{path: path}, entry ->
+        {:ok, store_uploaded_image(path, entry)}
+      end)
+
+    params =
+      case uploaded_urls do
+        [url | _] -> Map.put(params, "image_url", url)
+        [] -> params
+      end
+
     sections = sections_from_params(params["sections"], socket.assigns.edit_sections)
     socket = assign(socket, :edit_sections, sections)
     raw_override? = raw_fields_changed?(params, socket.assigns.raw_baseline)
@@ -1384,6 +1697,41 @@ defmodule MiseWeb.RecipeLive do
   end
 
   defp parse_iso_date(_value), do: nil
+
+  defp store_uploaded_image(path, entry) do
+    directory = Path.join([:code.priv_dir(:mise), "static", "uploads", "recipes"])
+    File.mkdir_p!(directory)
+
+    extension = uploaded_image_extension(entry)
+    filename = "#{Ecto.UUID.generate()}#{extension}"
+    destination = Path.join(directory, filename)
+    File.cp!(path, destination)
+
+    "/uploads/recipes/#{filename}"
+  end
+
+  defp uploaded_image_extension(%{client_name: name, client_type: type}) do
+    extension = name |> to_string() |> Path.extname() |> String.downcase()
+
+    if extension in ~w(.jpg .jpeg .png .webp) do
+      extension
+    else
+      case type do
+        "image/jpeg" -> ".jpg"
+        "image/png" -> ".png"
+        "image/webp" -> ".webp"
+        _other -> ".jpg"
+      end
+    end
+  end
+
+  defp upload_progress(%{progress: progress}) when is_integer(progress), do: progress
+  defp upload_progress(_entry), do: 0
+
+  defp upload_error_message(:too_large), do: "That image is too large (maximum 8 MB)."
+  defp upload_error_message(:not_accepted), do: "Choose a JPEG, PNG, or WebP image."
+  defp upload_error_message(:too_many_files), do: "Choose one image at a time."
+  defp upload_error_message(_error), do: "That image could not be uploaded."
 
   defp recipe_attrs(params, raw_baseline, sections) do
     base = %{
@@ -2283,6 +2631,150 @@ defmodule MiseWeb.RecipeLive do
     case Integer.parse(to_string(value)) do
       {number, ""} -> number
       _ -> nil
+    end
+  end
+
+  defp load_rating_state(socket, recipe) do
+    user = socket.assigns.current_user
+    ratings = Recipes.list_ratings(recipe.id)
+    users_by_id = Map.new(Accounts.list_users(), &{&1.id, &1})
+    my_rating = Enum.find(ratings, &(&1.user_id == user.id))
+    last_cooked_on = max_date(recipe.last_cooked_on, WeekPlans.last_cooked_on(recipe.id))
+
+    socket
+    |> assign(:ratings, ratings)
+    |> assign(:users_by_id, users_by_id)
+    |> assign(:rating_summary, Recipes.rating_summary(recipe.id))
+    |> assign(:my_rating, my_rating)
+    |> assign(:selected_rating, my_rating && rating_number(my_rating.rating))
+    |> assign(:rating_comment, (my_rating && my_rating.comment) || "")
+    |> assign(:rating_errors, [])
+    |> assign(:last_cooked_on, last_cooked_on)
+  end
+
+  defp save_rating(socket, user, params) do
+    case socket.assigns.recipe do
+      %Recipe{} = recipe ->
+        case Recipes.rate_recipe(recipe, user, Map.take(params, ["rating", "comment"])) do
+          {:ok, _rating} ->
+            {:noreply, socket |> load_rating_state(recipe) |> put_flash(:info, "Rating saved.")}
+
+          {:error, %Ecto.Changeset{} = changeset} ->
+            {:noreply,
+             socket
+             |> assign(:selected_rating, parse_rating_number(params["rating"]))
+             |> assign(:rating_comment, params["comment"] || "")
+             |> assign(:rating_errors, error_messages(changeset))}
+        end
+
+      _other ->
+        {:noreply, put_flash(socket, :error, "That recipe no longer exists.")}
+    end
+  end
+
+  defp mark_cooked(socket, user) do
+    case socket.assigns.recipe do
+      %Recipe{} = recipe ->
+        case Recipes.mark_cooked(recipe, user) do
+          {:ok, updated} ->
+            last_cooked_on =
+              max_date(updated.last_cooked_on, WeekPlans.last_cooked_on(updated.id))
+
+            {:noreply,
+             socket
+             |> assign(:recipe, updated)
+             |> assign(:last_cooked_on, last_cooked_on)
+             |> put_flash(:info, "Marked cooked today.")}
+
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "Could not save that cooked date.")}
+        end
+
+      _other ->
+        {:noreply, put_flash(socket, :error, "That recipe no longer exists.")}
+    end
+  end
+
+  defp parse_rating_value(value) do
+    case parse_rating_number(value) do
+      nil -> :error
+      rating -> {:ok, rating}
+    end
+  end
+
+  defp parse_rating_number(value) when is_binary(value) do
+    case Float.parse(String.trim(value)) do
+      {number, ""} -> normalize_rating_number(number)
+      _error -> nil
+    end
+  end
+
+  defp parse_rating_number(value) when is_number(value), do: normalize_rating_number(value * 1.0)
+  defp parse_rating_number(_value), do: nil
+
+  defp normalize_rating_number(number) when number >= 0.5 and number <= 5 do
+    doubled = number * 2
+
+    if abs(doubled - Float.round(doubled)) < 0.0001 do
+      Float.round(number, 1)
+    end
+  end
+
+  defp normalize_rating_number(_number), do: nil
+
+  defp rating_number(nil), do: nil
+  defp rating_number(%Decimal{} = value), do: Decimal.to_float(value)
+  defp rating_number(value) when is_number(value), do: value * 1.0
+  defp rating_number(value), do: parse_rating_number(value)
+
+  defp star_fill(rating, index) do
+    case rating_number(rating) do
+      nil ->
+        0
+
+      value ->
+        value
+        |> Kernel.-(index - 1)
+        |> max(0.0)
+        |> min(1.0)
+        |> Kernel.*(100)
+        |> round()
+    end
+  end
+
+  defp format_rating(nil), do: "Not rated"
+
+  defp format_rating(rating) do
+    case rating_number(rating) do
+      nil ->
+        "Not rated"
+
+      value ->
+        if value == trunc(value) do
+          Integer.to_string(trunc(value))
+        else
+          :erlang.float_to_binary(value, decimals: 1)
+        end
+    end
+  end
+
+  defp rating_count_text(0), do: "No ratings"
+  defp rating_count_text(1), do: "1 rating"
+  defp rating_count_text(count), do: "#{count} ratings"
+
+  defp format_date(nil), do: nil
+  defp format_date(%Date{} = date), do: Calendar.strftime(date, "%d %b %Y")
+
+  defp max_date(nil, right), do: right
+  defp max_date(left, nil), do: left
+
+  defp max_date(%Date{} = left, %Date{} = right),
+    do: if(Date.compare(left, right) == :lt, do: right, else: left)
+
+  defp user_name(user_id, users_by_id) do
+    case Map.get(users_by_id, user_id) do
+      %{display_name: name} when is_binary(name) -> name
+      _other -> "Household member"
     end
   end
 

@@ -86,6 +86,30 @@ defmodule Mise.LlmTest do
       refute request.system =~ "lose fat"
     end
 
+    test "includes filtered rating comments as taste context" do
+      user = user_fixture(%{show_nutrition: false})
+      {:ok, recipe} = Mise.Recipes.create_recipe(%{title: "Lemon chicken"}, user)
+
+      {:ok, _rating} =
+        Mise.Recipes.rate_recipe(recipe, user, %{
+          "rating" => "5",
+          "comment" => "Lovely lemon crust. 500 calories per serving."
+        })
+
+      notes = Mise.Recipes.taste_notes_for_user(user.id, show_nutrition: false)
+
+      assert {:ok, request} =
+               Llm.build_request("qa.general", %{
+                 show_nutrition: false,
+                 input: "What did I think of lemon chicken?",
+                 taste_notes: notes
+               })
+
+      assert request.system =~ "Lovely lemon crust"
+      assert request.system =~ "Lemon chicken"
+      refute request.system =~ "500 calories"
+    end
+
     test "filters nutrition commentary out of a partner-facing answer" do
       configure(%{
         "qa.general" => %{

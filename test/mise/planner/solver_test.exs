@@ -256,6 +256,93 @@ defmodule Mise.Planner.SolverTest do
 
       assert length(Enum.uniq(selected_recipe_ids(selection))) == 2
     end
+
+    test "lets a praised high-rated recipe repeat slightly sooner", %{
+      user: user,
+      profile: profile,
+      plan: plan
+    } do
+      grain_a =
+        ingredient_fixture(%{
+          canonical_name: "rating grain a",
+          is_perishable: false,
+          waste_tracked: false,
+          default_unit: "kg",
+          default_grams_per_unit: 1000
+        })
+
+      grain_b =
+        ingredient_fixture(%{
+          canonical_name: "rating grain b",
+          is_perishable: false,
+          waste_tracked: false,
+          default_unit: "kg",
+          default_grams_per_unit: 1000
+        })
+
+      favorite =
+        recipe_fixture(user, %{title: "Loved dinner", servings: 1}, [
+          "100 g #{grain_a.canonical_name}"
+        ])
+
+      other =
+        recipe_fixture(user, %{title: "Other dinner", servings: 1}, [
+          "100 g #{grain_b.canonical_name}"
+        ])
+
+      assert {:ok, _} =
+               Mise.Planning.upsert_variety_tunables(profile, :dinner, %{
+                 non_repeat_window_days: 7
+               })
+
+      slots = [
+        slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner}),
+        slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 6), slot_type: :dinner})
+      ]
+
+      candidates = [candidate_fixture(favorite), candidate_fixture(other)]
+
+      selection =
+        Solver.solve(slots, candidates,
+          preferred_limit: 2,
+          rating_summaries: %{
+            favorite.id => %{count: 1, average: 5.0, praise_count: 1}
+          }
+        )
+
+      assert selected_recipe_ids(selection) == [favorite.id, favorite.id]
+    end
+
+    test "tightens the repeat window for a low-rated recipe", %{
+      user: user,
+      profile: profile,
+      plan: plan
+    } do
+      disliked = recipe_fixture(user, %{title: "Meh dinner", servings: 1}, ["100 g rice"])
+      other = recipe_fixture(user, %{title: "Other dinner", servings: 1}, ["100 g rice"])
+
+      assert {:ok, _} =
+               Mise.Planning.upsert_variety_tunables(profile, :dinner, %{
+                 non_repeat_window_days: 6
+               })
+
+      slots = [
+        slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner}),
+        slot_fixture(plan, user, %{date: Date.add(plan.week_start_date, 6), slot_type: :dinner})
+      ]
+
+      candidates = [candidate_fixture(disliked), candidate_fixture(other)]
+
+      selection =
+        Solver.solve(slots, candidates,
+          preferred_limit: 2,
+          rating_summaries: %{
+            disliked.id => %{count: 1, average: 2.0, praise_count: 0}
+          }
+        )
+
+      assert length(Enum.uniq(selected_recipe_ids(selection))) == 2
+    end
   end
 
   test "respects an existing cook assignment", %{user: eater, plan: plan} do

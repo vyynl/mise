@@ -14,6 +14,7 @@ defmodule Mise.WeekPlans.InternalApi do
 
   def slots(week_plan), do: WeekPlans.list_slots(week_plan)
   def get_slot(id), do: WeekPlans.get_slot(id)
+  def last_cooked_on(recipe_id), do: WeekPlans.last_cooked_on(recipe_id)
 
   @doc "Batch-prep producers for a plan."
   def prep_sessions(week_plan), do: WeekPlans.list_prep_sessions(week_plan)

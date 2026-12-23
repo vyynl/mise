@@ -341,6 +341,81 @@ defmodule MiseWeb.RecipesLiveTest do
     assert "Finish" in groups
   end
 
+  test "rates a recipe with a comment and marks it cooked", %{conn: conn} do
+    user = user_fixture()
+    {:ok, recipe} = Recipes.create_recipe(%{title: "Rateable Soup"}, user)
+    conn = log_in(conn, user)
+    {:ok, view, html} = live(conn, ~p"/recipes/#{recipe.id}")
+
+    assert html =~ "Rating"
+    assert html =~ "Not cooked yet"
+    assert has_element?(view, ~s(button[aria-label="Open ratings and comments"]))
+    assert has_element?(view, "#recipe-ratings")
+
+    view
+    |> element(~s(#recipe-ratings button[phx-click="set_rating"][phx-value-rating="4.5"]))
+    |> render_click()
+
+    html =
+      view
+      |> form("#recipe-rating-form", %{
+        "rating[rating]" => "4.5",
+        "rating[comment]" => "Crisp and cozy."
+      })
+      |> render_submit()
+
+    assert html =~ "Rating saved."
+    assert html =~ "Crisp and cozy."
+    assert html =~ "4.5"
+
+    rating = Recipes.get_recipe_rating(recipe.id, user.id)
+    assert rating.rating_date == Date.utc_today()
+    assert Decimal.equal?(rating.rating, Decimal.new("4.5"))
+    assert rating.comment == "Crisp and cozy."
+
+    html = render_click(view, "mark_cooked")
+    assert html =~ "Marked cooked today."
+    assert Recipes.get_recipe(recipe.id).last_cooked_on == Date.utc_today()
+  end
+
+  test "creates a recipe with an uploaded image", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+    {:ok, view, _html} = live(conn, ~p"/recipes/new")
+
+    assert has_element?(view, "#recipe-form input[name='recipe[image_url]']")
+    assert has_element?(view, "#recipe-form input[type=file]")
+
+    photo =
+      file_input(view, "#recipe-form", :image, [
+        %{name: "dish.png", content: <<0x89, 0x50, 0x4E, 0x47>>, type: "image/png"}
+      ])
+
+    render_upload(photo, "dish.png")
+
+    assert {:error, {:live_redirect, %{to: "/recipes/" <> _}}} =
+             view
+             |> form("#recipe-form", %{
+               "recipe[title]" => "Uploaded Dish",
+               "recipe[role]" => "entree",
+               "recipe[servings]" => "2"
+             })
+             |> render_submit()
+
+    recipe = Recipes.list_recipes() |> Enum.find(&(&1.title == "Uploaded Dish"))
+    assert %Recipes.Recipe{} = recipe
+    assert recipe.image_url =~ ~r"^/uploads/recipes/[^/]+\.png$"
+
+    uploaded_path =
+      Path.join([
+        :code.priv_dir(:mise),
+        "static",
+        String.trim_leading(recipe.image_url, "/")
+      ])
+
+    assert File.exists?(uploaded_path)
+    on_exit(fn -> File.rm(uploaded_path) end)
+  end
+
   test "saves explicit meal tags and warns when none are selected", %{conn: conn} do
     user = user_fixture()
     conn = log_in(conn, user)

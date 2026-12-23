@@ -55,6 +55,7 @@ defmodule Mise.Recipes.Recipe do
     field :cooked_weight_per_serving_g, :decimal
     field :raw_weight_per_serving_g, :decimal
     field :public, :boolean, default: false
+    field :last_cooked_on, :date
     field :created_by, :integer
 
     belongs_to :creator, Mise.Accounts.User, foreign_key: :created_by, define_field: false
@@ -97,6 +98,7 @@ defmodule Mise.Recipes.Recipe do
       :cooked_weight_per_serving_g,
       :raw_weight_per_serving_g,
       :public,
+      :last_cooked_on,
       :created_by
     ])
     |> validate_required([:title, :role, :servings])

@@ -168,24 +168,58 @@ defmodule Mise.Router.Handlers do
   defp recipe_discover(%Action{payload: payload} = action, ctx) do
     case payload[:source] do
       "web" -> web_recipe_discover(payload, action, ctx)
-      _local -> local_recipe_discover(payload)
+      _local -> local_recipe_discover(payload, ctx)
     end
   end
 
-  defp local_recipe_discover(payload) do
+  defp local_recipe_discover(payload, ctx) do
     query = recipe_query(payload.query)
     recipes = discover_recipes(query)
 
     if recipes == [] do
       {:clarify, :no_recipe_matches}
     else
+      show_nutrition = Map.get(ctx, :show_nutrition, false)
+
+      summaries =
+        RecipesApi.rating_summaries(Enum.map(recipes, & &1.id), show_nutrition: show_nutrition)
+
+      recipes =
+        Enum.sort_by(recipes, fn recipe ->
+          rating = Map.get(summaries, recipe.id)
+          {rating_sort_key(rating), -recipe.id}
+        end)
+
       {:ok,
        %Result{
          kind: :recipe_matches,
-         data: %{query: query, recipes: Enum.map(recipes, &recipe_summary/1)}
+         data: %{
+           query: query,
+           recipes:
+             Enum.map(recipes, fn recipe ->
+               recipe_summary(recipe)
+               |> maybe_put_rating_summary(Map.get(summaries, recipe.id))
+             end)
+         }
        }}
     end
   end
+
+  defp rating_sort_key(%{count: count, average: average, praise_count: praise}) when count > 0,
+    do: -(average * 10.0 + praise * 2.5)
+
+  defp rating_sort_key(_summary), do: 0.0
+
+  defp maybe_put_rating_summary(summary, %{count: count, average: average} = rating)
+       when count > 0 do
+    Map.merge(summary, %{
+      rating_average: average,
+      rating_count: count,
+      praise_count: rating.praise_count
+    })
+  end
+
+  defp maybe_put_rating_summary(summary, _rating), do: summary
 
   # Web discovery is a read-only suggestion. The model proposes URLs; the
   # handler validates them as public http(s) links and writes nothing. Fetching
@@ -1130,7 +1164,8 @@ defmodule Mise.Router.Handlers do
       show_nutrition: actor.show_nutrition,
       input: message,
       profile: profile,
-      trace_id: trace_id
+      trace_id: trace_id,
+      taste_notes: RecipesApi.taste_notes_for_user(actor.id, show_nutrition: actor.show_nutrition)
     }
 
     case Llm.propose("profile.prefs_draft", context) do

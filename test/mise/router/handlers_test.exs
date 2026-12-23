@@ -499,6 +499,24 @@ defmodule Mise.Router.HandlersTest do
 
       assert Repo.all(Recipe) == []
     end
+
+    test "local discovery prefers higher-rated recipes" do
+      user = user_fixture()
+      plain = recipe_fixture(user, %{title: "Chicken plain"}, ["200 g chicken"])
+      favorite = recipe_fixture(user, %{title: "Chicken favorite"}, ["200 g chicken"])
+
+      {:ok, _} =
+        Mise.Recipes.rate_recipe(favorite, user, %{
+          "rating" => "5",
+          "comment" => "Perfect weeknight dinner."
+        })
+
+      assert {:commit, %Action{result: %Result{kind: :recipe_matches, data: data}}} =
+               Router.handle("find me a chicken recipe", context(user))
+
+      assert Enum.map(data.recipes, & &1.id) == [favorite.id, plain.id]
+      assert %{rating_average: 5.0, rating_count: 1} = hd(data.recipes)
+    end
   end
 
   describe "recipe.adapt" do

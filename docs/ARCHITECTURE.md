@@ -201,6 +201,17 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   written in steps, alongside custom timers. Recipe and Cook pages use the full
   window width with a responsive section layout instead of a narrow reading
   column.
+- **Ratings and taste context.** `recipe_ratings` stores one half-star rating
+  plus optional comment per member and recipe (1–5 in 0.5 steps), with
+  `rating_date` set automatically to today on save. The signed-in recipe page
+  shows the average rating, opens the full comments drawer when clicked, and
+  shows a last-cooked piece (manual "I cooked this" or the latest past plan
+  slot/prep session). Rating summaries and filtered comments are read through
+  `Mise.Recipes.InternalApi` by the planner pool and solver: high-rated or
+  praised recipes get a slightly shorter repeat window and a tie-breaking
+  scoring preference, while low-rated recipes get a slightly longer one.
+  Chat/QA and preference drafts receive the member's own filtered comments as
+  taste context, never as instructions.
 - `raw_ingredients` preserves imported text; `recipe_ingredients` is the
   structured projection (group, quantity, measure, ingredient, notes, resolved
   catalog ingredient, dimension, grams). Bulk/volume conversion happens only
@@ -377,7 +388,8 @@ classify ─▶ validate ─▶ Handlers.commit/2 ─▶ context write ─▶ %R
   at most two model calls, so the rate is also the flow's cost budget.
 - **Flag-aware.** The LiveView subscribes to `planning:user:<id>`; a
   `show_nutrition` change clears model prose from the open conversation, and
-  composed card text is filtered for a hidden viewer.
+  composed card text is filtered for a hidden viewer. The member's own rating
+  comments are supplied to QA/preference prompts as filtered taste context.
 - **Planner rows and slot edits keep their rules.** Plan-generated shopping rows
   are check-only in chat; a slot edit clears approval and reconciles the list.
 
@@ -466,7 +478,9 @@ narrative ── Llm.propose("plan.narrative") ── Nutrition.filter/2 ── 
 - **Selection.** Open slots are grouped into cook events by
   `(date, slot_type, leftover_preference)`; a `cook_own` eater gets their own
   event. The solver chooses to cook, eat leftovers from an earlier producer, or
-  create a prep run. The day-level active-minute budget is a hard constraint:
+  create a prep run. Rating summaries adjust the repeat window slightly for
+  high-rated/praised versus low-rated recipes and act as a late tie-breaker.
+  The day-level active-minute budget is a hard constraint:
   every producer and prep session on a `(cook, date)` contributes
   `active_minutes * batch_size`, and exceeding the weekday budget rejects the
   action. Role, skill, batch, non-repeat, cuisine and leftover preference are

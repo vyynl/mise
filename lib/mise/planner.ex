@@ -296,7 +296,8 @@ defmodule Mise.Planner do
       :leftover_preference,
       :prep_sessions,
       :max_minutes,
-      :non_repeat_days
+      :non_repeat_days,
+      :rating_summaries
     ]
     |> Enum.reduce([], fn key, acc ->
       case Keyword.fetch(opts, key) do

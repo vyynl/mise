@@ -347,6 +347,41 @@ defmodule Mise.WeekPlans do
     |> Repo.all()
   end
 
+  @doc """
+  Most recent past or today plan date that included `recipe_id`.
+
+  Used as a read-only fallback for the recipe page's last-cooked piece before
+  someone explicitly marks the recipe cooked.
+  """
+  def last_cooked_on(recipe_id) when is_integer(recipe_id) do
+    today = Date.utc_today()
+
+    slot_date =
+      Repo.one(
+        from s in Slot,
+          where:
+            s.recipe_id == ^recipe_id and s.date <= ^today and
+              s.source in [:planned, :leftover],
+          select: max(s.date)
+      )
+
+    prep_date =
+      Repo.one(
+        from p in PrepSession,
+          where: p.recipe_id == ^recipe_id and p.date <= ^today,
+          select: max(p.date)
+      )
+
+    [slot_date, prep_date]
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      dates -> Enum.max_by(dates, &Date.to_iso8601/1)
+    end
+  end
+
+  def last_cooked_on(_recipe_id), do: nil
+
   def update_slot(%Slot{} = slot, attrs) do
     week_plan = Repo.get!(WeekPlan, slot.week_plan_id)
     changeset = Slot.changeset(slot, attrs, week_plan.week_start_date)
