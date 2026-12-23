@@ -576,6 +576,13 @@ function setOutboxBanner() {
   const banner = document.getElementById("outbox-banner");
   if (!banner) return;
 
+  const heading = document.getElementById("outbox-heading");
+  if (heading) {
+    heading.textContent = navigator.onLine
+      ? "Sync status"
+      : "Offline. Changes are queued.";
+  }
+
   const list = document.getElementById("outbox-pending");
   const status = document.getElementById("outbox-status");
   const visible =

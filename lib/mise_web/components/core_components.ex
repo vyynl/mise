@@ -618,7 +618,7 @@ defmodule MiseWeb.CoreComponents do
         placeholder={@placeholder}
         required={@required}
         class={[
-          "md-source textarea w-full resize-y rounded-none border-0 bg-transparent focus:outline-none",
+          "md-source textarea resize-y rounded-none border-0 bg-transparent focus:outline-none",
           @class
         ]}
       >{@value}</textarea>

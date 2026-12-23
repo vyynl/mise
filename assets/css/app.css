@@ -401,8 +401,16 @@
     border-radius: var(--radius-field);
   }
 
+  .markdown-editor {
+    position: relative;
+  }
+
   .markdown-editor > [data-markdown-surface] {
     display: none;
+  }
+
+  .markdown-editor > textarea.md-source {
+    width: 100%;
   }
 
   .markdown-editor.is-ready > [data-markdown-surface] {
