@@ -255,16 +255,19 @@ defmodule MiseWeb.HomeLive do
             label="Protein"
             value={@nutrition.daily.total.protein_g}
             target={@nutrition.target.protein_g}
+            tone={:protein}
           />
           <.macro_row
             label="Carbs"
             value={@nutrition.daily.total.carbs_g}
             target={@nutrition.target.carbs_g}
+            tone={:carbs}
           />
           <.macro_row
             label="Fat"
             value={@nutrition.daily.total.fat_g}
             target={@nutrition.target.fat_g}
+            tone={:fat}
           />
         </div>
       </div>
@@ -308,17 +311,60 @@ defmodule MiseWeb.HomeLive do
   attr :value, :any, required: true
   attr :target, :any, required: true
   attr :unit, :string, default: "g"
+  attr :tone, :atom, required: true, values: [:protein, :carbs, :fat]
 
   defp macro_row(assigns) do
+    assigns = Map.put(assigns, :percent, macro_percent(assigns.value, assigns.target))
+
     ~H"""
-    <div class="flex items-baseline justify-between gap-2 text-sm">
+    <div class="grid grid-cols-[4rem_minmax(0,1fr)_7rem] items-center gap-3 text-sm">
       <span class="font-medium">{@label}</span>
-      <span class="muted tabular-nums">
+      <div
+        class="h-1.5 min-w-0 overflow-hidden rounded-full bg-base-200"
+        role="progressbar"
+        aria-label={"#{@label} toward daily target"}
+        aria-valuemin="0"
+        aria-valuemax={format_macro(@target)}
+        aria-valuenow={format_macro(@value)}
+        aria-valuetext={"#{format_macro(@value)} of #{format_macro(@target)} #{@unit}"}
+      >
+        <div
+          class={["h-full rounded-full transition-[width] duration-300", macro_bar_class(@tone)]}
+          style={"width: #{@percent}%"}
+        >
+        </div>
+      </div>
+      <span class="whitespace-nowrap text-right muted tabular-nums">
         {format_macro(@value)} {@unit} / {format_macro(@target)} {@unit}
       </span>
     </div>
     """
   end
+
+  defp macro_bar_class(:protein), do: "bg-primary"
+  defp macro_bar_class(:carbs), do: "bg-warning"
+  defp macro_bar_class(:fat), do: "bg-accent"
+
+  defp macro_percent(value, target) do
+    with {:ok, value} <- macro_decimal(value),
+         {:ok, target} <- macro_decimal(target),
+         :gt <- Decimal.compare(target, Decimal.new(0)),
+         :gt <- Decimal.compare(value, Decimal.new(0)) do
+      value
+      |> Decimal.div(target)
+      |> Decimal.mult(Decimal.new(100))
+      |> Decimal.round(0)
+      |> Decimal.to_integer()
+      |> min(100)
+    else
+      _other -> 0
+    end
+  end
+
+  defp macro_decimal(%Decimal{} = value), do: {:ok, value}
+  defp macro_decimal(value) when is_integer(value), do: {:ok, Decimal.new(value)}
+  defp macro_decimal(value) when is_float(value), do: {:ok, Decimal.from_float(value)}
+  defp macro_decimal(_value), do: :error
 
   # ---------------------------------------------------------------------------
   # Today

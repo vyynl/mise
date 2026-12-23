@@ -77,6 +77,7 @@ defmodule MiseWeb.HomeLiveTest do
     refute html =~ "Today’s target"
     refute html =~ "Nutrition targets"
     refute html =~ "kcal"
+    refute html =~ "progressbar"
   end
 
   test "shown nutrition with goals off shows a CTA, not numbers", %{conn: conn} do
@@ -94,14 +95,25 @@ defmodule MiseWeb.HomeLiveTest do
   test "shown nutrition with goals on renders target progress", %{conn: conn} do
     user = user_fixture(%{show_nutrition: true})
 
-    profile_fixture(user, %{
-      goals_opt_in: true,
-      goal: :maintain,
-      target_kcal: 2000,
-      target_protein_g: 120,
-      target_carbs_g: 220,
-      target_fat_g: 60
-    })
+    profile =
+      profile_fixture(user, %{
+        goals_opt_in: true,
+        goal: :maintain,
+        target_kcal: 2000,
+        target_protein_g: 120,
+        target_carbs_g: 220,
+        target_fat_g: 60
+      })
+
+    {:ok, _fallback} =
+      Planning.upsert_fallback_meal(profile, :breakfast, %{
+        name: "Shake",
+        kcal: 400,
+        protein_g: 30,
+        carbs_g: 20,
+        fat_g: 10,
+        enabled: true
+      })
 
     {:ok, view, _html} = live(log_in(conn, user), ~p"/")
     html = render_async(view)
@@ -114,6 +126,25 @@ defmodule MiseWeb.HomeLiveTest do
     assert html =~ "/ 220 g"
     assert html =~ "/ 60 g"
     assert html =~ "Update targets"
+
+    assert has_element?(
+             view,
+             "[role='progressbar'][aria-label='Protein toward daily target'][aria-valuenow='30'][aria-valuemax='120'] [style='width: 25%']"
+           )
+
+    assert has_element?(
+             view,
+             "[role='progressbar'][aria-label='Carbs toward daily target'][aria-valuenow='20'][aria-valuemax='220'] [style='width: 9%']"
+           )
+
+    assert has_element?(
+             view,
+             "[role='progressbar'][aria-label='Fat toward daily target'][aria-valuenow='10'][aria-valuemax='60'] [style='width: 17%']"
+           )
+
+    assert html =~ "bg-primary"
+    assert html =~ "bg-warning"
+    assert html =~ "bg-accent"
   end
 
   test "a nutrition opt-out broadcast clears the dashboard targets", %{conn: conn} do
