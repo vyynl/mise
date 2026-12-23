@@ -165,6 +165,31 @@ installLogoutCleanup()
 // Shared interaction polish (pointer-origin highlights, result swaps).
 installUiPolish()
 
+// Tapping a clickable row (shopping items, master list rows) activates its
+// explicit check control; nested buttons, selects, inputs and drag handles keep
+// their own behavior.
+document.addEventListener("click", (event) => {
+  const target = event.target
+  if (!(target instanceof Element)) return
+
+  const row = target.closest("[data-row-check]")
+  if (!row) return
+
+  if (
+    target.closest(
+      "[data-row-check-button], button, a, input, select, textarea, label, form, [data-drag-handle]"
+    )
+  ) {
+    return
+  }
+
+  const control = row.querySelector("[data-row-check-button]")
+  if (!control) return
+
+  event.preventDefault()
+  control.click()
+})
+
 // The More drawer and user menu are local UI: toggle/close them in the next
 // frame without a server round-trip.
 const moreDrawer = () => document.getElementById("more-drawer")

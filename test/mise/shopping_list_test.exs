@@ -5,6 +5,7 @@ defmodule Mise.ShoppingListTest do
   import Mise.PlannerFixtures
   import Mise.PlanningFixtures
 
+  alias Mise.Ingredients.Categories
   alias Mise.Planner
   alias Mise.Recipes
   alias Mise.Recipes.RecipeIngredient
@@ -66,6 +67,23 @@ defmodule Mise.ShoppingListTest do
       Repo.delete!(user)
       assert {:error, :forbidden} = ShoppingList.add_item(%{name: "milk"}, user)
       assert {:error, :forbidden} = ShoppingList.add_item(%{name: "milk"}, nil)
+    end
+  end
+
+  describe "grouped_by_category/1" do
+    test "returns every category and sorts names alphabetically", %{user: user} do
+      {:ok, _} = ShoppingList.add_item(%{name: "zucchini", category: "produce"}, user)
+      {:ok, _} = ShoppingList.add_item(%{name: "apple", category: "produce"}, user)
+
+      groups = ShoppingList.grouped_by_category(ShoppingList.list_items())
+      categories = Enum.map(groups, &elem(&1, 0))
+      assert categories == Categories.categories()
+
+      produce = Enum.find(groups, fn {category, _items} -> category == :produce end)
+      assert Enum.map(elem(produce, 1), & &1.name) == ["apple", "zucchini"]
+
+      freezer = Enum.find(groups, fn {category, _items} -> category == :freezer end)
+      assert freezer == {:freezer, []}
     end
   end
 

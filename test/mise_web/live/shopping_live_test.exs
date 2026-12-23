@@ -44,8 +44,9 @@ defmodule MiseWeb.ShoppingLiveTest do
     assert has_element?(view, "#shopping-item-#{item.id}")
 
     html =
-      render_change(view, "move_category", %{
-        "item" => %{"id" => item.id, "category" => "dry_goods"}
+      render_click(view, "move_item_category", %{
+        "item_id" => to_string(item.id),
+        "category_id" => "dry_goods"
       })
 
     assert html =~ "Dry goods"
@@ -53,6 +54,62 @@ defmodule MiseWeb.ShoppingLiveTest do
 
     render_click(view, "delete", %{"id" => to_string(item.id)})
     assert ShoppingList.list_items() == []
+  end
+
+  test "shows every category with alphabetical items, no per-item dropdown, and tap rows", %{
+    conn: conn
+  } do
+    user = user_fixture()
+    conn = log_in(conn, user)
+    {:ok, view, _html} = live(conn, ~p"/shopping")
+
+    render_submit(view, "add", %{"item" => %{"name" => "zucchini", "category" => "produce"}})
+    render_submit(view, "add", %{"item" => %{"name" => "apple", "category" => "produce"}})
+    render_submit(view, "add", %{"item" => %{"name" => "milk", "category" => "cold"}})
+
+    html = render(view)
+    assert html =~ "Nothing yet."
+    assert has_element?(view, "#shopping-category-produce")
+    assert has_element?(view, "#shopping-category-freezer")
+    assert has_element?(view, "#shopping-category-misc")
+
+    produce_html = view |> element("#shopping-category-produce") |> render()
+    assert produce_html =~ ~r/apple.*zucchini/s
+    refute produce_html =~ "item[category]"
+    assert has_element?(view, "#shopping-category-produce [data-row-check]")
+    assert has_element?(view, "#shopping-category-produce [data-row-check-button]")
+  end
+
+  test "dragging a plan-generated item refuses a category move", %{conn: conn} do
+    seed_ingredients()
+    user = user_fixture()
+    profile_fixture(user)
+    plan = week_plan_fixture()
+    recipe = recipe_fixture(user, %{servings: 1}, ["150 g onion"])
+
+    slot_fixture(plan, user, %{
+      date: plan.week_start_date,
+      slot_type: :dinner,
+      source: :planned,
+      recipe_id: recipe.id,
+      cook_user_id: user.id,
+      batch_size: 1
+    })
+
+    {:ok, approved} = Planner.approve(plan, user)
+    {:ok, _stats} = ShoppingList.sync_for_plan(approved)
+    item = ShoppingList.list_items() |> List.first()
+
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/shopping")
+
+    html =
+      render_click(view, "move_item_category", %{
+        "item_id" => to_string(item.id),
+        "category_id" => "cold"
+      })
+
+    assert html =~ "Plan items follow the approved plan category"
+    assert ShoppingList.get_item(item.id).category == item.category
   end
 
   test "rejects an empty name", %{conn: conn} do
@@ -233,7 +290,7 @@ defmodule MiseWeb.ShoppingLiveTest do
     assert item.checked
 
     html = render_click(view, "filter", %{"filter" => "all"})
-    assert length(String.split(html, "queso")) - 1 == 1
+    assert length(Regex.scan(~r/id="shopping-item-\d+"/, html)) == 1
   end
 
   test "a revoked session cannot replay queued writes", %{conn: conn} do

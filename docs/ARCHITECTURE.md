@@ -581,8 +581,16 @@ shopping_items ── source: plan_generated | rolling | manual | chat
   edit returns `:stale` and the LiveView restores its previous assigns.
 - **Plan rows are checks, not edits.** Plan-generated items can be checked; they
   are removed by unapproving or editing the plan. Per-row delete and category
-  override are offered only for manual/rolling items so reconciliation cannot
+  moves are offered only for manual/rolling items so reconciliation cannot
   silently undo the user's action.
+- **Rows and categories.** Tapping anywhere on a shopping row toggles its
+  check state through the same optimistic/outbox path as the checkbox. Every
+  category is rendered, including empty "Nothing yet." sections; items are
+  always alphabetical within a category. Manual/rolling items can be dragged
+  to another category to recategorize them (offline moves queue as the existing
+  `update` outbox op). Categories are reordered by dragging their header; the
+  order is a per-member client preference kept in `localStorage`, like the
+  recipe view toggle.
 - **Master list.** The *Master* tab after *All* lists every catalog ingredient
   and manual item name ever logged with an editable default quantity and unit.
   Checking adds a `:rolling` item with those defaults; unchecking removes

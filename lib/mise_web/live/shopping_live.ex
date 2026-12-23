@@ -89,9 +89,16 @@ defmodule MiseWeb.ShoppingLive do
     end
   end
 
-  def handle_event("move_category", %{"item" => params}, socket) do
+  def handle_event("move_item_category", params, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
-      {:ok, user} -> move_category(socket, user, params)
+      {:ok, user} -> move_dragged_item(socket, user, params)
+      {:error, _} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("reorder_items", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} -> {:noreply, socket}
       {:error, _} -> unauthenticated(socket)
     end
   end
@@ -301,12 +308,14 @@ defmodule MiseWeb.ShoppingLive do
               <li
                 :for={entry <- entries}
                 id={"master-item-#{entry.item.id}"}
-                class="row-highlight hl flex flex-wrap items-center gap-3 px-4 py-2"
+                data-row-check
+                class="row-highlight hl flex cursor-pointer flex-wrap items-center gap-3 px-4 py-2"
               >
                 <button
                   type="button"
                   phx-click="toggle_master"
                   phx-value-id={entry.item.id}
+                  data-row-check-button
                   data-offline-requires-network
                   aria-label={
                     if entry.checked,
@@ -378,100 +387,152 @@ defmodule MiseWeb.ShoppingLive do
           </div>
 
           <p
-            :if={@items != [] and @groups == []}
+            :if={@items != [] and not Enum.any?(@groups, fn {_category, items} -> items != [] end)}
             class="rounded-field bg-base-200 p-3 text-sm muted"
           >
             Nothing in this view. Try “All”.
           </p>
 
-          <section :for={{category, items} <- @groups} class="index-card">
-            <header class="flex items-center justify-between border-b border-base-200 px-4 py-2">
-              <h2 class="text-sm font-semibold uppercase tracking-wide">
-                {category_label(category)}
-              </h2>
-              <span class="text-xs opacity-60">{length(items)}</span>
-            </header>
-
-            <ul class="divide-y divide-base-200">
-              <li
-                :for={item <- items}
-                id={"shopping-item-#{item.id}"}
-                data-item-uuid={item.uuid}
-                class="row-highlight hl flex flex-wrap items-center gap-3 px-4 py-2"
-              >
-                <button
-                  type="button"
-                  phx-click="toggle"
-                  phx-value-id={item.id}
-                  data-outbox="check"
-                  data-item-uuid={item.uuid}
-                  data-checked={to_string(item.checked)}
-                  aria-label={if item.checked, do: "Mark as to buy", else: "Mark as bought"}
-                  class={[
-                    "btn btn-circle btn-xs flex h-6 w-6 min-h-0 min-w-0 shrink-0 items-center justify-center rounded-full p-0",
-                    item.checked && "btn-success",
-                    !item.checked && "btn-outline"
-                  ]}
-                >
-                  <.icon :if={item.checked} name="hero-check" class="size-3" />
-                </button>
-
-                <div class="min-w-0 flex-1">
-                  <p class={["truncate", item.checked && "line-through opacity-60"]}>
-                    {item.name}
-                  </p>
-                  <p class="text-xs opacity-60">
-                    <span :if={item.quantity}>{format_quantity(item.quantity)}</span>
-                    <span :if={item.unit}>{item.unit}</span>
-                    <span :if={item.quantity == nil and item.notes} class="truncate">
-                      {item.notes}
-                    </span>
-                    <span :if={item.source == :plan_generated} class="ml-2 badge badge-ghost badge-xs">
-                      from plan
-                    </span>
-                  </p>
-                </div>
-
-                <form
-                  :if={item.source != :plan_generated}
-                  id={"move-item-#{item.id}"}
-                  phx-change="move_category"
-                  data-outbox="update"
-                  data-item-uuid={item.uuid}
-                  class="flex items-center gap-1"
-                >
-                  <input type="hidden" name="item[id]" value={item.id} />
-                  <select
-                    name="item[category]"
-                    aria-label="Category"
-                    class="select select-bordered select-xs"
+          <div
+            :if={@items != [] and Enum.any?(@groups, fn {_category, items} -> items != [] end)}
+            id="shopping-categories"
+            class="space-y-3"
+            phx-hook="IngredientReorder"
+            data-reorder-scope
+            data-reorder-event="reorder_categories"
+            data-reorder-items="[data-category-row]"
+            data-reorder-index="data-category-index"
+            data-reorder-local-key={"shopping-categories-#{@current_user.id}"}
+            data-reorder-id-attribute="data-reorder-id"
+          >
+            <section
+              :for={{{category, items}, index} <- Enum.with_index(@groups)}
+              id={"shopping-category-#{category}"}
+              data-category-row
+              data-category-index={index}
+              data-reorder-id={category}
+              draggable="true"
+              class="index-card"
+            >
+              <header class="flex items-center justify-between gap-2 border-b border-base-200 px-4 py-2">
+                <div class="flex min-w-0 items-center gap-2">
+                  <span
+                    class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
+                    draggable="true"
+                    data-drag-handle
+                    role="button"
+                    tabindex="0"
+                    aria-label={"Drag #{category_label(category)} category"}
+                    title="Drag to reorder category"
                   >
-                    <option
-                      :for={category <- @categories}
-                      value={category}
-                      selected={item.category == category}
-                    >
-                      {category_label(category)}
-                    </option>
-                  </select>
-                </form>
+                    <.icon name="hero-bars-3" class="size-3.5" />
+                  </span>
+                  <h2 class="truncate text-sm font-semibold uppercase tracking-wide">
+                    {category_label(category)}
+                  </h2>
+                </div>
+                <span class="text-xs opacity-60">{length(items)}</span>
+              </header>
 
-                <button
-                  :if={item.source != :plan_generated}
-                  type="button"
-                  phx-click="delete"
-                  phx-value-id={item.id}
-                  data-outbox="delete"
-                  data-item-uuid={item.uuid}
-                  data-confirm="Remove this item?"
-                  aria-label="Remove item"
-                  class="btn btn-ghost btn-xs"
+              <ul
+                id={"shopping-category-list-#{category}"}
+                class="min-h-12 divide-y divide-base-200"
+                phx-hook="IngredientReorder"
+                data-reorder-scope
+                data-reorder-event="reorder_items"
+                data-reorder-move-event="move_item_category"
+                data-reorder-accept="move_item_category"
+                data-reorder-move-mode="shopping"
+                data-reorder-internal="false"
+                data-reorder-items="[data-item-row]"
+                data-reorder-index="data-item-index"
+                data-reorder-section={category}
+              >
+                <li
+                  :if={items == []}
+                  class="px-4 py-3 text-xs muted"
                 >
-                  <.icon name="hero-x-mark" class="size-4" />
-                </button>
-              </li>
-            </ul>
-          </section>
+                  Nothing yet.
+                </li>
+
+                <li
+                  :for={{item, item_index} <- Enum.with_index(items)}
+                  id={"shopping-item-#{item.id}"}
+                  data-item-row
+                  data-item-index={item_index}
+                  data-move-id={item.id}
+                  data-item-uuid={item.uuid}
+                  data-reorder-disabled={to_string(item.source == :plan_generated)}
+                  data-row-check
+                  class="row-highlight hl flex cursor-pointer flex-wrap items-center gap-3 px-4 py-2"
+                >
+                  <button
+                    type="button"
+                    phx-click="toggle"
+                    phx-value-id={item.id}
+                    data-row-check-button
+                    data-outbox="check"
+                    data-item-uuid={item.uuid}
+                    data-checked={to_string(item.checked)}
+                    aria-label={if item.checked, do: "Mark as to buy", else: "Mark as bought"}
+                    class={[
+                      "btn btn-circle btn-xs flex h-6 w-6 min-h-0 min-w-0 shrink-0 items-center justify-center rounded-full p-0",
+                      item.checked && "btn-success",
+                      !item.checked && "btn-outline"
+                    ]}
+                  >
+                    <.icon :if={item.checked} name="hero-check" class="size-3" />
+                  </button>
+
+                  <div class="min-w-0 flex-1">
+                    <p class={["truncate", item.checked && "line-through opacity-60"]}>
+                      {item.name}
+                    </p>
+                    <p class="text-xs opacity-60">
+                      <span :if={item.quantity}>{format_quantity(item.quantity)}</span>
+                      <span :if={item.unit}>{item.unit}</span>
+                      <span :if={item.quantity == nil and item.notes} class="truncate">
+                        {item.notes}
+                      </span>
+                      <span
+                        :if={item.source == :plan_generated}
+                        class="ml-2 badge badge-ghost badge-xs"
+                      >
+                        from plan
+                      </span>
+                    </p>
+                  </div>
+
+                  <span
+                    :if={item.source != :plan_generated}
+                    class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
+                    draggable="true"
+                    data-drag-handle
+                    role="button"
+                    tabindex="0"
+                    aria-label={"Drag #{item.name} to another category"}
+                    title="Drag to another category"
+                  >
+                    <.icon name="hero-bars-3" class="size-3.5" />
+                  </span>
+
+                  <button
+                    :if={item.source != :plan_generated}
+                    type="button"
+                    phx-click="delete"
+                    phx-value-id={item.id}
+                    data-outbox="delete"
+                    data-item-uuid={item.uuid}
+                    data-confirm="Remove this item?"
+                    aria-label="Remove item"
+                    class="btn btn-ghost btn-xs"
+                  >
+                    <.icon name="hero-x-mark" class="size-4" />
+                  </button>
+                </li>
+              </ul>
+            </section>
+          </div>
         <% end %>
       </div>
     </Layouts.app>
@@ -595,24 +656,32 @@ defmodule MiseWeb.ShoppingLive do
     end
   end
 
-  defp move_category(socket, user, params) do
-    category = params["category"]
+  defp move_dragged_item(socket, user, %{"item_id" => item_id, "category_id" => category}) do
+    category = to_string(category)
 
     if category in Enum.map(socket.assigns.categories, &to_string/1) do
-      apply_category(socket, user, parse_id(params["id"]), category)
+      case ShoppingList.get_item(parse_id(item_id)) do
+        nil ->
+          {:noreply, socket |> load() |> put_flash(:error, "That item no longer exists.")}
+
+        %{source: :plan_generated} ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Plan items follow the approved plan category. Edit or unapprove the plan to change it."
+           )}
+
+        item ->
+          update_category(socket, user, item, category)
+      end
     else
       {:noreply, put_flash(socket, :error, "Unknown category.")}
     end
   end
 
-  defp apply_category(socket, user, id, category) do
-    case ShoppingList.get_item(id) do
-      nil ->
-        {:noreply, socket |> load() |> put_flash(:error, "That item no longer exists.")}
-
-      item ->
-        update_category(socket, user, item, category)
-    end
+  defp move_dragged_item(socket, _user, _params) do
+    {:noreply, put_flash(socket, :error, "Could not move that item.")}
   end
 
   defp update_category(socket, user, item, category) do

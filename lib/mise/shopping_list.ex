@@ -184,20 +184,21 @@ defmodule Mise.ShoppingList do
   @doc """
   Groups items by category for rendering.
 
-  Categories appear in the catalog order; within a category, unchecked items
-  come first, then `display_order`, then name.
+  Every category is returned in catalog order, including empty categories, so
+  the UI can keep the store-layout sections visible. Within a category, items
+  are sorted alphabetically by name.
   """
   def grouped_by_category(items) when is_list(items) do
-    order =
-      Map.new(Enum.with_index(Categories.categories()), fn {category, index} ->
-        {category, index}
-      end)
+    grouped = Enum.group_by(items, & &1.category)
 
-    items
-    |> Enum.group_by(& &1.category)
-    |> Enum.sort_by(fn {category, _items} -> Map.get(order, category, 99) end)
-    |> Enum.map(fn {category, items} ->
-      {category, Enum.sort_by(items, &{&1.checked, &1.display_order, &1.name})}
+    Categories.categories()
+    |> Enum.map(fn category ->
+      sorted =
+        grouped
+        |> Map.get(category, [])
+        |> Enum.sort_by(&{String.downcase(&1.name), &1.name, &1.id})
+
+      {category, sorted}
     end)
   end
 

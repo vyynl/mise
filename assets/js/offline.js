@@ -119,6 +119,7 @@ export const ShoppingOutbox = {
     document.removeEventListener("click", this.onClick, true);
     document.removeEventListener("submit", this.onSubmit, true);
     document.removeEventListener("change", this.onChange, true);
+    document.removeEventListener("mise:outbox-shopping-move", this.onShoppingMove);
     window.removeEventListener("online", this.onOnline);
     clearTimeout(this.retryTimer);
     clearTimeout(this.noteTimer);
@@ -186,9 +187,14 @@ export const ShoppingOutbox = {
       this.flush();
     };
 
+    this.onShoppingMove = (event) => {
+      this.queueShoppingMove(event.detail || {});
+    };
+
     document.addEventListener("click", this.onClick, true);
     document.addEventListener("submit", this.onSubmit, true);
     document.addEventListener("change", this.onChange, true);
+    document.addEventListener("mise:outbox-shopping-move", this.onShoppingMove);
     window.addEventListener("online", this.onOnline);
   },
 
@@ -300,6 +306,24 @@ export const ShoppingOutbox = {
 
     select.dataset.previousValue = select.value;
     this.note("Category change queued.");
+  },
+
+  async queueShoppingMove(detail) {
+    if (!detail.itemUuid || !detail.category) return;
+
+    const seq = await this.enqueue({
+      op: "update",
+      uuid: detail.itemUuid,
+      fields: { category: detail.category },
+      client_ts: now(),
+    });
+
+    if (seq === null) {
+      this.note("The category move was not queued. The item stayed where it was.");
+      return;
+    }
+
+    this.note("Category move queued.");
   },
 
   async enqueue(operation) {

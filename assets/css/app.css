@@ -623,7 +623,9 @@
   tr.ingredient-drop-after > td { box-shadow: inset 0 -3px 0 var(--color-primary) !important; }
   [data-recipe-section].ingredient-drop-before,
   [data-chapter-row].ingredient-drop-before,
-  [data-recipe-row].ingredient-drop-before {
+  [data-recipe-row].ingredient-drop-before,
+  [data-category-row].ingredient-drop-before,
+  [data-item-row].ingredient-drop-before {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
     box-shadow: inset 0 4px 0 var(--color-primary) !important;
@@ -631,7 +633,9 @@
   }
   [data-recipe-section].ingredient-drop-after,
   [data-chapter-row].ingredient-drop-after,
-  [data-recipe-row].ingredient-drop-after {
+  [data-recipe-row].ingredient-drop-after,
+  [data-category-row].ingredient-drop-after,
+  [data-item-row].ingredient-drop-after {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
     box-shadow: inset 0 -4px 0 var(--color-primary) !important;
@@ -642,7 +646,9 @@
   /* Drag/drop indicators share one ring color and transition. */
   [data-recipe-row],
   [data-chapter-row],
-  [data-recipe-section] {
+  [data-recipe-section],
+  [data-category-row],
+  [data-item-row] {
     transition:
       border-color var(--motion-fast) var(--ease-standard),
       box-shadow var(--motion-fast) var(--ease-standard),

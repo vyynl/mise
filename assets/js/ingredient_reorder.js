@@ -23,6 +23,11 @@ const IngredientReorder = {
     this.eventName = this.el.dataset.reorderEvent || "reorder_ingredient"
     this.moveEvent = this.el.dataset.reorderMoveEvent || null
     this.acceptsMove = this.el.dataset.reorderAccept || null
+    this.moveMode = this.el.dataset.reorderMoveMode || "recipe"
+    this.allowInternal = this.el.dataset.reorderInternal !== "false"
+    this.localKey = this.el.dataset.reorderLocalKey || null
+    this.reorderIdAttribute = this.el.dataset.reorderIdAttribute || "data-reorder-id"
+    this.pointerExternalTarget = null
 
     this.onDragStart = (event) => {
       const origin = this.lastDownTarget && this.lastDownTarget.closest
@@ -37,7 +42,10 @@ const IngredientReorder = {
       }
 
       const row = this.itemFromTarget(origin) || this.itemFromTarget(event.target)
-      if (!row) return
+      if (!row || row.dataset.reorderDisabled === "true") {
+        event.preventDefault()
+        return
+      }
 
       this.dragged = row
       row.classList.add("ingredient-dragging")
@@ -52,12 +60,16 @@ const IngredientReorder = {
           source: this,
           eventName: this.moveEvent,
           itemId: this.moveId(row),
+          itemUuid: row.dataset.itemUuid || this.moveId(row),
+          moveMode: this.moveMode,
         }
       }
     }
 
     this.onDragOver = (event) => {
       if (this.dragged) {
+        if (!this.allowInternal) return
+
         const row = this.itemFromTarget(event.target)
         if (!row || row === this.dragged || this.scopeFor(row) !== this.el) return
 
@@ -69,10 +81,18 @@ const IngredientReorder = {
 
       if (!this.canAcceptExternal()) return
 
-      const row = this.itemFromTarget(event.target)
-      const scopedRow = row && this.scopeFor(row) === this.el ? row : null
       event.preventDefault()
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move"
+
+      if (this.moveMode === "shopping") {
+        this.clearTarget()
+        this.dropTarget = {row: null, after: true}
+        this.el.classList.add("ingredient-drop-inside")
+        return
+      }
+
+      const row = this.itemFromTarget(event.target)
+      const scopedRow = row && this.scopeFor(row) === this.el ? row : null
 
       if (scopedRow) {
         this.setDropTarget(scopedRow, event.clientY)
@@ -111,7 +131,7 @@ const IngredientReorder = {
       if (!handle && this.isInteractive(event.target)) return
 
       const row = this.itemFromTarget(event.target)
-      if (!row) return
+      if (!row || row.dataset.reorderDisabled === "true") return
 
       this.pendingPointer = {
         row,
@@ -143,6 +163,8 @@ const IngredientReorder = {
             source: this,
             eventName: this.moveEvent,
             itemId: this.moveId(pending.row),
+            itemUuid: pending.row.dataset.itemUuid || this.moveId(pending.row),
+            moveMode: this.moveMode,
           }
         }
         if (pending.captureTarget.setPointerCapture) {
@@ -155,6 +177,29 @@ const IngredientReorder = {
       event.preventDefault()
 
       const under = document.elementFromPoint(event.clientX, event.clientY)
+
+      if (!this.allowInternal) {
+        const scope = under && under.closest ? under.closest("[data-reorder-scope]") : null
+        const validTarget =
+          scope &&
+          scope !== this.el &&
+          scope.dataset.reorderAccept &&
+          scope.dataset.reorderAccept === this.moveEvent &&
+          scope.dataset.reorderMoveMode === "shopping"
+
+        if (this.pointerExternalTarget && this.pointerExternalTarget !== scope) {
+          this.pointerExternalTarget.classList.remove("ingredient-drop-inside")
+        }
+
+        this.pointerExternalTarget = validTarget ? scope : null
+        if (this.pointerExternalTarget) {
+          this.pointerExternalTarget.classList.add("ingredient-drop-inside")
+        }
+
+        this.autoScroll(event.clientY)
+        return
+      }
+
       const row = this.itemFromTarget(under)
 
       if (row && row !== this.dragged && this.scopeFor(row) === this.el) {
@@ -174,6 +219,14 @@ const IngredientReorder = {
       }
 
       if (!this.pointerDrag || event.pointerId !== this.pointerDrag.pointerId) return
+      if (!this.allowInternal && this.pointerExternalTarget) {
+        const sourceEl = this.el
+        this.el = this.pointerExternalTarget
+        this.dropTarget = {row: null, after: true}
+        this.commitExternalDrop()
+        this.el = sourceEl
+        return
+      }
       if (this.dragged && this.dropTarget) this.commitDrop()
       else this.cleanup()
     }
@@ -193,16 +246,67 @@ const IngredientReorder = {
     this.el.addEventListener("pointercancel", this.onPointerCancel)
 
     this.syncDraggableItems()
+    this.applyLocalOrder()
   },
 
   updated() {
     this.syncDraggableItems()
+    this.applyLocalOrder()
   },
 
   syncDraggableItems() {
     this.el.querySelectorAll(this.itemSelector).forEach((item) => {
-      item.setAttribute("draggable", "true")
+      if (item.dataset.reorderDisabled === "true") {
+        item.removeAttribute("draggable")
+      } else {
+        item.setAttribute("draggable", "true")
+      }
     })
+  },
+
+  applyLocalOrder() {
+    if (!this.localKey || this.dragged) return
+
+    try {
+      const raw = window.localStorage.getItem(this.localKey)
+      if (!raw) return
+      const saved = JSON.parse(raw)
+      if (!Array.isArray(saved) || saved.length === 0) return
+
+      const order = new Map(saved.map((id, index) => [String(id), index]))
+      const items = [...this.el.querySelectorAll(this.itemSelector)]
+      const sorted = [...items].sort((left, right) => {
+        const leftIndex = order.has(left.getAttribute(this.reorderIdAttribute))
+          ? order.get(left.getAttribute(this.reorderIdAttribute))
+          : Number.MAX_SAFE_INTEGER
+        const rightIndex = order.has(right.getAttribute(this.reorderIdAttribute))
+          ? order.get(right.getAttribute(this.reorderIdAttribute))
+          : Number.MAX_SAFE_INTEGER
+        return leftIndex - rightIndex
+      })
+
+      sorted.forEach((item) => this.el.appendChild(item))
+      this.refreshIndices(sorted)
+    } catch (_error) {
+      // Private modes can refuse storage; keep the server order.
+    }
+  },
+
+  saveLocalOrder() {
+    if (!this.localKey) return
+
+    try {
+      const ids = [...this.el.querySelectorAll(this.itemSelector)].map((item) =>
+        item.getAttribute(this.reorderIdAttribute)
+      )
+      window.localStorage.setItem(this.localKey, JSON.stringify(ids))
+    } catch (_error) {
+      // Keep the DOM reorder for this session even if storage is unavailable.
+    }
+  },
+
+  refreshIndices(items) {
+    items.forEach((item, index) => item.setAttribute(this.indexAttribute, String(index)))
   },
 
   scopeFor(target) {
@@ -263,16 +367,39 @@ const IngredientReorder = {
     if (from < to) to -= 1
 
     if (Number.isInteger(from) && Number.isInteger(to) && from !== to) {
-      const payload = {from, to}
-      const section = this.el.dataset.reorderSection
-      if (section !== undefined) {
-        const parsed = Number.parseInt(section, 10)
-        payload.section = Number.isNaN(parsed) ? section : parsed
+      if (this.localKey) {
+        const items = [...this.el.querySelectorAll(this.itemSelector)]
+        if (items[from] && to >= 0 && to <= items.length) {
+          const [moved] = items.splice(from, 1)
+          items.splice(to, 0, moved)
+          items.forEach((item) => this.el.appendChild(item))
+          this.refreshIndices(items)
+          this.saveLocalOrder()
+        }
+      } else {
+        const payload = {from, to}
+        const section = this.el.dataset.reorderSection
+        if (section !== undefined) {
+          const parsed = Number.parseInt(section, 10)
+          payload.section = Number.isNaN(parsed) ? section : parsed
+        }
+        this.pushEvent(this.eventName, payload)
       }
-      this.pushEvent(this.eventName, payload)
     }
 
     this.cleanup()
+  },
+
+  isOffline() {
+    if (!navigator.onLine) return true
+
+    const socket = this.liveSocket || window.liveSocket
+    if (!socket || typeof socket.isConnected !== "function") return false
+    try {
+      return !socket.isConnected()
+    } catch (_error) {
+      return false
+    }
   },
 
   commitExternalDrop() {
@@ -281,12 +408,35 @@ const IngredientReorder = {
     const targetRow = this.dropTarget && this.dropTarget.row
     const section = this.el.dataset.reorderSection
 
-    this.pushEvent(activeExternalDrag.eventName, {
-      recipe_id: activeExternalDrag.itemId,
-      chapter_id: section === undefined ? "unassigned" : section,
-      target_recipe_id: targetRow ? this.moveId(targetRow) : null,
-      placement: targetRow ? (this.dropTarget.after ? "after" : "before") : "end",
-    })
+    if (activeExternalDrag.moveMode === "shopping") {
+      const category = section === undefined ? "misc" : section
+
+      if (this.isOffline()) {
+        this.el.dispatchEvent(
+          new CustomEvent("mise:outbox-shopping-move", {
+            bubbles: true,
+            detail: {
+              itemUuid: activeExternalDrag.itemUuid,
+              category,
+            },
+          })
+        )
+      } else {
+        this.pushEvent(activeExternalDrag.eventName, {
+          item_id: activeExternalDrag.itemId,
+          category_id: category,
+          target_item_id: targetRow ? this.moveId(targetRow) : null,
+          placement: targetRow ? (this.dropTarget.after ? "after" : "before") : "end",
+        })
+      }
+    } else {
+      this.pushEvent(activeExternalDrag.eventName, {
+        recipe_id: activeExternalDrag.itemId,
+        chapter_id: section === undefined ? "unassigned" : section,
+        target_recipe_id: targetRow ? this.moveId(targetRow) : null,
+        placement: targetRow ? (this.dropTarget.after ? "after" : "before") : "end",
+      })
+    }
 
     activeExternalDrag = null
     this.cleanup()
@@ -343,6 +493,10 @@ const IngredientReorder = {
       this.pointerDrag.captureTarget.releasePointerCapture(this.pointerDrag.pointerId)
     }
     if (activeExternalDrag && activeExternalDrag.source === this) activeExternalDrag = null
+    if (this.pointerExternalTarget) {
+      this.pointerExternalTarget.classList.remove("ingredient-drop-inside")
+      this.pointerExternalTarget = null
+    }
     this.cancelAutoScroll()
     this.clearTarget()
     this.dragged = null
