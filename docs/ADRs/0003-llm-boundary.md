@@ -117,6 +117,17 @@ returned as `{:blocked, reason}`; no caller sees unfiltered model output.
 safe reader prevents a frozen statement from carrying goal language into a
 prompt after an opt-out.
 
+## Addendum (cookbook photo import)
+
+`Mise.Recipes.PhotoImport` owns one narrow read-only vision call because the
+text prompt/cache contract does not carry images. It reuses `LLM_API_KEY` and
+`LLM_BASE_URL` with the multimodal `deepseek-flash` model by default;
+`LLM_VISION_*` can point it at another provider. Returned text is validated
+against an allowlisted schema and filtered with `Nutrition.filter/2` before it
+becomes the same review proposal as a URL import. The call writes nothing and
+the uploaded photos are not stored, so the propose/validate/commit boundary is
+unchanged.
+
 ## Consequences
 
 - Every future model feature adds a `PromptTemplate` and a nutrition test; it

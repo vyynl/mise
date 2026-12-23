@@ -28,9 +28,10 @@ responses never include unpublished recipes or household data.
 ## Public cookbooks: `GET /cookbooks`, `GET /cookbooks/:slug`
 
 `/cookbooks` lists cookbooks marked public. `/cookbooks/:slug` shows one public
-cookbook with its optional introduction, ordered chapters and chapter notes,
-and recipe grid/list view. Anonymous access is read-only; signed-in visitors
-keep the household cookbook catalog and editor links.
+cookbook with its optional cover, author byline, Markdown introduction, nested
+contents list, ordered chapters and chapter notes, and recipe grid/list view.
+Anonymous access is read-only; signed-in visitors keep the household cookbook
+catalog and editor links.
 
 ## Public recipe page: `GET /r/:slug`
 
@@ -273,17 +274,17 @@ exists.
 | `/` | Signed-in landing page. |
 | `/pantry`, `/pantry/scan` | Pantry ingredient curation and barcode confirmation. The old `/ingredients` paths remain aliases. The scan page offers optional camera scanning when the browser supports it; manual entry is the fallback. |
 | `/recipes`, `/recipes/import` | Recipe catalog, manual creation, URL import and cookbook-photo import (up to five photos per recipe, including mobile camera/photo library). The catalog has list and grid views, whole-card links to open a recipe, public new-tab links, and clickable meal, role, and cuisine chips that apply filters. Multi-recipe pages show a chooser and can import selected recipes as separate recipes in one transaction. The import review groups ingredients and steps by editable section title. Every import is reviewed before saving. |
-| `/recipes/:id` | Recipe preview with description, combined ingredients, sectioned ingredients and steps, *Cook* and *Edit* links, *Add to meal plan* (today or later, overwrites the slot and locks it), *Add to shopping list* (core ingredients at master default quantities), and delete. |
-| `/recipes/:id/edit` | Sectioned recipe editor: edit the title, description, times, tags, and add, remove, or drag-reorder sections and ingredient rows. Each section has a title, structured ingredient rows (quantity, measure, ingredient, notes, ranked existing match or new ingredient) with weak saved matches flagged, steps, and a live per-section step preview. Advanced raw text remains available. |
-| `/recipes/:id/cook` | Read-only Cook mode using the shared full-width cook layout also used by `/r/:slug`: click any step row to toggle it, with compact step rows, cooking progress, section ingredients, and a timer panel with suggested durations from recipe times and step text plus custom timers. |
-| `/cookbooks`, `/cookbooks/:slug` | Signed-in cookbook catalog and public/private cookbook pages with chapter notes, queued chapters, recipe grid/list views, and copyable public links. |
-| `/cookbooks/:slug/edit` | Cookbook editor: title, introduction, public toggle, chapter create/rename/delete/drag reorder, and a top add-recipe form. Drag any recipe row to reorder or drop it into another chapter; chapters sticky order is saved. New recipes start newest-first. |
+| `/recipes/:id` | Recipe preview with photo, safe Markdown description, rating summary and **All ratings** drawer, last-cooked date, combined and sectioned ingredients, steps, cookbook links, *Cook* and *Edit* links, *Add to meal plan* (today or later, overwrites the slot and locks it), *Add to shopping list* (core ingredients at master default quantities), and delete. |
+| `/recipes/:id/edit` | Sectioned recipe editor: edit the title, Markdown description, image, times, meal tags and publishing, and add, remove, or drag-reorder sections and ingredient rows. Each section has a title, structured ingredient rows (quantity, measure, ingredient, notes, ranked existing match or new ingredient) with weak saved matches flagged, steps, and a live per-section step preview. Markdown fields use the live block editor with formatting toolbar, list helpers and editable tables. Advanced raw text remains available. |
+| `/recipes/:id/cook` | Cook mode using the shared full-width cook layout also used by `/r/:slug`: click any step row to toggle it, with compact step rows, cooking progress, section ingredients, and a timer panel with suggested durations from recipe times and step text plus custom timers. The signed-in view includes the rating form at the bottom with **Eaten on**, comments and previous ratings; the public route keeps the same checklist and timer without rating controls. |
+| `/cookbooks`, `/cookbooks/:slug` | Signed-in cookbook catalog and public/private cookbook pages with optional cover, author section, Markdown introduction, nested **Contents** with recipe anchors, chapter notes (including text-only chapters), recipe grid/list views, copyable public links, and hidden per-recipe public/private badges inside cards. Publishing a cookbook publishes its member recipes. |
+| `/cookbooks/:slug/edit` | Cookbook editor: title, author, cover image URL or upload, Markdown introduction, public toggle, chapter create/rename/delete/drag reorder, per-chapter Markdown notes and Add recipe drawer, and a top add-recipe form. Drag any recipe row to reorder or drop it into another chapter; chapter order is saved. New recipes start newest-first. |
 | `/plans` | Week-plan list and "start a week". |
-| `/plans/:week_start` | Calendar preview with manual schedule blocks (one-off or repeating every 1 to 4 weeks), agenda, prep sessions, planner propose/apply, waste panel, approval, week summary (any date resolves to its Sunday). Schedule blocks reduce the cook's dinner active-minute budget on blocked days. |
-| `/shopping` | Rolling + plan-generated shopping list with live co-edit. |
+| `/plans/:week_start` | Calendar preview with manual schedule blocks (one-off or repeating every 1 to 4 weeks), agenda, prep sessions, planner propose/apply, waste panel with per-row acknowledgement, approval gate, week summary (any date resolves to its Sunday). Schedule blocks reduce the cook's dinner active-minute budget on blocked days. |
+| `/shopping` | Rolling + plan-generated shopping list with live co-edit, **Master List**, **Clear bought**, category drag ordering, and the offline outbox. |
 | `/chat` | Household chat: typed plan/shopping actions, filtered Q&A, clarifications. |
-| `/settings/planning` | Planning profile and preference-statement capture. |
-| `/settings/security` | Passkeys, TOTP enrolment, OAuth identities, profile (`show_nutrition`). |
+| `/settings/planning` | **Configure** planning profile, defaults, variety, opt-in goals, assumed meals and preference-statement capture. |
+| `/settings/security` | **Configure** security tab: passkeys, TOTP enrolment, OAuth identities, profile (`show_nutrition`). |
 | `/admin/users` | Admin-only provisioning, roles, nutrition flag, setup links. |
 
 Nutrition fields are hidden throughout the UI when the signed-in user has
@@ -330,14 +331,18 @@ see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
 
 ## Shopping list
 
-- The list is one household store with *To buy*, *Bought*, *All* and *Master*
-  views, grouped by category. *Master* lists every catalog ingredient and manual
-  item name ever logged with an editable default quantity and unit; checking a
-  master row adds a rolling item with those defaults and unchecking removes it
-  (plan-only rows refuse). A manual item can be added, checked, moved between
-  categories, or removed. Plan-generated rows can be checked; they are removed
-  by unapproving or editing the plan, not by a per-row delete or category
-  override (reconciliation is authoritative).
+- The list is one household store with two views: **Shopping List** (all items,
+  checked and unchecked) and **Master List**, grouped by category. Tapping a
+  shopping row toggles its check state; **Clear bought** removes checked rows
+  from the active list. Every category is rendered, including empty sections,
+  and categories can be dragged to a per-member order. *Master List* lists every
+  catalog ingredient and manual item name ever logged with an editable default
+  quantity and unit; checking a master row adds a rolling item with those
+  defaults and unchecking removes it (plan-only rows refuse). A manual or
+  rolling item can be added, checked, moved between categories by drag, or
+  removed. Plan-generated rows can be checked; they are removed by unapproving
+  or editing the plan, not by a per-row delete or category override
+  (reconciliation is authoritative).
 - Plan-generated items carry a small "from plan" badge. The list is co-edited
   live: every committed write broadcasts, and other open lists reload.
 - Checkbox writes are a compare-and-set on the state the viewer saw. A
@@ -345,4 +350,5 @@ see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
   reloads rather than silently overwriting the other person.
 - Every item has a client-generatable UUID. Offline writes queue in IndexedDB
   and replay through the typed context boundary on reconnect; the server socket
-  is the only writer.
+  is the only writer. Offline master-list moves stay disabled because the outbox
+  has no master-move operation.

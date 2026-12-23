@@ -2,23 +2,41 @@
 
 > *mise en place*: "everything in its place."
 
-Mise is a self-hosted recipe, pantry, and shopping-list app for a small household. It plans the week around how you cook, minimizes wasted perishables, and turns the approved plan into a shopping list your household can edit together, online or offline.
+Mise is a self-hosted recipe, cookbook, pantry-lite, and shopping-list app for a
+small household. It plans the week around how you actually cook, minimizes wasted
+perishables, and turns the approved plan into a shopping list your household can
+edit together, online or offline.
 
-It runs on your own machine in one Docker container. Recipes, plans and the shopping list live in one SQLite file on your volume.
+It runs on your own machine in one Docker container. Recipes, cookbooks, plans
+and the shopping list live in one SQLite file on your volume.
 
-**Status.** MVP complete: authentication, ingredients, recipes and import, weekly planning with a waste gate, shared offline shopping list, chat, and the deployment set.
+**Status.** The MVP in [`mise-spec.md`](mise-spec.md) §7 is complete: passkeys and
+TOTP auth, recipe and cookbook management, import from URLs and cookbook photos,
+weekly planning with a waste gate, ratings and cook mode, a shared offline
+shopping list, chat, and the deployment set. The verification gate covers the
+Elixir suite (762 tests), Credo, formatting, assets and documentation links.
 
-## Screenshots
+## Showcase
 
-| Recipes | Weekly plan |
+| Home: macro bars and today's meals | Recipe catalog |
 |---|---|
-| ![Recipe list](docs/screenshots/recipes.png) | ![Weekly plan](docs/screenshots/plan.png) |
-| **Chat** | **Shopping list on a phone** |
-| ![Chat with a scaled recipe card](docs/screenshots/chat.png) | ![Mobile shopping list](docs/screenshots/shopping-mobile.png) |
+| ![Home dashboard with macro progress bars and today's meals](docs/screenshots/home.webp) | ![Recipe catalog grid with photos](docs/screenshots/recipes.webp) |
+| **Cookbooks with covers, authors and nested contents** | **Planner waste gate** |
+| ![Cookbook page with cover, introduction, author and contents](docs/screenshots/cookbook.webp) | ![Planner waste panel blocking approval](docs/screenshots/plan-waste.webp) |
+
+| Planner: resolve waste and approve | Offline shopping outbox |
+|---|---|
+| ![Planner waste rows accepted, plan approved, shopping list filled](docs/media/planner-waste-gate.gif) | ![Mobile shopping list queued offline and synced on reconnect](docs/media/offline-shopping.gif) |
+| **Live Markdown editor with tables and lists** | **Theme wave** |
+| ![Markdown block editor switching to raw Markdown, list and editable table](docs/media/markdown-editor.gif) | ![Light to dark View Transitions theme wave](docs/media/theme-wave.gif) |
+
+The full set, including mobile, dark mode, ratings, the cookbook editor and the
+public recipe page, is in [`docs/GALLERY.md`](docs/GALLERY.md).
 
 ## Run it
 
-You need Docker. The full guide, including Portainer, backups, restores and upgrades, is in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+You need Docker. The full guide, including Portainer, backups, restores and
+upgrades, is in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 ```bash
 docker build -t mise .
@@ -34,17 +52,54 @@ docker exec -e MISE_ADMIN_EMAIL=you@example.com \
   -e MISE_ADMIN_NAME="Your Name" mise /app/bin/create-admin
 ```
 
-Open the printed one-time link on the device that will hold the passkey. That is the only account setup step; extra household members are added from `/admin/users`.
+Open the printed one-time link on the device that will hold the passkey. That is
+the only account setup step; extra household members are added from
+`/admin/users`.
 
-`PUBLIC_URL` is the address a browser uses to reach Mise. Set it to that exact origin; passkeys need `https://` or `http://localhost`. The app does not configure TLS, DNS, tunnels or reverse proxies. Prefer a web UI? Import [`deploy/portainer-stack.yml`](deploy/portainer-stack.yml) in Portainer. For local development, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+`PUBLIC_URL` is the address a browser uses to reach Mise. Set it to that exact
+origin; passkeys need `https://` or `http://localhost`. The app does not configure
+TLS, DNS, tunnels or reverse proxies. Prefer a web UI? Import
+[`deploy/portainer-stack.yml`](deploy/portainer-stack.yml) in Portainer. For local
+development, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## What it does
 
-- **Recipes without retyping.** Import from a public URL or one or more cookbook photos from your camera, photo library, or computer. Pages with several recipes are split into a chooser so you can review and import one or more as separate recipes, then share any recipe as a read-only public page. Organize recipes into public or private cookbooks with chapters and notes.
-- **A week that wastes less.** The planner weighs who cooks, their time and their preferences, then blocks approval until leftover perishables in the waste panel are resolved. Editing a plan clears approval and refreshes the shopping list.
-- **One shared shopping list.** Two people can edit it live, and a Master checklist keeps every ingredient ever logged with editable default quantities for quick reuse. On a phone it installs as an app and keeps working offline, replaying queued changes safely when the connection returns.
-- **Chat that confirms.** Ask in plain language. The model proposes; typed validators commit; every change comes back as a card. No model writes to the database.
-- **Nutrition stays hidden unless you opt in.** Users who have not turned it on never see calories, macros, targets or judgmental food language anywhere, including chat. Every model output is filtered.
+- **Recipes without retyping.** Import from a public URL or up to five cookbook
+  photos from a camera, photo library or computer. Pages with several recipes
+  open a chooser so you can review and import more than one as separate recipes.
+  Edit with a live Markdown block editor: formatted blocks when unfocused,
+  formatting toolbar and raw Markdown when focused, list continuation and
+  increment, and editable pipe tables. Every recipe has a read-only public page
+  with schema.org JSON-LD.
+- **Cookbooks that feel like books.** Public or private collections with optional
+  authors, cover images, Markdown introductions, ordered chapters (including
+  text-only notes), a nested table of contents with recipe anchors, per-chapter
+  add-recipe drawers and drag reordering. Publishing a cookbook publishes its
+  member recipes; private cookbooks stay household-only.
+- **Ratings and cook mode.** Rate a recipe in half stars with an optional
+  comment, set the **Eaten on** date, and browse or remove ratings in the **All
+  ratings** drawer. The focused cook page pairs step checklists and timers with
+  the same rating controls. Good ratings shorten the planner's repeat window;
+  your filtered comments can inform chat and preference drafts.
+- **A week that wastes less.** The planner weighs who cooks, skill, weekday
+  active-minute budgets, availability, meal tags, variety and assumed meals.
+  The deterministic solver then minimizes perishable waste first. Approval is
+  blocked until leftover perishables and batch surplus in the waste panel are
+  fixed or explicitly acknowledged. Editing a plan clears approval and refreshes
+  the derived shopping list.
+- **One shared shopping list that works offline.** Two people can edit it live.
+  The Master List keeps every ingredient ever logged with editable default
+  quantities. On a phone it installs as a PWA; while offline, checks, additions
+  and edits queue in IndexedDB and replay idempotently through a typed LiveView
+  boundary when the connection returns. **Clear bought** tidies the active list.
+- **Chat that confirms.** Ask in plain language. Deterministic rules handle the
+  common cases; the model proposes actions and prose, typed validators and
+  handlers commit, and every write comes back as a card. No model writes to the
+  database, and plan approval still goes through the waste gate.
+- **Nutrition stays hidden unless you opt in.** Users who have not enabled
+  nutrition never see calories, macros, targets or judgmental food language
+  anywhere, including chat. Goals and assumed meals still guide planning
+  silently, and every model output passes through `Mise.Nutrition.filter/2`.
 
 ## How it fits together
 
@@ -56,13 +111,27 @@ flowchart LR
   App -. optional .-> Food["Open Food Facts / USDA"]
 ```
 
-One container serves the app and stores everything in `/data`. Optional integrations (LLM chat and photo import, barcode lookups, OAuth) stay off until configured.
+One container serves the app and stores everything in `/data`. Optional
+integrations (LLM chat and photo import, barcode lookups, OAuth) stay off until
+configured.
+
+## Scope and limits
+
+Mise is built for one trusted household on one node, not as a multi-tenant
+service. TLS, DNS, tunnels and reverse proxies belong to the operator. Public
+`/r/:slug`, `/browse` and cookbook pages are read-only; there is no public write
+API and no self-registration. Offline support covers an already-open shopping list
+rather than caching authenticated HTML. Deferred work (push notifications,
+smart scales, CRDT sync, multi-household sharing, an MIP solver) is recorded in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#known-limitations--follow-ups) and
+[`mise-spec.md`](mise-spec.md) §7.
 
 ## Learn more
 
+- [`docs/GALLERY.md`](docs/GALLERY.md): the full screenshot and GIF gallery.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the parts fit and where to find them.
 - [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md): tables and invariants.
-- [`docs/API.md`](docs/API.md): public recipe pages and auth boundaries.
+- [`docs/API.md`](docs/API.md): public recipe pages, routes and auth boundaries.
 - [`docs/PLANNER.md`](docs/PLANNER.md): how the week is chosen and the waste gate works.
 - [`docs/NUTRITION_SAFETY.md`](docs/NUTRITION_SAFETY.md): how the nutrition boundary is enforced and tested.
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): Docker, Portainer, configuration, backups and restore.

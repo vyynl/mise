@@ -37,7 +37,7 @@ does not attempt to isolate households from each other.
 | Accounts | Admin-only provisioning, no self-registration; discoverable passkeys and TOTP; opaque session tokens hashed at rest; session renewal on login; logout deletes the token. |
 | Authorization | Every LiveView/controller write re-authorizes against the database; a revoked session writes nothing. |
 | CSRF | `protect_from_forgery` plus CSRF tokens on HTML forms; the LiveView socket is same-origin checked. |
-| Public surface | `/r/:slug` and `/browse` are GET-only and read-only regardless of cookies; rate limited per client. |
+| Public surface | `/`, `/recipes`, `/cookbooks`, `/cookbooks/:slug`, `/r/:slug` and `/browse` are read-only, GET-only public pages regardless of cookies; `/r/:slug`, `/browse` and the public listings are rate limited per client. |
 | Input | Ecto changesets and typed action validators; pinned query values; no `String.to_atom/1` on request input. |
 | SSRF | Recipe import resolves only public HTTP(S) hosts and re-checks every redirect hop (DNS rebinding after resolution remains a network-policy concern). |
 | LLM | Only the router/LLM context calls the provider; output is schema-constrained; model output never writes the database; rendered output passes `Nutrition.filter/2`. |

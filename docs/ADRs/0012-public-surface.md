@@ -25,7 +25,8 @@ manual entry, not a write API.
   ingredient rule.
 - There is no API token, OAuth scope, CORS write surface or JSON write endpoint
   for public clients.
-- Both routes use a per-client rate limit as a speed bump, not as authorization.
+- The public routes use a per-client rate limit as a speed bump, not as
+  authorization.
 - The canonical URL in JSON-LD derives from `PUBLIC_URL` (ADR 0013), so a
   self-hosted instance produces correct absolute links without trusting the
   request `Host` header.

@@ -90,7 +90,9 @@ Reconciliation (`sync_for_plan/1`) owns plan-derived rows. In replay:
 - a checked plan row survives unapproval and a replayed check is `:unchanged`.
 
 The same guards now live in `update_item/3` and `delete_item/2`, so no surface
-can reach a plan row by another route.
+can reach a plan row by another route. The outbox has no master-list operation:
+Master List moves and check-offs stay online-only (the UI disables them while
+offline) rather than inventing an untyped queue path.
 
 ### 5. A batch is ordered, bounded, and announces once
 

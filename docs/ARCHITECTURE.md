@@ -1,12 +1,14 @@
 # Architecture
 
-**Status:** Auth, Ingredients, Recipes, planning profiles, week plans, the
-meal planner (pool, solver, waste audit, approval gate, narrative), the planner
-UI with persisted approval, the shopping list with live co-edit and offline
-outbox replay, the nutrition-safety filter, the LLM boundary, the router/action
-pipeline, its production typed handlers, the chat surface, and the PWA shell are
-implemented and deployed as a single container. Deployment, security and
-contributor docs ship with it (see `mise-spec.md` §7).
+**Status:** Auth, Ingredients, Recipes (including the live Markdown block
+editor, cook mode and ratings), Cookbooks, planning profiles, week plans,
+manual schedule blocks, the meal planner (pool, solver, waste audit, approval
+gate, narrative), the planner UI with persisted approval, the Home dashboard,
+the shopping list with live co-edit and offline outbox replay, the
+nutrition-safety filter, the LLM boundary, the router/action pipeline, its
+production typed handlers, the chat surface, and the PWA shell are implemented
+and deployed as a single container. Deployment, security and contributor docs
+ship with it (see `mise-spec.md` §7).
 
 Mise is a Phoenix 1.8 / LiveView / Ecto / SQLite application. Domain code is
 split into contexts that own their tables; cross-context writes go through
@@ -22,11 +24,13 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Cookbooks` | `cookbooks`, `cookbook_chapters`, `cookbook_recipes` | Cookbook metadata, cover images, Markdown chapters, recipe ordering/membership, and public read-only cookbook pages; reads recipes and cascades publish state through `Mise.Recipes.InternalApi` |
 | `Mise.Planning` | `planning_profiles`, `planning_variety_tunables`, `planning_preference_statements`, `planning_fallback_meals` | `Mise.Planning.InternalApi` (reads) for planner |
 | `Mise.WeekPlans` | `week_plans`, `week_plan_slots`, `week_plan_prep_sessions` | `Mise.WeekPlans.InternalApi` for planner/shopping; Sunday-start weeks and typed prep producers |
+| `Mise.Schedule` | `schedule_blocks` | Owner-scoped manual calendar blocks; `Mise.Schedule.InternalApi` reads blocked minutes for the planner |
+| `Mise.Dashboard` | - | Read-only Home summary: owner-only nutrition bars, today's planned meals, featured recipes; no tables |
 | `Mise.Planner` | `planner_waste_acknowledgements` | Pool, solver, waste audit, approval gate, narrative; slot writes go through `WeekPlans.InternalApi` |
 | `Mise.ShoppingList` | `shopping_lists`, `shopping_items`, `shopping_master_items` | Plan-derived, manual/rolling and master items; Pantry category moves go through `Ingredients.InternalApi`; offline replay through `replay_operation/2`/`replay_batch/2`; reads slots/approval through `WeekPlans.InternalApi` |
 | `Mise.Llm` (+ `Mise.Llm.Cache`) | `llm_cache` | The only provider caller; returns proposals, never writes domain tables |
 | `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
-| `Mise.Router.Handlers` | - | Production commit handlers for `plan.*`, `availability.*` and `shopping.*`, plus read-only recipe cards; no tables, no SQL |
+| `Mise.Router.Handlers` | - | Production commit handlers for `recipe.*`, `plan.*`, `availability.*`, `profile.*` and `shopping.*` (including read-only recipe cards); no tables, no SQL |
 | `Mise.Nutrition` | - | Cross-cutting nutrition filter; no tables |
 | `Mise.Backup` | - | WAL-safe snapshots, retention and offline restore (SQLite file) |
 | `Mise.PublicUrl` | - | Validates `PUBLIC_URL`; derives endpoint, WebAuthn, OAuth and cookie settings |
@@ -262,15 +266,18 @@ accounted for automatically. External calendar sync is intentionally deferred.
 
 ## Public surface
 
-`/`, `/recipes`, `/r/:slug` and `/browse` are unauthenticated and read-only when
-no session is present. Anonymous `/` shows a public recipe spotlight; anonymous
-`/recipes` lists only published recipes. Signed-in `/` and `/recipes` keep the
-household dashboard and full recipe catalog. Public pages run through the
-rate-limiting plug and define no write routes. `/r/:slug` mounts the shared cook
-interface LiveView without an auth gate; its step and timer events are
-session-local and perform no database writes. `public` controls whether a recipe
-appears in the public listings; every recipe still has a public URL at
-`/r/:slug`, as the spec requires.
+`/`, `/recipes`, `/cookbooks`, `/cookbooks/:slug`, `/r/:slug` and `/browse` are
+unauthenticated and read-only when no session is present. Anonymous `/` shows a
+public recipe spotlight; anonymous `/recipes` lists only published recipes, and
+anonymous `/cookbooks` lists only public cookbooks. Signed-in `/` and `/recipes`
+keep the household dashboard and full recipe catalog; signed-in cookbook pages
+add editor links. Public pages run through the rate-limiting plug and define no
+write routes. `/r/:slug` mounts the shared cook interface LiveView without an
+auth gate; its step and timer events are session-local and perform no database
+writes. `public` controls whether a recipe appears in the public listings; every
+recipe still has a public URL at `/r/:slug`, as the spec requires. Publishing a
+cookbook cascades `public: true` to its member recipes through
+`Recipes.InternalApi`.
 
 ## Nutrition safety
 
@@ -549,8 +556,22 @@ single `max-w-3xl`.
 
 Shared primitives live in `MiseWeb.CoreComponents`: `page_header`,
 `section_card`, `empty_state`, `field`, `checkbox_field`, `toolbar`, `badge`,
-`stat`, `drawer`, and `confirm`. Drawers are native `<dialog>` elements opened
-with `JS.show`; confirmations use `data-confirm`.
+`stat`, `drawer`, `markdown_body`, `markdown_textarea`, and `confirm`. Drawers
+are native `<dialog>` elements opened with `JS.show`; confirmations use
+`data-confirm`. Markdown inputs are live block editors: unfocused blocks render
+formatted Markdown (including editable pipe tables), focused blocks expose raw
+Markdown with a formatting toolbar, list continuation and indentation helpers.
+
+## Home dashboard
+
+`Mise.Dashboard.summary/1` assembles the signed-in Home view in one read-only
+pass: the owner's nutrition overview (rendered only when `show_nutrition: true`),
+today's planned meals with leftovers and cook labels, recent public recipes not
+already on the plan, and shortcut counts. Macro progress bars are explicit
+progressbar elements with accessible labels and target ratios; hidden-nutrition
+users receive no nutrition block, values or bars. The LiveView loads the summary
+with `assign_async` and subscribes to `planning:user:<id>` so a display-flag
+change clears the nutrition block immediately.
 
 ## Planner UI and approval
 

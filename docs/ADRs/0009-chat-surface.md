@@ -11,14 +11,14 @@ was missing was the handler layer and a surface, plus an explicit answer to
 
 ## Decisions
 
-### 1. One handler module owns the eight commit paths
+### 1. One handler module owns the commit paths
 
-`Mise.Router.Handlers` implements `plan.propose`, `plan.approve`,
-`plan.edit_slot`, `plan.waste_resolve`, `shopping.add`, `shopping.check`,
-`shopping.remove` and `shopping.move_category`. `Handlers.map/0` registers only
-those IDs; there is no `:default` handler. An intent without a handler still
-clarifies with `:handler_unavailable`, so the empty-handler guarantee survives
-for `recipe.*`, `availability.*`, and `profile.*`.
+The first chat wave implemented eight commit paths in `Mise.Router.Handlers`:
+`plan.propose`, `plan.approve`, `plan.edit_slot`, `plan.waste_resolve`,
+`shopping.add`, `shopping.check`, `shopping.remove` and
+`shopping.move_category`. The addendum below extends the map to every chat
+intent; there is still no `:default` handler, so an unmapped intent clarifies
+with `:handler_unavailable`.
 
 Each handler does the same four things in order:
 

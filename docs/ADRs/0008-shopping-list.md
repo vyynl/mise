@@ -11,7 +11,8 @@ optimistic update to have a revert path. No shopping context existed.
 
 ### 1. `Mise.ShoppingList` owns the shopping tables
 
-The new context owns `shopping_lists` and `shopping_items`. It reads recipes
+The new context owns `shopping_lists`, `shopping_items` and (from the Master
+List wave) `shopping_master_items`. It reads recipes
 through `Recipes.InternalApi` and slots/approval through
 `WeekPlans.InternalApi`; it never writes another context's tables. The product
 is one household, so a single default list row is created lazily on the first

@@ -29,8 +29,7 @@ PUBLIC_URL=https://mise.example.com mix phx.server
 Every change must pass:
 
 ```bash
-mix compile --warnings-as-errors && mix format --check-formatted && mix credo --strict && mix test
-mix mise.docs_check
+mix compile --warnings-as-errors && mix format --check-formatted && mix credo --strict && mix test && mix mise.docs_check
 mix assets.build   # when JS/CSS changed
 ```
 
@@ -43,9 +42,14 @@ Do not commit on red. Format before committing (`mix format`).
   LiveView tests for interaction, golden-path tests for safety claims.
 - Update the docs and ADR in the same change. A new public module, endpoint,
   policy or deployment assumption without a doc update is incomplete.
-- Never commit secrets, `.env`, database files, `notes/`, `.claude/`, or the
-  agent-facing `AGENTS.md`/`CLAUDE.md`. They are git-ignored for a reason.
-- Do not commit build output under `priv/static/assets/`.
+- Never commit secrets, `.env`, database files, preview seed scripts, `notes/`,
+  `.claude/`, or the agent-facing `AGENTS.md`/`CLAUDE.md`. They are git-ignored
+  for a reason.
+- Do not commit build output under `priv/static/assets/` or preview uploads
+  under `priv/static/uploads/`.
+- Screenshots and GIFs belong under `docs/screenshots/` and `docs/media/` only
+  when web-optimized and referenced from `README.md` or another shipped doc.
+  Refresh them against a local seeded preview and keep the seed out of git.
 
 ## Project rules
 
