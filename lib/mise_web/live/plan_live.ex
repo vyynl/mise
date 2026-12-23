@@ -26,6 +26,8 @@ defmodule MiseWeb.PlanLive do
   alias Mise.Planner.Narrative
   alias Mise.Recipes.InternalApi, as: RecipesApi
   alias Mise.Recipes.Recipe
+  alias Mise.Schedule
+  alias Mise.Schedule.Block
   alias Mise.ShoppingList
   alias Mise.Week
   alias Mise.WeekPlans
@@ -50,6 +52,13 @@ defmodule MiseWeb.PlanLive do
       |> assign(:prep_by_id, %{})
       |> assign(:prep_recipes, [])
       |> assign(:grid, [])
+      |> assign(:blocks_by_date, %{})
+      |> assign(:calendar_budgets, %{})
+      |> assign(:selected_day, nil)
+      |> assign(:editing_block, nil)
+      |> assign(:block_form, empty_block_form())
+      |> assign(:block_errors, [])
+      |> assign(:block_nonce, 0)
       |> assign(:recipes, %{})
       |> assign(:users, [])
       |> assign(:users_by_id, %{})
@@ -88,6 +97,8 @@ defmodule MiseWeb.PlanLive do
           |> assign(:proposal_recipes, %{})
           |> assign(:narrative, nil)
           |> assign(:editing_slot, nil)
+          |> assign(:selected_day, nil)
+          |> assign(:editing_block, nil)
 
         {:noreply, if(connected?(socket), do: load_week(socket), else: socket)}
 
@@ -129,6 +140,59 @@ defmodule MiseWeb.PlanLive do
            editing_slot: slot,
            slot_nonce: socket.assigns.slot_nonce + 1
          )}
+    end
+  end
+
+  def handle_event("open_day", %{"date" => date}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} ->
+        case Date.from_iso8601(to_string(date)) do
+          {:ok, date} ->
+            {:noreply,
+             socket
+             |> assign(:selected_day, date)
+             |> assign(:editing_block, nil)
+             |> assign(:block_form, default_block_form(date))
+             |> assign(:block_errors, [])
+             |> assign(:block_nonce, socket.assigns.block_nonce + 1)}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "That calendar day is not valid.")}
+        end
+
+      {:error, _} ->
+        unauthenticated(socket)
+    end
+  end
+
+  def handle_event("edit_block", %{"id" => id}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> {:noreply, open_block_editor(socket, user, id)}
+      {:error, _} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("block_form_changed", %{"block" => params}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} ->
+        {:noreply, assign(socket, :block_form, Map.merge(socket.assigns.block_form, params))}
+
+      {:error, _} ->
+        unauthenticated(socket)
+    end
+  end
+
+  def handle_event("save_block", %{"block" => params}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> save_block(socket, user, params)
+      {:error, _} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("delete_block", %{"id" => id}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> delete_block(socket, user, id)
+      {:error, _} -> unauthenticated(socket)
     end
   end
 
@@ -249,6 +313,25 @@ defmodule MiseWeb.PlanLive do
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
+  defp open_block_editor(socket, user, id) do
+    case Schedule.get_block(parse_id_or_nil(id)) do
+      nil ->
+        put_flash(socket, :error, "That schedule block no longer exists.")
+
+      %Block{} = block ->
+        if block.user_id == user.id or Accounts.admin?(user) do
+          socket
+          |> assign(:selected_day, block.date)
+          |> assign(:editing_block, block)
+          |> assign(:block_form, block_to_form(block))
+          |> assign(:block_errors, [])
+          |> assign(:block_nonce, socket.assigns.block_nonce + 1)
+        else
+          put_flash(socket, :error, "You can only edit your own schedule blocks.")
+        end
+    end
+  end
+
   # ---------------------------------------------------------------------------
   # Render
   # ---------------------------------------------------------------------------
@@ -300,6 +383,19 @@ defmodule MiseWeb.PlanLive do
           <.badge :if={!@week_plan.approved_at} tone={:warning}>draft</.badge>
         </div>
       </div>
+
+      <.calendar_preview
+        :if={@week_plan}
+        grid={@grid}
+        slots={@slots}
+        prep_by_date={@prep_by_date}
+        prep_by_id={@prep_by_id}
+        blocks_by_date={@blocks_by_date}
+        calendar_budgets={@calendar_budgets}
+        recipes={@recipes}
+        users_by_id={@users_by_id}
+        current_user={@current_user}
+      />
 
       <.next_week_panel
         :if={@panel}
@@ -454,6 +550,18 @@ defmodule MiseWeb.PlanLive do
           <p class="text-sm muted">Choose a meal row to edit it.</p>
         <% end %>
       </.drawer>
+
+      <.schedule_block_drawer
+        :if={@week_plan}
+        selected_day={@selected_day}
+        editing_block={@editing_block}
+        block_form={@block_form}
+        block_errors={@block_errors}
+        block_nonce={@block_nonce}
+        blocks_by_date={@blocks_by_date}
+        users_by_id={@users_by_id}
+        current_user={@current_user}
+      />
 
       <p :if={@week_plan == nil} class="mt-6 text-sm muted">
         No plan for this week. <.link navigate={~p"/plans"} class="link">Start one</.link>.
@@ -774,6 +882,7 @@ defmodule MiseWeb.PlanLive do
       <span :if={@slot.batch_size > 1} class="badge badge-ghost badge-xs">
         {@slot.batch_size}×
       </span>
+      <span :if={Map.get(@slot, :locked, false)} class="badge badge-outline badge-xs">locked</span>
       <span :if={@slot.cook_user_id} class="hidden shrink-0 text-xs muted sm:inline">
         {user_name(@slot.cook_user_id, @users_by_id)}
       </span>
@@ -892,6 +1001,295 @@ defmodule MiseWeb.PlanLive do
         </button>
       </div>
     </form>
+    """
+  end
+
+  attr :grid, :list, required: true
+  attr :slots, :list, required: true
+  attr :prep_by_date, :map, required: true
+  attr :prep_by_id, :map, required: true
+  attr :blocks_by_date, :map, required: true
+  attr :calendar_budgets, :map, required: true
+  attr :recipes, :map, required: true
+  attr :users_by_id, :map, required: true
+  attr :current_user, :any, required: true
+
+  defp calendar_preview(assigns) do
+    ~H"""
+    <section class="index-card mt-4 p-4" id="week-calendar" aria-labelledby="calendar-heading">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 id="calendar-heading" class="font-display text-lg font-semibold">Calendar preview</h2>
+          <p class="text-sm muted">
+            Click a day to add a schedule block. Recurring blocks repeat on the same
+            weekday, and the planner adjusts that cook's dinner budget for blocked time.
+          </p>
+        </div>
+        <span class="badge badge-ghost badge-sm">Week view</span>
+      </div>
+
+      <div class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+        <article
+          :for={{date, meals} <- @grid}
+          id={"calendar-day-#{Date.to_iso8601(date)}"}
+          class={[
+            "rounded-box border border-base-300 p-2",
+            date == Date.utc_today() && "border-primary/60 bg-primary/5"
+          ]}
+        >
+          <button
+            type="button"
+            class="flex w-full items-center justify-between gap-2 rounded-field px-1 py-1 text-left hover:bg-base-200"
+            phx-click={
+              JS.push("open_day", value: %{"date" => Date.to_iso8601(date)})
+              |> open_drawer("schedule-block-editor")
+            }
+            aria-label={"Open #{Calendar.strftime(date, "%A %d %b")} schedule"}
+          >
+            <span class="font-display text-sm font-semibold">{Calendar.strftime(date, "%a")}</span>
+            <span class="text-xs muted">{Calendar.strftime(date, "%d %b")}</span>
+          </button>
+
+          <div
+            :for={occurrence <- Map.get(@blocks_by_date, date, [])}
+            class="mt-1 rounded-field border border-secondary/30 bg-secondary/10 px-2 py-1 text-xs"
+          >
+            <p class="truncate font-medium">{occurrence.block.title}</p>
+            <p class="truncate opacity-70">
+              {block_time_text(occurrence.block)} · {user_name(
+                occurrence.block.user_id,
+                @users_by_id
+              )}
+            </p>
+            <p :if={occurrence.block.repeat_weeks > 0} class="truncate opacity-60">
+              {Schedule.recurrence_label(occurrence.block)}
+            </p>
+          </div>
+
+          <div class="mt-2 space-y-1">
+            <div
+              :for={{slot_type, slot} <- calendar_slots(meals)}
+              class="flex items-center gap-1 text-xs"
+            >
+              <span class="shrink-0 font-medium" title={Week.slot_label(slot_type)}>
+                {short_slot_label(slot_type)}
+              </span>
+              <span class="truncate muted">
+                {calendar_slot_title(slot, @slots, @prep_by_id, @recipes)}
+              </span>
+            </div>
+            <p
+              :if={Map.get(@prep_by_date, date, []) != []}
+              class="truncate text-xs text-primary"
+            >
+              Prep: {Map.get(@prep_by_date, date, []) |> Enum.map_join(", ", &safe_prep_label/1)}
+            </p>
+          </div>
+
+          <div class="mt-2 border-t border-base-200 pt-2 text-[11px] muted">
+            {calendar_budget_text(Map.get(@calendar_budgets, date))}
+            <span :if={day_count(meals) > 0}>
+              · {day_active_minutes(meals, Map.get(@prep_by_date, date, []), @recipes)} min planned
+            </span>
+          </div>
+        </article>
+      </div>
+    </section>
+    """
+  end
+
+  attr :selected_day, :any, required: true
+  attr :editing_block, :any, required: true
+  attr :block_form, :map, required: true
+  attr :block_errors, :list, required: true
+  attr :block_nonce, :integer, required: true
+  attr :blocks_by_date, :map, required: true
+  attr :users_by_id, :map, required: true
+  attr :current_user, :any, required: true
+
+  defp schedule_block_drawer(assigns) do
+    ~H"""
+    <.drawer
+      id="schedule-block-editor"
+      title={if @editing_block, do: "Edit schedule block", else: "Day schedule"}
+    >
+      <div
+        :if={@selected_day}
+        id={"schedule-block-editor-open-#{@block_nonce}"}
+        phx-mounted={open_drawer("schedule-block-editor")}
+      >
+      </div>
+
+      <div class="space-y-4">
+        <div :if={@selected_day}>
+          <p class="text-sm font-medium">{Calendar.strftime(@selected_day, "%A %d %b %Y")}</p>
+
+          <div
+            :if={Map.get(@blocks_by_date, @selected_day, []) != []}
+            class="mt-2 space-y-2"
+          >
+            <div
+              :for={occurrence <- Map.get(@blocks_by_date, @selected_day, [])}
+              class="flex items-start justify-between gap-2 rounded-field border border-base-200 p-2"
+            >
+              <div class="min-w-0">
+                <p class="text-sm font-medium">{occurrence.block.title}</p>
+                <p class="text-xs muted">
+                  {block_time_text(occurrence.block)} · {user_name(
+                    occurrence.block.user_id,
+                    @users_by_id
+                  )}
+                </p>
+                <p :if={occurrence.block.repeat_weeks > 0} class="text-xs muted">
+                  {Schedule.recurrence_label(occurrence.block)}
+                </p>
+              </div>
+              <div class="flex shrink-0 gap-1">
+                <button
+                  :if={occurrence.block.user_id == @current_user.id or Accounts.admin?(@current_user)}
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  phx-click={
+                    JS.push("edit_block", value: %{"id" => occurrence.block.id})
+                    |> open_drawer("schedule-block-editor")
+                  }
+                >
+                  Edit
+                </button>
+                <button
+                  :if={occurrence.block.user_id == @current_user.id or Accounts.admin?(@current_user)}
+                  type="button"
+                  class="btn btn-ghost btn-xs text-error"
+                  phx-click="delete_block"
+                  phx-value-id={occurrence.block.id}
+                  data-confirm="Delete this schedule block?"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+          <p
+            :if={Map.get(@blocks_by_date, @selected_day, []) == []}
+            class="mt-2 text-xs muted"
+          >
+            No schedule blocks on this day yet.
+          </p>
+        </div>
+
+        <form
+          id="schedule-block-form"
+          phx-change="block_form_changed"
+          phx-submit="save_block"
+          class="space-y-3 border-t border-base-200 pt-3"
+        >
+          <input type="hidden" name="block[id]" value={@editing_block && @editing_block.id} />
+          <p :for={message <- @block_errors} class="rounded-field bg-error/10 p-2 text-sm text-error">
+            {message}
+          </p>
+
+          <.field for="schedule-block-title" label="What is happening?">
+            <input
+              id="schedule-block-title"
+              type="text"
+              name="block[title]"
+              value={@block_form["title"]}
+              maxlength="120"
+              placeholder="e.g. D&D night"
+              required
+              class="input input-bordered w-full"
+            />
+          </.field>
+
+          <.field for="schedule-block-date" label="Date (first occurrence)">
+            <input
+              id="schedule-block-date"
+              type="date"
+              name="block[date]"
+              value={@block_form["date"]}
+              required
+              class="input input-bordered w-full"
+            />
+          </.field>
+
+          <.checkbox_field
+            id="schedule-block-all-day"
+            name="block[all_day]"
+            label="All day"
+            checked={@block_form["all_day"] == "true"}
+          />
+
+          <div class="grid gap-3 sm:grid-cols-2">
+            <.field for="schedule-block-start" label="Starts">
+              <input
+                id="schedule-block-start"
+                type="time"
+                name="block[starts_at]"
+                value={@block_form["starts_at"]}
+                class="input input-bordered w-full"
+              />
+            </.field>
+            <.field for="schedule-block-end" label="Ends">
+              <input
+                id="schedule-block-end"
+                type="time"
+                name="block[ends_at]"
+                value={@block_form["ends_at"]}
+                class="input input-bordered w-full"
+              />
+            </.field>
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-2">
+            <.field for="schedule-block-repeat" label="Repeats">
+              <select
+                id="schedule-block-repeat"
+                name="block[repeat_weeks]"
+                class="select select-bordered w-full"
+              >
+                <option
+                  :for={{value, label} <- Block.repeat_options()}
+                  value={value}
+                  selected={@block_form["repeat_weeks"] == to_string(value)}
+                >
+                  {label}
+                </option>
+              </select>
+            </.field>
+            <.field for="schedule-block-ends-on" label="Repeat until (optional)">
+              <input
+                id="schedule-block-ends-on"
+                type="date"
+                name="block[ends_on]"
+                value={@block_form["ends_on"]}
+                class="input input-bordered w-full"
+              />
+            </.field>
+          </div>
+
+          <p class="text-xs muted">
+            Recurring blocks repeat on the first date's weekday. The planner reduces
+            that cook's dinner active-minute budget for blocked time.
+          </p>
+
+          <div class="flex justify-end gap-2">
+            <button
+              :if={@editing_block}
+              type="button"
+              class="btn btn-error btn-outline btn-sm"
+              phx-click="delete_block"
+              phx-value-id={@editing_block.id}
+              data-confirm="Delete this schedule block?"
+            >
+              Delete
+            </button>
+            <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Saving…">
+              {if @editing_block, do: "Save block", else: "Add block"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </.drawer>
     """
   end
 
@@ -1435,9 +1833,21 @@ defmodule MiseWeb.PlanLive do
         blockers_count =
           length(readiness) + length(waste_blockers) + if(slots == [], do: 1, else: 0)
 
+        occurrences = Schedule.occurrences_for_week(week_plan.week_start_date)
+        blocked_minutes = Schedule.blocked_minutes_for_week(week_plan.week_start_date)
+
         socket
         |> assign(:week_plan, week_plan)
         |> assign(:slots, slots)
+        |> assign(:blocks_by_date, Enum.group_by(occurrences, & &1.date))
+        |> assign(
+          :calendar_budgets,
+          calendar_budgets(
+            week_plan.week_start_date,
+            blocked_minutes,
+            socket.assigns.current_user
+          )
+        )
         |> assign(:prep_sessions, prep_sessions)
         |> assign(:prep_by_date, Enum.group_by(prep_sessions, & &1.date))
         |> assign(:prep_by_id, Map.new(prep_sessions, &{&1.id, &1}))
@@ -1816,6 +2226,79 @@ defmodule MiseWeb.PlanLive do
     |> push_event("slot-saved", %{})
   end
 
+  defp save_block(socket, user, params) do
+    result = save_block_result(user, params)
+
+    case result do
+      {:ok, block} ->
+        {:noreply,
+         socket
+         |> load_week()
+         |> invalidate_next_proposal()
+         |> assign(:editing_block, nil)
+         |> assign(:selected_day, block.date)
+         |> assign(:block_form, block_to_form(block))
+         |> assign(:block_errors, [])
+         |> push_event("close-dialog", %{id: "schedule-block-editor"})
+         |> put_flash(:info, "Schedule block saved.")}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply,
+         socket
+         |> assign(:block_form, Map.merge(socket.assigns.block_form, params))
+         |> assign(:block_errors, [slot_error_message(changeset)])}
+
+      {:error, :forbidden} ->
+        {:noreply, put_flash(socket, :error, "You can only edit your own schedule blocks.")}
+
+      {:error, :not_found} ->
+        {:noreply, put_flash(socket, :error, "That schedule block no longer exists.")}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Could not save that schedule block.")}
+    end
+  end
+
+  defp save_block_result(user, params) do
+    attrs = block_attrs(params)
+
+    case parse_id_or_nil(params["id"]) do
+      nil ->
+        Schedule.create_block(attrs, user)
+
+      id ->
+        case Schedule.get_block(id) do
+          nil -> {:error, :not_found}
+          %Block{} = block -> Schedule.update_block(block, attrs, user)
+        end
+    end
+  end
+
+  defp delete_block(socket, user, id) do
+    case Schedule.get_block(parse_id_or_nil(id)) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "That schedule block no longer exists.")}
+
+      %Block{} = block ->
+        case Schedule.delete_block(block, user) do
+          {:ok, _deleted} ->
+            {:noreply,
+             socket
+             |> load_week()
+             |> invalidate_next_proposal()
+             |> assign(:editing_block, nil)
+             |> assign(:block_errors, [])
+             |> put_flash(:info, "Schedule block removed.")}
+
+          {:error, :forbidden} ->
+            {:noreply, put_flash(socket, :error, "You can only delete your own schedule blocks.")}
+
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "Could not delete that schedule block.")}
+        end
+    end
+  end
+
   defp propose_plan(socket, user) do
     case Planner.propose(socket.assigns.week_plan, show_nutrition: user.show_nutrition) do
       {:ok, proposal} ->
@@ -1979,6 +2462,106 @@ defmodule MiseWeb.PlanLive do
       batch_size: parse_id_or_nil(params["batch_size"]) || 1,
       active_minutes: integer(params["active_minutes"])
     }
+  end
+
+  defp empty_block_form do
+    %{
+      "title" => "",
+      "date" => "",
+      "all_day" => "false",
+      "starts_at" => "",
+      "ends_at" => "",
+      "repeat_weeks" => "0",
+      "ends_on" => ""
+    }
+  end
+
+  defp default_block_form(%Date{} = date) do
+    Map.put(empty_block_form(), "date", Date.to_iso8601(date))
+  end
+
+  defp block_to_form(%Block{} = block) do
+    %{
+      "title" => block.title || "",
+      "date" => block.date && Date.to_iso8601(block.date),
+      "all_day" => to_string(block.all_day),
+      "starts_at" => time_input(block.starts_at),
+      "ends_at" => time_input(block.ends_at),
+      "repeat_weeks" => to_string(block.repeat_weeks || 0),
+      "ends_on" => (block.ends_on && Date.to_iso8601(block.ends_on)) || ""
+    }
+  end
+
+  defp time_input(nil), do: ""
+  defp time_input(%Time{} = time), do: Calendar.strftime(time, "%H:%M")
+
+  defp block_attrs(params) do
+    %{
+      title: blank_to_nil(params["title"]),
+      date: parse_date(params["date"]),
+      all_day: params["all_day"] == "true",
+      starts_at: blank_to_nil(params["starts_at"]),
+      ends_at: blank_to_nil(params["ends_at"]),
+      repeat_weeks: integer(params["repeat_weeks"]) || 0,
+      ends_on: parse_date(params["ends_on"])
+    }
+  end
+
+  defp calendar_budgets(week_start, blocked_minutes, user) do
+    profile = Mise.Planning.get_profile_by_user(user)
+
+    Map.new(Week.dates(week_start), fn date ->
+      raw = profile && Mise.Planning.time_budget_for(profile, date)
+      blocked = Map.get(blocked_minutes, {user.id, date}, 0)
+      effective = if is_integer(raw), do: max(raw - blocked, 0), else: nil
+      {date, %{raw: raw, blocked: blocked, effective: effective}}
+    end)
+  end
+
+  defp calendar_budget_text(nil), do: "No cooking profile"
+
+  defp calendar_budget_text(%{raw: nil}), do: "No cooking profile"
+
+  defp calendar_budget_text(%{raw: raw, blocked: blocked, effective: effective}) do
+    if blocked > 0 do
+      "Cook budget #{effective}/#{raw} min · blocked #{blocked}"
+    else
+      "Cook budget #{raw} min"
+    end
+  end
+
+  defp block_time_text(%Block{all_day: true}), do: "All day"
+
+  defp block_time_text(%Block{starts_at: %Time{} = starts_at, ends_at: %Time{} = ends_at}) do
+    "#{Calendar.strftime(starts_at, "%H:%M")} - #{Calendar.strftime(ends_at, "%H:%M")}"
+  end
+
+  defp block_time_text(_block), do: "Time not set"
+
+  defp short_slot_label(:breakfast), do: "B"
+  defp short_slot_label(:lunch), do: "L"
+  defp short_slot_label(:dinner), do: "D"
+  defp short_slot_label(:snack), do: "S"
+  defp short_slot_label(other), do: to_string(other)
+
+  defp calendar_slots(meals) do
+    for {slot_type, slots} <- meals,
+        slot <- Enum.reject(slots, &(&1.source == :skip)) do
+      {slot_type, slot}
+    end
+  end
+
+  defp calendar_slot_title(slot, slots, prep_by_id, recipes) do
+    case slot.source do
+      :planned ->
+        recipe_title(recipes, slot.recipe_id) || "No recipe yet"
+
+      :leftover ->
+        recipe_title(recipes, display_recipe_id(slot, slots, prep_by_id)) || "Leftovers"
+
+      other ->
+        source_label(other)
+    end
   end
 
   defp parse_date(value) when is_binary(value) do

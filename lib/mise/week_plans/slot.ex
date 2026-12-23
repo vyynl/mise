@@ -41,6 +41,7 @@ defmodule Mise.WeekPlans.Slot do
     field :prep_session_ref, :string, virtual: true
     field :batch_size, :integer, default: 1
     field :override_notes, :string
+    field :locked, :boolean, default: false
 
     belongs_to :week_plan, Mise.WeekPlans.WeekPlan
     belongs_to :eater, Mise.Accounts.User, foreign_key: :user_id
@@ -65,7 +66,8 @@ defmodule Mise.WeekPlans.Slot do
       :leftover_of_slot_id,
       :prep_session_id,
       :batch_size,
-      :override_notes
+      :override_notes,
+      :locked
     ])
     |> validate_required([:date, :slot_type, :user_id, :source, :batch_size])
     |> validate_inclusion(:slot_type, @slot_types)
@@ -113,10 +115,12 @@ defmodule Mise.WeekPlans.Slot do
         |> put_change(:leftover_of_slot_id, nil)
         |> put_change(:prep_session_id, nil)
         |> put_change(:cook_user_id, nil)
+        |> put_change(:locked, false)
 
       :leftover ->
         changeset
         |> put_change(:recipe_id, nil)
+        |> put_change(:locked, false)
         |> normalize_prep_link()
 
       :planned ->

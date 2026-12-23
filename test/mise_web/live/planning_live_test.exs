@@ -30,6 +30,45 @@ defmodule MiseWeb.PlanningLiveTest do
     assert html =~ "Which meals do you normally eat"
   end
 
+  test "an admin can configure cooking and availability for another member", %{conn: conn} do
+    admin = admin_fixture(%{show_nutrition: false})
+    member = user_fixture(%{display_name: "Partner"})
+    conn = log_in(conn, admin)
+    {:ok, view, html} = live(conn, ~p"/settings/planning")
+
+    assert html =~ "Household member"
+
+    html = render_change(view, "select_member", %{"user_id" => to_string(member.id)})
+
+    assert html =~ "Editing another member&#39;s profile" or
+             html =~ "Editing another member's profile"
+
+    render_submit(view, "save_profile", %{
+      "profile" => %{"skill_level" => "4", "leftover_preference" => "cook_own"},
+      "availability" => availability_params(%{"mon" => ["dinner"]}),
+      "time_budget" => budget_params(%{"mon" => "25"}),
+      "tunables" => tunable_params()
+    })
+
+    profile = Planning.get_profile_by_user(member.id)
+    assert profile.skill_level == 4
+    assert profile.leftover_preference == :cook_own
+    assert profile.availability["mon"] == ["dinner"]
+    assert profile.time_budget_minutes["mon"] == 25
+    assert Planning.get_profile_by_user(admin.id) == nil
+  end
+
+  test "a member cannot switch to another member's profile", %{conn: conn} do
+    member = user_fixture(%{display_name: "Member"})
+    other = user_fixture(%{display_name: "Other"})
+    conn = log_in(conn, member)
+    {:ok, view, _html} = live(conn, ~p"/settings/planning")
+
+    html = render_change(view, "select_member", %{"user_id" => to_string(other.id)})
+    assert html =~ "You can only edit your own profile."
+    refute :sys.get_state(view.pid).socket.assigns.selected_user.id == other.id
+  end
+
   test "saves profile fields, availability, budgets and tunables", %{conn: conn} do
     user = user_fixture()
     conn = log_in(conn, user)

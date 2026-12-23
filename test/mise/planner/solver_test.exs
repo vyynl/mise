@@ -811,12 +811,12 @@ defmodule Mise.Planner.SolverTest do
       assert selection.blocked_groups != []
     end
 
-    test "day budget rejects a second cook on the same day", %{
+    test "dinner budget constrains only dinner slots", %{
       user: user,
       profile: profile
     } do
       budgets =
-        Map.new(Mise.Week.days(), fn day -> {day, if(day == "tue", do: 60, else: 0)} end)
+        Map.new(Mise.Week.days(), fn day -> {day, if(day == "tue", do: 30, else: 0)} end)
 
       {:ok, _profile} =
         Mise.Planning.update_profile(profile, %{
@@ -831,7 +831,7 @@ defmodule Mise.Planner.SolverTest do
         recipe_fixture(
           user,
           %{
-            title: "Two-pan dinner",
+            title: "Long dinner",
             servings: 1,
             active_minutes: 40,
             prep_minutes: 5,

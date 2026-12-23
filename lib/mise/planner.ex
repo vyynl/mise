@@ -32,6 +32,7 @@ defmodule Mise.Planner do
   alias Mise.Planner.{Pool, Proposal, Solver, Waste, WasteAcknowledgement}
   alias Mise.Recipes.InternalApi, as: RecipesApi
   alias Mise.Repo
+  alias Mise.Schedule.InternalApi, as: ScheduleApi
   alias Mise.WeekPlans.InternalApi, as: WeekPlansApi
 
   @doc """
@@ -55,8 +56,18 @@ defmodule Mise.Planner do
       prep_sessions =
         Keyword.get_lazy(opts, :prep_sessions, fn -> WeekPlansApi.prep_sessions(week_plan) end)
 
+      blocked_minutes =
+        Keyword.get_lazy(opts, :blocked_minutes, fn ->
+          ScheduleApi.blocked_minutes_for_week(week_plan.week_start_date)
+        end)
+
       selection =
-        Solver.solve(slots, candidates, solver_opts(opts) ++ [prep_sessions: prep_sessions])
+        Solver.solve(
+          slots,
+          candidates,
+          solver_opts(opts) ++
+            [prep_sessions: prep_sessions, blocked_minutes: blocked_minutes]
+        )
 
       {:ok,
        %Proposal{

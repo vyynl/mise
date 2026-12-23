@@ -14,6 +14,45 @@ defmodule Mise.WeekPlansTest do
     %{user: user_fixture()}
   end
 
+  describe "schedule_recipe" do
+    test "creates a locked slot in a new week plan and refuses past dates", %{user: user} do
+      recipe = recipe_fixture(user, %{servings: 1}, ["1 each onion"])
+      date = Date.add(Date.utc_today(), 1)
+
+      assert {:ok, slot} = WeekPlans.schedule_recipe(recipe.id, date, :dinner, user)
+      assert slot.locked
+      assert slot.recipe_id == recipe.id
+      assert slot.user_id == user.id
+      assert slot.cook_user_id == user.id
+      assert slot.date == date
+      assert WeekPlans.get_week_plan(slot.week_plan_id).week_start_date == Week.start(date)
+
+      past = Date.add(Date.utc_today(), -1)
+      assert {:error, :past_date} = WeekPlans.schedule_recipe(recipe.id, past, :dinner, user)
+    end
+
+    test "overwrites the recipe on an existing slot", %{user: user} do
+      first = recipe_fixture(user, %{title: "First plan meal", servings: 1}, [])
+      second = recipe_fixture(user, %{title: "Second plan meal", servings: 1}, [])
+      date = week_start_fixture(1)
+      plan = week_plan_fixture(%{week_start_date: date})
+
+      slot =
+        slot_fixture(plan, user, %{
+          date: date,
+          slot_type: :dinner,
+          recipe_id: first.id,
+          cook_user_id: user.id
+        })
+
+      assert {:ok, updated} = WeekPlans.schedule_recipe(second.id, date, :dinner, user)
+      assert updated.id == slot.id
+      assert updated.recipe_id == second.id
+      assert updated.locked
+      assert length(WeekPlans.list_slots(plan)) == 1
+    end
+  end
+
   describe "week plans" do
     test "requires a Sunday", %{user: _user} do
       tuesday = Date.add(week_start_fixture(1), 1)

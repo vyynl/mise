@@ -53,6 +53,33 @@ defmodule Mise.PlannerTest do
       assert {:error, :no_candidates} = Planner.propose(plan, pool: [])
     end
 
+    test "a locked meal is preserved by the solver", %{user: user, plan: plan, slot: slot} do
+      locked = recipe_fixture(user, %{title: "Locked dinner", servings: 1}, ["150 g onion"])
+      other = recipe_fixture(user, %{title: "Other dinner", servings: 1}, ["150 g onion"])
+      date = plan.week_start_date
+
+      assert {:ok, locked_slot} = WeekPlans.schedule_recipe(locked.id, date, :dinner, user)
+      assert locked_slot.id == slot.id
+
+      assert {:ok, proposal} =
+               Planner.propose(plan,
+                 pool: [candidate_fixture(other)],
+                 preferred_limit: 1
+               )
+
+      assert proposal.selection.slot_updates == %{}
+
+      assert Enum.any?(
+               proposal.selection.proposed_slots,
+               &(&1.id == slot.id and &1.recipe_id == locked.id)
+             )
+
+      assert {:ok, 0} = Planner.apply(plan, proposal, user)
+      reloaded = WeekPlans.get_slot(slot.id)
+      assert reloaded.recipe_id == locked.id
+      assert reloaded.locked
+    end
+
     test "a pool candidate without recipe data does not crash", %{plan: plan} do
       ghost = %Candidate{
         recipe_id: 999_999,

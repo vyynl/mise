@@ -340,12 +340,36 @@ defmodule MiseWeb.ChatLiveTest do
       assert ShoppingList.plan_items(plan) != []
     end
 
-    test "an unimplemented intent clarifies instead of writing", %{conn: conn} do
+    test "sets a goal when the profile can compute targets", %{conn: conn} do
+      user = user_fixture(%{show_nutrition: true})
+
+      profile_fixture(user, %{
+        sex: :female,
+        age: 35,
+        height_cm: 170,
+        weight_kg: 65
+      })
+
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "my goal is to lose fat")
+      assert html =~ "Goal set to cut"
+
+      profile = Planning.get_profile_by_user(user.id)
+      assert profile.goals_opt_in
+      assert profile.goal == :cut
+    end
+
+    test "clarifies without writing when the profile has no metrics or targets", %{conn: conn} do
       user = user_fixture(%{show_nutrition: true})
       {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
 
       html = send_message(view, "my goal is to lose fat")
-      assert html =~ "can&#39;t do that from chat yet" or html =~ "can't do that from chat yet"
+      assert html =~ "body metrics or daily targets"
+
+      profile = Planning.get_profile_by_user(user.id)
+      refute profile.goals_opt_in
+      assert is_nil(profile.goal)
     end
 
     test "a yes confirmation applies the held proposal", %{conn: conn} do

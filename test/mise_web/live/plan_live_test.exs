@@ -8,6 +8,7 @@ defmodule MiseWeb.PlanLiveTest do
   alias Mise.Accounts
   alias Mise.Llm.Fixture
   alias Mise.Planner
+  alias Mise.Schedule
   alias Mise.ShoppingList
   alias Mise.WeekPlans
 
@@ -83,6 +84,87 @@ defmodule MiseWeb.PlanLiveTest do
 
       html = render_click(view, "panel_toggle_meal", %{"day" => "tue", "meal" => "lunch"})
       refute html =~ "Proposal for next week"
+    end
+  end
+
+  describe "calendar preview and schedule blocks" do
+    test "shows recurring blocks and adds and deletes a block from a day", %{conn: conn} do
+      user = user_fixture()
+      profile_fixture(user)
+      plan = week_plan_fixture(%{week_start_date: week_start_fixture(0)})
+      monday = Mise.Week.date_for(plan.week_start_date, "mon")
+
+      {:ok, _block} =
+        Schedule.create_block(
+          %{
+            title: "DnD night",
+            date: monday,
+            starts_at: "18:00",
+            ends_at: "21:00",
+            repeat_weeks: 1
+          },
+          user
+        )
+
+      conn = log_in(conn, user)
+
+      {:ok, view, html} = live(conn, ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
+
+      assert html =~ "Calendar preview"
+      assert html =~ "DnD night"
+      assert html =~ "Every Monday"
+      assert html =~ "blocked 180"
+      assert html =~ "Cook budget"
+
+      assert render_click(view, "open_day", %{"date" => Date.to_iso8601(monday)}) =~
+               "Day schedule"
+
+      assert has_element?(view, "#schedule-block-form")
+
+      html =
+        render_submit(view, "save_block", %{
+          "block" => %{
+            "title" => "D&D prep",
+            "date" => Date.to_iso8601(monday),
+            "all_day" => "false",
+            "starts_at" => "17:00",
+            "ends_at" => "17:30",
+            "repeat_weeks" => "2",
+            "ends_on" => ""
+          }
+        })
+
+      assert html =~ "Schedule block saved."
+      saved = Enum.find(Schedule.list_blocks(), &(&1.title == "D&D prep"))
+      assert saved.repeat_weeks == 2
+      assert saved.user_id == user.id
+
+      html = render_click(view, "delete_block", %{"id" => to_string(saved.id)})
+      assert html =~ "Schedule block removed."
+      assert Schedule.get_block(saved.id) == nil
+    end
+
+    test "validates a schedule block form", %{conn: conn} do
+      user = user_fixture()
+      profile_fixture(user)
+      plan = week_plan_fixture(%{week_start_date: week_start_fixture(0)})
+      conn = log_in(conn, user)
+
+      {:ok, view, _html} = live(conn, ~p"/plans/#{Date.to_iso8601(plan.week_start_date)}")
+
+      html =
+        render_submit(view, "save_block", %{
+          "block" => %{
+            "title" => "Bad time",
+            "date" => Date.to_iso8601(plan.week_start_date),
+            "all_day" => "false",
+            "starts_at" => "20:00",
+            "ends_at" => "19:00",
+            "repeat_weeks" => "1"
+          }
+        })
+
+      assert html =~ "must be after the start time"
     end
   end
 

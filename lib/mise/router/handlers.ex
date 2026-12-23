@@ -63,7 +63,7 @@ defmodule Mise.Router.Handlers do
     recipe.edit recipe.split recipe.pair
     plan.propose plan.approve plan.edit_slot plan.waste_resolve
     availability.set availability.override_week
-    profile.prefs_capture
+    profile.prefs_capture profile.goals_set
     shopping.add shopping.check shopping.remove shopping.move_category
   )
 
@@ -103,6 +103,9 @@ defmodule Mise.Router.Handlers do
 
   def commit(%Action{intent: "profile.prefs_capture"} = action, ctx),
     do: profile_prefs_capture(action, ctx)
+
+  def commit(%Action{intent: "profile.goals_set"} = action, ctx),
+    do: profile_goals_set(action, ctx)
 
   def commit(%Action{intent: "shopping.add"} = action, ctx), do: shopping_add(action, ctx)
   def commit(%Action{intent: "shopping.check"} = action, ctx), do: shopping_check(action, ctx)
@@ -1156,6 +1159,49 @@ defmodule Mise.Router.Handlers do
   end
 
   def approve_preference(_body, _actor), do: {:error, :forbidden}
+
+  # ---------------------------------------------------------------------------
+  # profile.goals_set
+  #
+  # A goal is only useful when the profile can compute targets: all four manual
+  # targets or body metrics plus a goal. A profile missing both clarifies and
+  # points at the planning page instead of saving a goal block that cannot
+  # resolve.
+  # ---------------------------------------------------------------------------
+
+  @goal_fields [
+    :goal,
+    :sex,
+    :age,
+    :height_cm,
+    :weight_kg,
+    :target_kcal,
+    :target_protein_g,
+    :target_carbs_g,
+    :target_fat_g
+  ]
+
+  defp profile_goals_set(%Action{payload: payload}, ctx) do
+    with {:ok, actor} <- authorize(ctx),
+         {:ok, profile} <- Planning.ensure_profile(actor) do
+      attrs =
+        payload
+        |> Map.take(@goal_fields)
+        |> Map.put(:goals_opt_in, true)
+
+      case Planning.update_profile(profile, attrs) do
+        {:ok, updated} ->
+          {:ok,
+           %Result{
+             kind: :profile_goals_set,
+             data: %{goal: Atom.to_string(updated.goal)}
+           }}
+
+        {:error, %Ecto.Changeset{}} ->
+          {:clarify, :goal_profile_incomplete}
+      end
+    end
+  end
 
   # ---------------------------------------------------------------------------
   # shopping.add

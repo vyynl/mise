@@ -649,6 +649,60 @@ defmodule Mise.Router.HandlersTest do
     end
   end
 
+  describe "profile.goals_set" do
+    test "sets a goal when the profile already has body metrics" do
+      user = user_fixture(%{show_nutrition: true})
+
+      profile_fixture(user, %{
+        sex: :female,
+        age: 35,
+        height_cm: 170,
+        weight_kg: 65
+      })
+
+      assert {:commit, %Action{result: %Result{} = result}} =
+               Router.handle("my goal is to lose fat", context(user))
+
+      assert result.kind == :profile_goals_set
+      assert result.data.goal == "cut"
+
+      profile = Mise.Planning.get_profile_by_user(user.id)
+      assert profile.goals_opt_in
+      assert profile.goal == :cut
+    end
+
+    test "sets a goal when the profile already has manual targets" do
+      user = user_fixture(%{show_nutrition: true})
+
+      profile_fixture(user, %{
+        target_kcal: 2_100,
+        target_protein_g: 130,
+        target_carbs_g: 220,
+        target_fat_g: 70
+      })
+
+      assert {:commit, %Action{result: %Result{} = result}} =
+               Router.handle("my goal is to lose fat", context(user))
+
+      assert result.kind == :profile_goals_set
+
+      profile = Mise.Planning.get_profile_by_user(user.id)
+      assert profile.goals_opt_in
+      assert profile.goal == :cut
+    end
+
+    test "clarifies when the profile lacks metrics and targets" do
+      user = user_fixture(%{show_nutrition: true})
+
+      assert {:clarify, :goal_profile_incomplete} =
+               Router.handle("my goal is to lose fat", context(user))
+
+      profile = Mise.Planning.get_profile_by_user(user.id)
+      refute profile.goals_opt_in
+      assert is_nil(profile.goal)
+    end
+  end
+
   describe "authorization and the empty-handler guarantee" do
     test "a deleted actor never writes" do
       user = user_fixture()
@@ -662,7 +716,7 @@ defmodule Mise.Router.HandlersTest do
       user = user_fixture(%{show_nutrition: true})
 
       assert {:clarify, :handler_unavailable} =
-               Router.handle("my goal is to lose fat", context(user))
+               Router.handle("my goal is to lose fat", context(user, %{handlers: %{}}))
     end
   end
 

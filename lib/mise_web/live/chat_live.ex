@@ -750,6 +750,15 @@ defmodule MiseWeb.ChatLive do
     |> Map.put(:preference_live, true)
   end
 
+  defp card_message(%Result{kind: :profile_goals_set, data: data} = result, show_nutrition) do
+    message(
+      result,
+      "Goal set to #{data.goal}. Your planner now uses your targets.",
+      show_nutrition,
+      nil
+    )
+  end
+
   defp card_message(%Result{kind: :recipe_updated, data: data} = result, show_nutrition) do
     text = "Updated #{data.title}. Changed: #{Enum.join(data.fields, ", ")}."
 
@@ -1288,6 +1297,14 @@ defmodule MiseWeb.ChatLive do
 
   defp clarify_text(:nutrition_hidden, _show_nutrition) do
     "Goals need nutrition display turned on. You can change that in Settings."
+  end
+
+  defp clarify_text(:goal_profile_incomplete, show_nutrition) do
+    safe(
+      "I need your body metrics or daily targets before I can set a goal. " <>
+        "Open Planning from the menu, add them, then ask again.",
+      show_nutrition
+    )
   end
 
   defp clarify_text(_reason, show_nutrition) do

@@ -21,6 +21,7 @@ defmodule Mise.Router.Handlers.Result do
           | :shopping_checked
           | :shopping_removed
           | :shopping_moved
+          | :profile_goals_set
 
   @type t :: %__MODULE__{kind: kind(), data: map(), value: term()}
 

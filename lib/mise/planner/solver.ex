@@ -211,6 +211,7 @@ defmodule Mise.Planner.Solver do
       fallbacks: fallbacks_by_user(profiles, targets),
       cook_user_ids: Keyword.get(opts, :cook_user_ids),
       prep_sessions: List.wrap(Keyword.get(opts, :prep_sessions, [])),
+      blocked_minutes: Keyword.get(opts, :blocked_minutes, %{}),
       batch_ok: Keyword.get(opts, :batch_ok),
       non_repeat_days: Keyword.get(opts, :non_repeat_days),
       groups: build_groups(slots, profiles)
@@ -351,7 +352,7 @@ defmodule Mise.Planner.Solver do
       Enum.filter(slots, &(&1.source == :leftover and not is_nil(&1.leftover_of_slot_id)))
 
     slots
-    |> Enum.filter(&(&1.source == :planned))
+    |> Enum.filter(&(&1.source == :planned and not Map.get(&1, :locked, false)))
     |> Enum.group_by(fn slot ->
       {slot.date, slot.slot_type, leftover_preference(profiles, slot.user_id)}
     end)
@@ -399,17 +400,22 @@ defmodule Mise.Planner.Solver do
   defp initial_slots(slots) do
     Map.new(slots, fn slot ->
       slot =
-        if slot.source == :planned do
-          %{
+        cond do
+          slot.source == :planned and Map.get(slot, :locked, false) ->
             slot
-            | recipe_id: nil,
-              batch_size: 1,
-              leftover_of_slot_id: nil,
-              prep_session_id: nil,
-              prep_session_ref: nil
-          }
-        else
-          slot
+
+          slot.source == :planned ->
+            %{
+              slot
+              | recipe_id: nil,
+                batch_size: 1,
+                leftover_of_slot_id: nil,
+                prep_session_id: nil,
+                prep_session_ref: nil
+            }
+
+          true ->
+            slot
         end
 
       {slot.id, slot}
@@ -754,7 +760,7 @@ defmodule Mise.Planner.Solver do
   defp existing_cook(state, group, candidate, cook_id) do
     with true <- cook_allowed?(state.ctx, cook_id),
          %{} = profile <- Map.get(state.ctx.profiles, cook_id),
-         true <- can_cook?(profile, group.date, candidate) do
+         true <- can_cook?(state, cook_id, profile, group, candidate) do
       {:ok, cook_id}
     else
       _other -> :error
@@ -769,7 +775,7 @@ defmodule Mise.Planner.Solver do
     |> Enum.flat_map(&profile_choice(state, &1))
     |> Enum.sort_by(fn {user_id, _profile, skill} -> {-skill, user_id} end)
     |> Enum.find_value(:error, fn {user_id, profile, _skill} ->
-      if can_cook?(profile, group.date, candidate), do: {:ok, user_id}
+      if can_cook?(state, user_id, profile, group, candidate), do: {:ok, user_id}
     end)
   end
 
@@ -785,9 +791,26 @@ defmodule Mise.Planner.Solver do
 
   # Skill is per-candidate; the active-minute budget is a day property and is
   # enforced after an action is applied, when every producer on that day is
-  # known.
-  defp can_cook?(profile, _date, candidate) do
-    PlanningApi.skill_level(profile) >= candidate.est_skill_required
+  # known. Schedule blocks pre-filter dinner cooks so a blocked day can still
+  # choose another cook or a shorter recipe instead of failing outright.
+  defp can_cook?(state, user_id, profile, group, candidate) do
+    PlanningApi.skill_level(profile) >= candidate.est_skill_required and
+      cook_block_budget_ok?(state, user_id, profile, group, candidate)
+  end
+
+  defp cook_block_budget_ok?(_state, _user_id, _profile, %{slot_type: slot_type}, _candidate)
+       when slot_type != :dinner,
+       do: true
+
+  defp cook_block_budget_ok?(state, user_id, profile, %{date: date}, candidate) do
+    case Map.get(state.ctx.blocked_minutes, {user_id, date}, 0) do
+      0 ->
+        true
+
+      blocked ->
+        budget = max(PlanningApi.time_budget_for(profile, date) - blocked, 0)
+        Candidate.active_minutes(candidate) <= budget
+    end
   end
 
   defp eligible?(state, group, candidate) do
@@ -1173,9 +1196,10 @@ defmodule Mise.Planner.Solver do
     Map.get(prep, :id) || Map.get(prep, :ref) || Map.get(prep, "id") || Map.get(prep, "ref")
   end
 
-  # The day budget is a hard constraint over the whole day, not a per-recipe
-  # score tweak. Sum active minutes for every cook event assigned to a
-  # (cook, date), including batch size once per producer/prep session.
+  # The day budget is a hard constraint for dinner slots only. Sum active
+  # minutes for every dinner producer assigned to a (cook, date), including
+  # batch size once per producer; breakfast, lunch, snacks and prep sessions do
+  # not consume the dinner budget.
   defp day_budgets_ok?(state, previous) do
     before = active_minutes_by_cook_day(previous)
 
@@ -1187,7 +1211,9 @@ defmodule Mise.Planner.Solver do
           true
 
         profile ->
-          budget = PlanningApi.time_budget_for(profile, date)
+          raw_budget = PlanningApi.time_budget_for(profile, date)
+          blocked = Map.get(state.ctx.blocked_minutes, {cook_user_id, date}, 0)
+          budget = max(raw_budget - blocked, 0)
           before_minutes = Map.get(before, {cook_user_id, date}, 0)
 
           # An existing over-budget day is not allowed to grow, but it must not
@@ -1198,17 +1224,14 @@ defmodule Mise.Planner.Solver do
   end
 
   defp active_minutes_by_cook_day(state) do
-    slot_minutes =
-      state.slots
-      |> Map.values()
-      |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
-      |> Enum.reduce(%{}, fn slot, acc ->
-        minutes = slot_active_minutes(state, slot)
-        add_cook_day(acc, slot.cook_user_id, slot.date, minutes)
-      end)
-
-    Enum.reduce(state.prep_sessions, slot_minutes, fn {_key, prep}, acc ->
-      add_cook_day(acc, prep.cook_user_id, prep.date, prep_active_minutes(state, prep))
+    state.slots
+    |> Map.values()
+    |> Enum.filter(
+      &(&1.source == :planned and &1.slot_type == :dinner and not is_nil(&1.recipe_id))
+    )
+    |> Enum.reduce(%{}, fn slot, acc ->
+      minutes = slot_active_minutes(state, slot)
+      add_cook_day(acc, slot.cook_user_id, slot.date, minutes)
     end)
   end
 

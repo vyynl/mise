@@ -30,6 +30,9 @@ defmodule MiseWeb.PlanningLive do
       socket
       |> assign(:page_title, "Planning profile")
       |> assign(:active, :planning)
+      |> assign(:members, [socket.assigns.current_user])
+      |> assign(:selected_user_id, socket.assigns.current_user.id)
+      |> assign(:selected_user, socket.assigns.current_user)
       |> assign(:section, "cooking")
       |> assign(:fallbacks, default_fallbacks())
       |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
@@ -90,6 +93,13 @@ defmodule MiseWeb.PlanningLive do
     end
   end
 
+  def handle_event("select_member", %{"user_id" => user_id}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, actor} -> select_member(socket, actor, user_id)
+      {:error, _} -> unauthenticated(socket)
+    end
+  end
+
   def handle_event("save_fallback", %{"fallback" => params}, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, user} -> save_fallbacks(socket, user, params)
@@ -127,6 +137,26 @@ defmodule MiseWeb.PlanningLive do
           </.link>
         </:actions>
       </.page_header>
+
+      <form
+        id="member-switcher"
+        phx-change="select_member"
+        class="mt-4 flex flex-wrap items-center gap-2 text-sm"
+      >
+        <label for="member-select" class="font-medium">Household member</label>
+        <select id="member-select" name="user_id" class="select select-bordered select-sm">
+          <option
+            :for={member <- @members}
+            value={member.id}
+            selected={member.id == @selected_user.id}
+          >
+            {member.display_name}
+          </option>
+        </select>
+        <span :if={@selected_user.id != @current_user.id} class="text-xs muted">
+          Editing another member's profile
+        </span>
+      </form>
 
       <p :for={message <- @errors} class="mt-4 rounded-field bg-error/10 p-3 text-sm text-error">
         {message}
@@ -172,11 +202,12 @@ defmodule MiseWeb.PlanningLive do
         <.section_card
           class={@section != "availability" && "hidden"}
           title="Availability"
-          subtitle="Which meals do you normally eat at home, and how much hands-on cooking time is realistic?"
+          subtitle="Which meals do you normally eat at home, and how much hands-on dinner cooking time is realistic?"
         >
           <p class="mb-3 text-sm muted">
             Snacks are off by default. Check a weekday's Snacks box to let the
-            planner generate a snack slot that day.
+            planner generate a snack slot that day. Active cook minutes apply to
+            dinner only.
           </p>
           <div class="table-wrap">
             <table class="table table-sm">
@@ -185,7 +216,7 @@ defmodule MiseWeb.PlanningLive do
                 <tr>
                   <th scope="col">Day</th>
                   <th :for={slot <- Week.slot_types()} scope="col">{Week.slot_label(slot)}</th>
-                  <th scope="col">Active cook minutes</th>
+                  <th scope="col">Dinner active cook minutes</th>
                 </tr>
               </thead>
               <tbody>
@@ -207,7 +238,7 @@ defmodule MiseWeb.PlanningLive do
                       min="0"
                       max="600"
                       step="5"
-                      aria-label={"#{Week.day_long_label(day)} active cooking minutes"}
+                      aria-label={"#{Week.day_long_label(day)} dinner active cooking minutes"}
                       class="input input-bordered input-sm w-24"
                       name={"time_budget[#{day}]"}
                       value={Map.get(@form.time_budget_minutes, day)}
@@ -626,29 +657,59 @@ defmodule MiseWeb.PlanningLive do
   # Handlers
   # ---------------------------------------------------------------------------
 
-  defp save_profile(socket, user, params) do
+  defp select_member(socket, actor, user_id) do
+    case Accounts.get_user(parse_member_id(user_id)) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "That household member no longer exists.")}
+
+      target ->
+        if can_edit_member?(actor, target) do
+          {:noreply,
+           socket
+           |> assign(:selected_user_id, target.id)
+           |> assign(:selected_user, target)
+           |> assign(:draft, nil)
+           |> load()}
+        else
+          {:noreply, put_flash(socket, :error, "You can only edit your own profile.")}
+        end
+    end
+  end
+
+  defp save_profile(socket, actor, params) do
+    target =
+      Accounts.get_user(socket.assigns.selected_user_id) || socket.assigns.selected_user
+
+    if can_edit_member?(actor, target) do
+      save_profile_for(assign(socket, :selected_user, target), target, params)
+    else
+      {:noreply, put_flash(socket, :error, "You can only edit your own profile.")}
+    end
+  end
+
+  defp save_profile_for(socket, target, params) do
     profile_params = params["profile"] || %{}
     nutrition_was_visible = socket.assigns.show_nutrition
-    socket = assign(socket, :show_nutrition, user.show_nutrition)
 
     attrs =
       profile_attrs(
         profile_params,
         params["availability"] || %{},
         params["time_budget"] || %{},
-        user.show_nutrition
+        target.show_nutrition
       )
 
     tunables = tunable_attrs(params["tunables"] || %{})
 
-    with {:ok, profile} <- Planning.ensure_profile(user),
+    with {:ok, profile} <- Planning.ensure_profile(target),
          {:ok, updated} <- Planning.update_settings(profile, attrs, tunables) do
       socket =
         socket
         |> assign(:errors, [])
-        |> assign(:show_nutrition, user.show_nutrition)
+        |> assign(:selected_user, target)
+        |> assign(:show_nutrition, target.show_nutrition)
         |> load_lists(updated)
-        |> put_flash(:info, saved_message(nutrition_was_visible, user, profile_params))
+        |> put_flash(:info, saved_message(nutrition_was_visible, target, profile_params))
 
       {:noreply, socket}
     else
@@ -663,69 +724,99 @@ defmodule MiseWeb.PlanningLive do
     end
   end
 
-  defp compose_statement(socket, user) do
-    socket = assign(socket, :show_nutrition, user.show_nutrition)
+  defp compose_statement(socket, actor) do
+    target = socket.assigns.selected_user
 
-    case Planning.get_profile_by_user(user) do
-      %Profile{} = profile ->
-        {:noreply, assign(socket, :draft, Planning.draft_statement(profile))}
+    if can_edit_member?(actor, target) do
+      socket = assign(socket, :show_nutrition, target.show_nutrition)
 
-      nil ->
+      case Planning.get_profile_by_user(target) do
+        %Profile{} = profile ->
+          {:noreply, assign(socket, :draft, Planning.draft_statement(profile))}
+
+        nil ->
+          {:noreply,
+           put_flash(socket, :error, "Save your settings first, then compose the statement.")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "You can only edit your own profile.")}
+    end
+  end
+
+  defp approve_statement(socket, actor, body) do
+    target = socket.assigns.selected_user
+
+    if can_edit_member?(actor, target) do
+      socket = assign(socket, :show_nutrition, target.show_nutrition)
+      approve_profile(socket, Planning.get_profile_by_user(target), actor, body)
+    else
+      {:noreply, put_flash(socket, :error, "You can only edit your own profile.")}
+    end
+  end
+
+  defp approve_profile(socket, nil, _actor, _body) do
+    {:noreply, put_flash(socket, :error, "Save your settings first.")}
+  end
+
+  defp approve_profile(socket, %Profile{} = profile, actor, body) do
+    case Planning.approve_preference_statement(profile, actor, body) do
+      {:ok, _statement} ->
         {:noreply,
-         put_flash(socket, :error, "Save your settings first, then compose the statement.")}
+         socket
+         |> assign(:draft, nil)
+         |> assign(:errors, [])
+         |> load_lists(profile)
+         |> put_flash(:info, "Preference statement frozen.")}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign(socket, :errors, error_messages(changeset))}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, statement_error(reason))}
     end
   end
 
-  defp approve_statement(socket, user, body) do
-    socket = assign(socket, :show_nutrition, user.show_nutrition)
-
-    case Planning.get_profile_by_user(user) do
-      %Profile{} = profile ->
-        case Planning.approve_preference_statement(profile, user, body) do
-          {:ok, _statement} ->
-            {:noreply,
-             socket
-             |> assign(:draft, nil)
-             |> assign(:errors, [])
-             |> load_lists(profile)
-             |> put_flash(:info, "Preference statement frozen.")}
-
-          {:error, :forbidden} ->
-            {:noreply, put_flash(socket, :error, "You can only approve your own statement.")}
-
-          {:error, :empty_statement} ->
-            {:noreply, put_flash(socket, :error, "The statement cannot be empty.")}
-
-          {:error, %Ecto.Changeset{} = changeset} ->
-            {:noreply, assign(socket, :errors, error_messages(changeset))}
-        end
-
-      nil ->
-        {:noreply, put_flash(socket, :error, "Save your settings first.")}
-    end
-  end
+  defp statement_error(:forbidden), do: "You can only approve your own statement."
+  defp statement_error(:empty_statement), do: "The statement cannot be empty."
+  defp statement_error(_reason), do: "Could not freeze the statement."
 
   # ---------------------------------------------------------------------------
   # Loading
   # ---------------------------------------------------------------------------
 
   defp load(socket) do
-    user = Accounts.get_user(socket.assigns.current_user.id) || socket.assigns.current_user
+    actor = Accounts.get_user(socket.assigns.current_user.id) || socket.assigns.current_user
+
+    members = if Accounts.admin?(actor), do: Accounts.list_users(), else: [actor]
+
+    target =
+      Enum.find(members, &(&1.id == socket.assigns.selected_user_id)) ||
+        Enum.find(members, &(&1.id == actor.id)) || actor
 
     socket =
       socket
-      |> assign(:current_user, user)
-      |> assign(:show_nutrition, user.show_nutrition)
+      |> assign(:current_user, actor)
+      |> assign(:members, members)
+      |> assign(:selected_user_id, target.id)
+      |> assign(:selected_user, target)
+      |> assign(:show_nutrition, target.show_nutrition)
 
-    case Planning.get_profile_by_user(user) do
+    case Planning.get_profile_by_user(target) do
       nil ->
         socket
+        |> assign(:has_profile, false)
+        |> assign(:draft, nil)
+        |> assign(:current_statement, nil)
+        |> assign(:current_statement_body, nil)
+        |> assign(:statement_count, 0)
+        |> assign(:fallbacks, default_fallbacks())
+        |> assign_form(default_form_state())
 
       profile ->
         socket
         |> assign(:has_profile, true)
         |> assign_form(
-          form_state(profile, Planning.variety_tunables(profile), user.show_nutrition)
+          form_state(profile, Planning.variety_tunables(profile), target.show_nutrition)
         )
         |> load_lists(profile)
     end
@@ -760,11 +851,18 @@ defmodule MiseWeb.PlanningLive do
     end)
   end
 
-  defp save_fallbacks(socket, user, params) do
-    if socket.assigns.show_nutrition do
-      persist_fallbacks(socket, user, params)
-    else
-      {:noreply, put_flash(socket, :error, "Turn on nutrition display to edit assumed meals.")}
+  defp save_fallbacks(socket, actor, params) do
+    target = socket.assigns.selected_user
+
+    cond do
+      not can_edit_member?(actor, target) ->
+        {:noreply, put_flash(socket, :error, "You can only edit your own profile.")}
+
+      not socket.assigns.show_nutrition ->
+        {:noreply, put_flash(socket, :error, "Turn on nutrition display to edit assumed meals.")}
+
+      true ->
+        persist_fallbacks(socket, target, params)
     end
   end
 
@@ -1019,6 +1117,21 @@ defmodule MiseWeb.PlanningLive do
       "Planning profile saved."
     end
   end
+
+  defp can_edit_member?(%Accounts.User{} = actor, %Accounts.User{} = target) do
+    actor.id == target.id or Accounts.admin?(actor)
+  end
+
+  defp parse_member_id(id) when is_integer(id), do: id
+
+  defp parse_member_id(id) when is_binary(id) do
+    case Integer.parse(id) do
+      {value, ""} -> value
+      _ -> -1
+    end
+  end
+
+  defp parse_member_id(_id), do: -1
 
   defp length_plural(1, word), do: "1 #{word}"
   defp length_plural(count, word), do: "#{count} #{word}s"

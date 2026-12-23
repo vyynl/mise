@@ -368,6 +368,106 @@ defmodule Mise.WeekPlans do
   def assign_recipe(%Slot{} = slot, recipe_id),
     do: update_slot(slot, %{recipe_id: recipe_id, source: :planned})
 
+  @doc """
+  Places `recipe_id` in `user`'s slot for `date` and `slot_type`.
+
+  Creates the week plan and slot when needed and marks the slot `locked` so a
+  deterministic planner run preserves it. An existing slot for the same date,
+  meal and user is overwritten. Past dates are refused.
+  """
+  def schedule_recipe(recipe_id, %Date{} = date, slot_type, %Accounts.User{} = user)
+      when is_integer(recipe_id) do
+    with :ok <- validate_schedule_date(date),
+         {:ok, slot_type} <- normalize_slot_type(slot_type),
+         :ok <- validate_schedule_user(user),
+         {:ok, week_plan} <- ensure_week_plan(date) do
+      upsert_recipe_slot(week_plan, date, slot_type, recipe_id, user)
+    end
+  rescue
+    Ecto.ConstraintError -> {:error, :stale_reference}
+  end
+
+  def schedule_recipe(_recipe_id, _date, _slot_type, _user), do: {:error, :invalid_schedule}
+
+  defp validate_schedule_date(%Date{} = date) do
+    if Date.compare(date, Date.utc_today()) == :lt do
+      {:error, :past_date}
+    else
+      :ok
+    end
+  end
+
+  defp normalize_slot_type(slot_type) when slot_type in [:breakfast, :lunch, :dinner, :snack],
+    do: {:ok, slot_type}
+
+  defp normalize_slot_type(slot_type) when is_binary(slot_type) do
+    case Enum.find(Week.slot_types(), &(Atom.to_string(&1) == slot_type)) do
+      nil -> {:error, :invalid_slot_type}
+      atom -> {:ok, atom}
+    end
+  end
+
+  defp normalize_slot_type(_slot_type), do: {:error, :invalid_slot_type}
+
+  defp validate_schedule_user(%Accounts.User{id: id}) do
+    if Accounts.get_user(id), do: :ok, else: {:error, :forbidden}
+  end
+
+  defp upsert_recipe_slot(week_plan, date, slot_type, recipe_id, user) do
+    case Repo.get_by(Slot,
+           week_plan_id: week_plan.id,
+           date: date,
+           slot_type: slot_type,
+           user_id: user.id
+         ) do
+      %Slot{} = existing ->
+        update_slot(existing, %{
+          recipe_id: recipe_id,
+          source: :planned,
+          cook_user_id: existing.cook_user_id || user.id,
+          locked: true
+        })
+
+      nil ->
+        insert_recipe_slot(week_plan, date, slot_type, recipe_id, user)
+    end
+  end
+
+  defp insert_recipe_slot(week_plan, date, slot_type, recipe_id, user) do
+    attrs = %{
+      date: date,
+      slot_type: slot_type,
+      user_id: user.id,
+      cook_user_id: user.id,
+      source: :planned,
+      recipe_id: recipe_id,
+      batch_size: 1,
+      locked: true
+    }
+
+    changeset =
+      %Slot{week_plan_id: week_plan.id}
+      |> Slot.changeset(attrs, week_plan.week_start_date)
+
+    with {:ok, changeset} <- validate_user_reference(changeset, :cook_user_id),
+         {:ok, changeset} <- validate_recipe_reference(changeset, :recipe_id) do
+      persist_new_slot(changeset, week_plan)
+    end
+  end
+
+  defp persist_new_slot(changeset, week_plan) do
+    Repo.transaction(fn ->
+      case Repo.insert(changeset) do
+        {:ok, inserted} ->
+          revoke_approval(week_plan)
+          inserted
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end)
+  end
+
   # ---------------------------------------------------------------------------
   # Prep sessions
   # ---------------------------------------------------------------------------
