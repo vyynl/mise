@@ -115,12 +115,4 @@ defmodule Mise.Recipes.RatingTest do
     assert {:ok, _deleted} = Recipes.delete_rating(second.id, admin)
     assert Recipes.list_ratings(recipe.id) == []
   end
-
-  test "marks the recipe cooked today and refuses future dates", %{user: user, recipe: recipe} do
-    assert {:ok, updated} = Recipes.mark_cooked(recipe, user)
-    assert updated.last_cooked_on == Date.utc_today()
-
-    assert {:error, :future_date} =
-             Recipes.mark_cooked(updated, user, Date.add(Date.utc_today(), 1))
-  end
 end

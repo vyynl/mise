@@ -1,18 +1,19 @@
 defmodule MiseWeb.RecipeCookLive do
   @moduledoc """
-  Read-only cooking checklist for one recipe.
+  Cooking checklist for one recipe.
 
   This is the cook surface behind a recipe and the public recipe page at
-  `/r/:slug`. Step toggles and timers stay in the LiveView session; neither
-  route writes to the database. Private `/recipes/:id/cook` requires a session,
-  while the public route is read-only and available without one.
+  `/r/:slug`. Step toggles and timers stay in the LiveView session. Private
+  `/recipes/:id/cook` requires a session and includes the rating form at the
+  bottom, which writes through `Mise.Recipes`; the public route is read-only and
+  available without one, refusing rating events and hiding rating controls.
   """
 
   use MiseWeb, :live_view
 
   import MiseWeb.RecipeComponents
+  import MiseWeb.RatingState, only: [format_date: 1, format_rating: 1, rating_count_text: 1]
 
-  alias Mise.Accounts
   alias Mise.Recipes
 
   alias Mise.Recipes.{
@@ -23,6 +24,8 @@ defmodule MiseWeb.RecipeCookLive do
     Recipe,
     RecipeIngredient
   }
+
+  alias MiseWeb.RatingState
 
   on_mount {__MODULE__, :cook_access}
 
@@ -68,21 +71,7 @@ defmodule MiseWeb.RecipeCookLive do
      |> assign(:timer, nil)
      |> assign(:timer_error, nil)
      |> assign(:timer_form, %{label: "", amount: "", unit: "minutes"})
-     |> assign(:ratings, [])
-     |> assign(:users_by_id, %{})
-     |> assign(:rating_summary, %{
-       average: nil,
-       count: 0,
-       comment_count: 0,
-       praise_count: 0,
-       comments: []
-     })
-     |> assign(:my_rating, nil)
-     |> assign(:selected_rating, nil)
-     |> assign(:rating_comment, "")
-     |> assign(:rating_date, Date.to_iso8601(Date.utc_today()))
-     |> assign(:rating_errors, [])
-     |> assign(:can_delete_rating, false)
+     |> RatingState.default_assigns()
      |> assign(:page_title, "Cook")
      |> assign(:active, :recipes)}
   end
@@ -152,7 +141,7 @@ defmodule MiseWeb.RecipeCookLive do
     if socket.assigns.public do
       {:noreply, socket}
     else
-      {:noreply, load_rating_state(socket, recipe)}
+      {:noreply, RatingState.load(socket, recipe)}
     end
   end
 
@@ -265,31 +254,12 @@ defmodule MiseWeb.RecipeCookLive do
   end
 
   def handle_event("set_rating", %{"rating" => value}, socket) do
-    authorize_rating_event(socket, fn _user ->
-      case parse_rating_value(value) do
-        {:ok, rating} ->
-          {:noreply, assign(socket, selected_rating: rating, rating_errors: [])}
-
-        :error ->
-          {:noreply, socket}
-      end
-    end)
+    authorize_rating_event(socket, fn _user -> {:noreply, RatingState.select(socket, value)} end)
   end
 
   def handle_event("rating_form_changed", %{"rating" => params}, socket) do
     authorize_rating_event(socket, fn _user ->
-      socket =
-        socket
-        |> assign(:rating_comment, params["comment"] || "")
-        |> assign(:rating_date, params["eaten_on"] || socket.assigns.rating_date)
-
-      socket =
-        case parse_rating_value(params["rating"]) do
-          {:ok, rating} -> assign(socket, :selected_rating, rating)
-          :error -> socket
-        end
-
-      {:noreply, assign(socket, :rating_errors, [])}
+      {:noreply, RatingState.change(socket, params)}
     end)
   end
 
@@ -915,7 +885,7 @@ defmodule MiseWeb.RecipeCookLive do
           rating_errors={@rating_errors}
         />
 
-        <.rating_comments
+        <.rating_list
           ratings={@ratings}
           users_by_id={@users_by_id}
           can_delete_rating={@can_delete_rating}
@@ -1005,145 +975,34 @@ defmodule MiseWeb.RecipeCookLive do
 
   defp pad2(value), do: value |> Integer.to_string() |> String.pad_leading(2, "0")
 
-  defp load_rating_state(socket, recipe) do
-    user = socket.assigns.current_user
-    ratings = Recipes.list_ratings(recipe.id)
-    users_by_id = Map.new(Accounts.list_users(), &{&1.id, &1})
-    my_rating = Enum.find(ratings, &(&1.user_id == user.id))
-
-    rating_date =
-      case my_rating do
-        %{rating_date: %Date{} = date} -> date
-        _other -> Date.utc_today()
-      end
-
-    socket
-    |> assign(:ratings, ratings)
-    |> assign(:users_by_id, users_by_id)
-    |> assign(:rating_summary, Recipes.rating_summary(recipe.id))
-    |> assign(:my_rating, my_rating)
-    |> assign(:selected_rating, my_rating && rating_number(my_rating.rating))
-    |> assign(:rating_comment, (my_rating && my_rating.comment) || "")
-    |> assign(:rating_date, Date.to_iso8601(rating_date))
-    |> assign(:rating_errors, [])
-    |> assign(:can_delete_rating, Accounts.admin?(user) or recipe.created_by == user.id)
-  end
-
   defp save_rating(socket, user, params) do
-    case socket.assigns.recipe do
-      %Recipe{} = recipe ->
-        attrs = Map.take(params, ["rating", "comment", "eaten_on"])
+    case RatingState.save(socket, user, params) do
+      {:ok, socket} ->
+        {:noreply, put_flash(socket, :info, "Rating saved.")}
 
-        case Recipes.rate_recipe(recipe, user, attrs) do
-          {:ok, _rating} ->
-            {:noreply,
-             socket
-             |> load_rating_state(recipe)
-             |> put_flash(:info, "Rating saved.")}
+      {:error, socket, :changeset} ->
+        {:noreply, socket}
 
-          {:error, %Ecto.Changeset{} = changeset} ->
-            {:noreply,
-             socket
-             |> assign(:selected_rating, parse_rating_number(params["rating"]))
-             |> assign(:rating_comment, params["comment"] || "")
-             |> assign(:rating_date, params["eaten_on"] || socket.assigns.rating_date)
-             |> assign(:rating_errors, error_messages(changeset))}
-        end
-
-      _other ->
+      {:error, socket, :missing_recipe} ->
         {:noreply, put_flash(socket, :error, "That recipe no longer exists.")}
     end
   end
 
   defp delete_rating(socket, user, id) do
-    case parse_id(id) do
-      {:ok, rating_id} ->
-        case Recipes.delete_rating(rating_id, user) do
-          {:ok, _deleted} ->
-            {:noreply, reload_after_rating_delete(socket) |> put_flash(:info, "Rating deleted.")}
+    case RatingState.delete(socket, user, id) do
+      {:ok, socket} ->
+        {:noreply, put_flash(socket, :info, "Rating deleted.")}
 
-          {:error, :not_found} ->
-            {:noreply,
-             reload_after_rating_delete(socket)
-             |> put_flash(:error, "That rating no longer exists.")}
+      {:error, socket, :not_found} ->
+        {:noreply, put_flash(socket, :error, "That rating no longer exists.")}
 
-          {:error, :forbidden} ->
-            {:noreply,
-             put_flash(socket, :error, "Only the recipe owner or an admin can delete a rating.")}
+      {:error, socket, :forbidden} ->
+        {:noreply,
+         put_flash(socket, :error, "Only the recipe owner or an admin can delete a rating.")}
 
-          {:error, _reason} ->
-            {:noreply, put_flash(socket, :error, "Could not delete that rating.")}
-        end
-
-      :error ->
+      {:error, socket, _reason} ->
         {:noreply, put_flash(socket, :error, "Could not delete that rating.")}
     end
-  end
-
-  defp reload_after_rating_delete(socket) do
-    case socket.assigns.recipe do
-      %Recipe{} = recipe -> load_rating_state(socket, recipe)
-      _other -> socket
-    end
-  end
-
-  defp parse_rating_value(value) do
-    case parse_rating_number(value) do
-      nil -> :error
-      rating -> {:ok, rating}
-    end
-  end
-
-  defp parse_rating_number(value) when is_binary(value) do
-    case Float.parse(String.trim(value)) do
-      {number, ""} -> normalize_rating_number(number)
-      _error -> nil
-    end
-  end
-
-  defp parse_rating_number(value) when is_number(value), do: normalize_rating_number(value * 1.0)
-  defp parse_rating_number(_value), do: nil
-
-  defp normalize_rating_number(number) when number >= 0.5 and number <= 5 do
-    doubled = number * 2
-
-    if abs(doubled - Float.round(doubled)) < 0.0001 do
-      Float.round(number, 1)
-    end
-  end
-
-  defp normalize_rating_number(_number), do: nil
-
-  defp rating_number(nil), do: nil
-  defp rating_number(%Decimal{} = value), do: Decimal.to_float(value)
-  defp rating_number(value) when is_number(value), do: value * 1.0
-  defp rating_number(value), do: parse_rating_number(value)
-
-  defp format_rating(nil), do: "Not rated"
-
-  defp format_rating(rating) do
-    case rating_number(rating) do
-      nil ->
-        "Not rated"
-
-      value ->
-        if value == trunc(value) do
-          Integer.to_string(trunc(value))
-        else
-          :erlang.float_to_binary(value, decimals: 1)
-        end
-    end
-  end
-
-  defp rating_count_text(0), do: "No ratings"
-  defp rating_count_text(1), do: "1 rating"
-  defp rating_count_text(count), do: "#{count} ratings"
-
-  defp format_date(nil), do: nil
-  defp format_date(%Date{} = date), do: Calendar.strftime(date, "%d %b %Y")
-
-  defp error_messages(%Ecto.Changeset{} = changeset) do
-    Enum.map(changeset.errors, fn {field, {message, _opts}} -> "#{field} #{message}" end)
   end
 
   defp time_summary(recipe) do

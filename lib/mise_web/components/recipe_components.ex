@@ -1,12 +1,14 @@
 defmodule MiseWeb.RecipeComponents do
   @moduledoc """
-  Shared recipe card, tag-chip and layout-toggle markup.
+  Shared recipe cards, tag chips, layout toggles and rating components.
 
-  Used by the recipe catalog and public/signed-in cookbook pages so list and
-  grid views keep one interaction and surface language.
+  Used by the recipe catalog, cookbook pages and signed-in recipe/cook pages so
+  list, grid and rating interactions keep one markup and surface language.
   """
 
   use MiseWeb, :html
+
+  import MiseWeb.RatingState, only: [format_date: 1, format_rating: 1, rating_number: 1]
 
   alias Mise.Recipes.Recipe
 
@@ -453,7 +455,7 @@ defmodule MiseWeb.RecipeComponents do
   attr :heading, :string, default: "All ratings"
   attr :class, :any, default: nil
 
-  def rating_comments(assigns) do
+  def rating_list(assigns) do
     ~H"""
     <div class={["border-t border-base-200 pt-4", @class]}>
       <h3 class="font-display text-lg font-semibold">{@heading}</h3>
@@ -491,19 +493,6 @@ defmodule MiseWeb.RecipeComponents do
     """
   end
 
-  defp rating_number(nil), do: nil
-  defp rating_number(%Decimal{} = value), do: Decimal.to_float(value)
-  defp rating_number(value) when is_number(value), do: value * 1.0
-  defp rating_number(value) when is_binary(value), do: parse_rating_number(value)
-  defp rating_number(_value), do: nil
-
-  defp parse_rating_number(value) do
-    case Float.parse(String.trim(value)) do
-      {number, ""} -> number
-      _error -> nil
-    end
-  end
-
   defp star_fill(rating, index) do
     case rating_number(rating) do
       nil ->
@@ -518,25 +507,6 @@ defmodule MiseWeb.RecipeComponents do
         |> round()
     end
   end
-
-  defp format_rating(nil), do: "Not rated"
-
-  defp format_rating(rating) do
-    case rating_number(rating) do
-      nil ->
-        "Not rated"
-
-      value ->
-        if value == trunc(value) do
-          Integer.to_string(trunc(value))
-        else
-          :erlang.float_to_binary(value, decimals: 1)
-        end
-    end
-  end
-
-  defp format_date(nil), do: nil
-  defp format_date(%Date{} = date), do: Calendar.strftime(date, "%d %b %Y")
 
   defp user_name(user_id, users_by_id) do
     case Map.get(users_by_id, user_id) do

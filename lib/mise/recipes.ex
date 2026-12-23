@@ -295,21 +295,6 @@ defmodule Mise.Recipes do
     if Accounts.admin?(user), do: :ok, else: {:error, :forbidden}
   end
 
-  @doc "Marks a recipe as cooked on `date` (today by default)."
-  def mark_cooked(recipe, user, date \\ Date.utc_today())
-
-  def mark_cooked(%Recipe{} = recipe, %Mise.Accounts.User{}, %Date{} = date) do
-    if Date.compare(date, Date.utc_today()) == :gt do
-      {:error, :future_date}
-    else
-      recipe
-      |> Recipe.changeset(%{last_cooked_on: date})
-      |> Repo.update()
-    end
-  end
-
-  def mark_cooked(_recipe, _user, _date), do: {:error, :invalid_date}
-
   @doc """
   Aggregate rating signals for a set of recipes.
 
