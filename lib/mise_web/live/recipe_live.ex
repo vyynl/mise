@@ -1213,16 +1213,14 @@ defmodule MiseWeb.RecipeLive do
             <% steps = preview_steps(section) %>
             <div class="flex items-start gap-1">
               <span
-                class="btn btn-ghost btn-sm mt-6 cursor-grab active:cursor-grabbing"
+                class="drag-handle-hit mt-6"
                 draggable="true"
                 data-drag-handle
                 role="button"
                 tabindex="0"
                 aria-label={"Drag section #{index + 1} to reorder"}
                 title="Drag to reorder section"
-              >
-                <.icon name="hero-bars-3" class="size-4" />
-              </span>
+              ></span>
               <div class="min-w-0 flex-1">
                 <.field for={"recipe-section-#{index}-title"} label="Section title">
                   <input
@@ -1289,7 +1287,7 @@ defmodule MiseWeb.RecipeLive do
                 >
                   <div class="flex flex-wrap items-start gap-2">
                     <span
-                      class="btn btn-ghost btn-xs mt-5 cursor-grab active:cursor-grabbing"
+                      class="drag-handle-hit mt-5"
                       draggable="true"
                       data-drag-handle
                       role="button"
@@ -1298,9 +1296,7 @@ defmodule MiseWeb.RecipeLive do
                         "Drag section #{index + 1} ingredient #{row_index + 1} to reorder"
                       }
                       title="Drag to reorder"
-                    >
-                      <.icon name="hero-bars-3" class="size-3.5" />
-                    </span>
+                    ></span>
 
                     <.field
                       for={"recipe-section-#{index}-ingredient-#{row_index}-quantity"}

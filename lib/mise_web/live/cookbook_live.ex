@@ -771,16 +771,14 @@ defmodule MiseWeb.CookbookLive do
               </div>
               <div class="flex items-start gap-2">
                 <span
-                  class="btn btn-ghost btn-xs mt-6 cursor-grab active:cursor-grabbing"
+                  class="drag-handle-hit mt-6"
                   draggable="true"
                   data-drag-handle
                   role="button"
                   tabindex="0"
                   aria-label={"Drag chapter #{entry.chapter.title} to reorder"}
                   title="Drag to reorder chapter"
-                >
-                  <.icon name="hero-bars-3" class="size-4" />
-                </span>
+                ></span>
                 <form
                   id={"chapter-form-#{entry.chapter.id}"}
                   phx-change="edit_changed"
@@ -914,16 +912,14 @@ defmodule MiseWeb.CookbookLive do
         class="flex flex-wrap items-center gap-2 rounded-field border border-base-200 bg-base-100 px-1 py-1.5 transition hover:border-primary/40"
       >
         <span
-          class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
+          class="drag-handle-hit"
           draggable="true"
           data-drag-handle
           role="button"
           tabindex="0"
           aria-label={"Drag #{recipe.title} to reorder"}
           title="Drag to reorder or move chapter"
-        >
-          <.icon name="hero-bars-3" class="size-3.5" />
-        </span>
+        ></span>
         <span class="min-w-0 flex-1 truncate text-sm font-medium">{recipe.title}</span>
         <button
           type="button"

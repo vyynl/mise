@@ -837,16 +837,14 @@ defmodule MiseWeb.RecipeImportLive do
                               <td class="w-20">
                                 <div class="flex items-center gap-0.5">
                                   <span
-                                    class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
+                                    class="drag-handle-hit"
                                     draggable="true"
                                     data-drag-handle
                                     role="button"
                                     tabindex="0"
                                     aria-label={"Drag ingredient #{row.index + 1} to reorder"}
                                     title="Drag to reorder"
-                                  >
-                                    <.icon name="hero-bars-3" class="size-4" />
-                                  </span>
+                                  ></span>
                                   <button
                                     type="button"
                                     class="btn btn-ghost btn-xs text-error"

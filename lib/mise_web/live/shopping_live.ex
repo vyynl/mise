@@ -421,16 +421,14 @@ defmodule MiseWeb.ShoppingLive do
               <header class="flex items-center justify-between gap-2 border-b border-base-200 px-4 py-2">
                 <div class="flex min-w-0 items-center gap-2">
                   <span
-                    class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
+                    class="drag-handle-hit"
                     draggable="true"
                     data-drag-handle
                     role="button"
                     tabindex="0"
                     aria-label={"Drag #{category_label(category)} category"}
                     title="Drag to reorder category"
-                  >
-                    <.icon name="hero-bars-3" class="size-3.5" />
-                  </span>
+                  ></span>
                   <h2 class="truncate text-sm font-semibold uppercase tracking-wide">
                     {category_label(category)}
                   </h2>
@@ -509,16 +507,14 @@ defmodule MiseWeb.ShoppingLive do
 
                   <span
                     :if={item.source != :plan_generated}
-                    class="btn btn-ghost btn-xs cursor-grab active:cursor-grabbing"
+                    class="drag-handle-hit"
                     draggable="true"
                     data-drag-handle
                     role="button"
                     tabindex="0"
                     aria-label={"Drag #{item.name} to another category"}
                     title="Drag to another category"
-                  >
-                    <.icon name="hero-bars-3" class="size-3.5" />
-                  </span>
+                  ></span>
 
                   <button
                     :if={item.source != :plan_generated}

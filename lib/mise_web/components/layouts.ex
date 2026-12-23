@@ -93,13 +93,13 @@ defmodule MiseWeb.Layouts do
 
           <button
             type="button"
-            class="btn btn-ghost btn-circle btn-sm lg:hidden"
+            class="btn btn-ghost btn-sm lg:hidden"
             phx-click={JS.dispatch("phx:toggle-more")}
             aria-label="Open menu"
             aria-controls="more-drawer"
             aria-expanded="false"
           >
-            <.icon name="hero-bars-3" class="size-5" />
+            <span class="text-sm font-medium">More</span>
           </button>
         </div>
       </div>
