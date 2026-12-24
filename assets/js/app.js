@@ -481,8 +481,7 @@ new MutationObserver((mutations) => {
 // the root layout applies before paint. Feedback is local and instant.
 const syncThemeButtons = () => {
   const root = document.documentElement
-  const source = root.getAttribute("data-theme-source") || "system"
-  const current = source === "system" ? "system" : root.getAttribute("data-theme")
+  const current = root.getAttribute("data-theme") === "dark" ? "dark" : "light"
 
   document.querySelectorAll("[data-theme-option]").forEach(button => {
     const active = button.dataset.themeOption === current
@@ -495,7 +494,7 @@ window.addEventListener("phx:set-theme", () => setTimeout(syncThemeButtons, 0))
 window.addEventListener("phx:page-loading-stop", syncThemeButtons)
 new MutationObserver(syncThemeButtons).observe(document.documentElement, {
   attributes: true,
-  attributeFilter: ["data-theme", "data-theme-source"]
+  attributeFilter: ["data-theme"]
 })
 
 // The lines below enable quality of life phoenix_live_reload

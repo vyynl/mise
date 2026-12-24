@@ -446,7 +446,7 @@ defmodule MiseWeb.Layouts do
   end
 
   @doc """
-  Accessible light/system/dark toggle.
+  Accessible light/dark toggle.
 
   The buttons carry names and `aria-pressed`; a tiny client script keeps the
   pressed state in sync with the `data-theme` attribute set before paint.
@@ -463,18 +463,6 @@ defmodule MiseWeb.Layouts do
       role="group"
       aria-label="Color theme"
     >
-      <button
-        type="button"
-        class="hl grid size-9 place-items-center rounded-full text-base-content/70 hover:text-base-content"
-        phx-click={JS.dispatch("phx:set-theme")}
-        data-phx-theme="system"
-        data-theme-option="system"
-        aria-label="Use system theme"
-        aria-pressed="false"
-        title="System theme"
-      >
-        <.icon name="hero-computer-desktop-micro" class="size-4" />
-      </button>
       <button
         type="button"
         class="hl grid size-9 place-items-center rounded-full text-base-content/70 hover:text-base-content"

@@ -546,7 +546,7 @@ Recipes / Cookbooks / Shop / Pantry / Chat / Configure with an active state and
 a native `<details>` user menu. Configure combines the planning profile and
 Security as tabs. Mobile has four bottom tabs (Home / Plan / Shop / Recipes) and
 a checkbox-driven More drawer; both are instant local UI and need no server
-round-trip. The theme toggle is a named three-button group whose
+round-trip. The theme toggle is a named light/dark button group whose
 `aria-pressed` state follows `data-theme`; theme changes wipe over the page from
 the clicked option using the View Transitions API (skipped for reduced motion).
 The animation layer ignores pointer events, and theme clicks during an active

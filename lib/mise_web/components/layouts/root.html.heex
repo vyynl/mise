@@ -17,19 +17,18 @@
     </script>
     <script>
       (() => {
-        const systemTheme = () => matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         const reducedMotion = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const normalizeTheme = (theme) => theme === "dark" ? "dark" : "light";
+        const initialTheme = () => {
+          const saved = localStorage.getItem("phx:theme");
+          if (saved === "light" || saved === "dark") return saved;
+          return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        };
 
-        const applyTheme = (theme) => {
-          if (theme === "system") {
-            localStorage.removeItem("phx:theme");
-            document.documentElement.setAttribute("data-theme", systemTheme());
-            document.documentElement.setAttribute("data-theme-source", "system");
-          } else {
-            localStorage.setItem("phx:theme", theme);
-            document.documentElement.setAttribute("data-theme", theme);
-            document.documentElement.setAttribute("data-theme-source", "user");
-          }
+        const applyTheme = (theme, persist) => {
+          const next = normalizeTheme(theme);
+          if (persist) localStorage.setItem("phx:theme", next);
+          document.documentElement.setAttribute("data-theme", next);
         };
 
         const originFor = (target) => {
@@ -47,7 +46,7 @@
             return;
           }
 
-          const next = theme === "system" ? systemTheme() : theme;
+          const next = normalizeTheme(theme);
           const current = document.documentElement.getAttribute("data-theme");
           const canWave =
             origin &&
@@ -55,7 +54,7 @@
             !reducedMotion() &&
             current !== next;
 
-          const apply = () => applyTheme(theme);
+          const apply = () => applyTheme(next, true);
 
           if (!canWave) {
             apply();
@@ -95,20 +94,16 @@
         };
 
         if (!document.documentElement.hasAttribute("data-theme")) {
-          applyTheme(localStorage.getItem("phx:theme") || "system");
+          applyTheme(initialTheme(), false);
         }
-        window.addEventListener("storage", (e) => e.key === "phx:theme" && applyTheme(e.newValue || "system"));
+        window.addEventListener("storage", (e) => {
+          if (e.key === "phx:theme") applyTheme(e.newValue, false);
+        });
 
         window.addEventListener("phx:set-theme", (e) => {
           const target = e.target && e.target.closest ? e.target.closest("[data-theme-option]") : e.target;
           const theme = (e.target && e.target.dataset && e.target.dataset.phxTheme) || (target && target.dataset.phxTheme);
           setTheme(theme, originFor(target));
-        });
-
-        matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
-          if (document.documentElement.getAttribute("data-theme-source") === "system") {
-            document.documentElement.setAttribute("data-theme", systemTheme());
-          }
         });
       })();
     </script>

@@ -67,6 +67,16 @@ defmodule MiseWeb.HomeLiveTest do
     refute "Security" in labels
   end
 
+  test "the theme toggle offers only light and dark", %{conn: conn} do
+    user = user_fixture()
+    {:ok, view, _html} = live(log_in(conn, user), ~p"/")
+    html = render_async(view)
+
+    assert html =~ "Use light theme"
+    assert html =~ "Use dark theme"
+    refute html =~ "Use system theme"
+  end
+
   test "hidden nutrition renders no nutrition block", %{conn: conn} do
     user = user_fixture(%{show_nutrition: false})
     profile_fixture(user)
