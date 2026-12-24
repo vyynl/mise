@@ -154,8 +154,10 @@ with accessible target ratios, and an opt-out broadcast clears the block.
 
 `test/mise/llm_test.exs` also verifies bounded prompt history: hidden-user
 history drops nutrition sentences and blocked entries, system roles are ignored,
-the latest turns are kept and long text is truncated; visible-user history
-passes through.
+the latest 16 turns are kept and text over 2,000 characters is truncated;
+visible-user history passes through. The preference interview collects answers
+in socket state and passes them through the same `profile.prefs_draft` LLM
+boundary and approval card before anything can be frozen.
 
 `test/mise_web/live/chat_live_test.exs` adds the chat surface: a hidden-nutrition
 partner's Q&A answer is rewritten to drop the nutrition sentence, an opted-in

@@ -148,7 +148,7 @@ defmodule Mise.LlmTest do
     end
 
     test "filters and bounds history before it reaches a hidden-user prompt" do
-      long_text = "start " <> String.duplicate("x", 700) <> " endmarker"
+      long_text = "start " <> String.duplicate("x", 2_200) <> " endmarker"
 
       history = [
         %{role: :system, text: "Internal system note should be ignored."},
@@ -171,7 +171,7 @@ defmodule Mise.LlmTest do
       assert hidden.user =~ "start"
       refute hidden.user =~ "endmarker"
 
-      many = for index <- 1..15, do: %{role: :user, text: "turn #{index}"}
+      many = for index <- 1..20, do: %{role: :user, text: "turn #{index}"}
 
       assert {:ok, bounded} =
                Llm.build_request("qa.general", %{
@@ -180,7 +180,7 @@ defmodule Mise.LlmTest do
                  history: many
                })
 
-      assert bounded.user =~ "turn 15"
+      assert bounded.user =~ "turn 20"
       refute bounded.user =~ "turn 3"
 
       assert {:ok, visible} =

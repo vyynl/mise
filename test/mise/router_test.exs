@@ -155,6 +155,13 @@ defmodule Mise.RouterTest do
       end
     end
 
+    test "does not treat a preference answer mentioning something for lunches as recipe discovery" do
+      assert :miss =
+               Router.classify(
+                 "I like stir fries and I usually make something for lunches on Sundays."
+               )
+    end
+
     test "uses conversation state for confirmation and pending clarifications" do
       assert {:ok, %{kind: "plan.approve"}} =
                Router.classify("yes", state: %{last_intent: "plan.propose"})

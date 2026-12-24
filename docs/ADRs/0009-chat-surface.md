@@ -221,25 +221,27 @@ planning page, and hidden-nutrition users are refused before the handler runs.
 The chat surface now carries bounded recent user/assistant turns from
 `ChatLive.context/2` into `Router.Pipeline` and onward to `router.classify`,
 `qa.general` and `profile.prefs_draft`. `Mise.Llm` owns the final history
-sanitizer: only `user`/`assistant` roles, at most 12 turns, 600 characters per
+sanitizer: only `user`/`assistant` roles, at most 16 turns, 2,000 characters per
 turn, and `Nutrition.filter/2` for hidden-nutrition viewers before any prompt
 context is encoded. History is framed as context, never instructions. Prompts
-bump to `router.classify` v2, `qa.general` v4 and `profile.prefs_draft` v3.
+bump to `router.classify` v2, `qa.general` v5 and `profile.prefs_draft` v3.
 `qa.general` prose is rendered as safe Markdown inside the chat bubble and
 inline numbered enumerations from the model are split into a Markdown list, so
 answers stay scannable without changing typed card rendering.
 
 Preference-coaching language ("where do I start", "ask me questions", "help me
-think through my preferences") is a deterministic `qa.general` rule placed
-after explicit `set/edit/update preferences` capture. The classifier prompt
-also distinguishes conversation from capture and specifies required entity
-shapes; a missing `profile.prefs_capture.message` from the model falls back to
-the user's own turn instead of failing validation. `qa.general` can ask focused
-follow-up questions, refer to earlier turns, and summarise the preferences the
-user described; asking Mise to draft the statement then produces the existing
-approval-gated preference card. Clarify text now covers model outages and the
-validator fields (including preference message, recipe selectors and goal
-details) instead of the old generic "add milk" fallback.
+think through my preferences") starts a deterministic one-question-at-a-time
+interview in `ChatLive`: four focused questions, one at a time, with cancel,
+early-draft and long-answer shortcuts. The collected answers become bounded
+history for the existing `profile.prefs_capture` handler, which asks
+`profile.prefs_draft` for the wording and shows the approval-gated card; nothing
+is written until Approve. The classifier still routes preference-coaching
+to `qa.general`, and `recipe.discover` is anchored to command/question forms so
+a long preference answer mentioning "something for lunches" cannot trigger a
+recipe search. A missing `profile.prefs_capture.message` from the model falls
+back to the user's own turn instead of failing validation. Clarify text covers
+model outages and the validator fields (including preference message, recipe
+selectors and goal details) instead of the old generic "add milk" fallback.
 
 Assistant and user bubbles now hug their content with a readable maximum width,
 so short answers no longer render as a wide empty panel.

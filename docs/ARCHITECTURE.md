@@ -409,12 +409,20 @@ classify ─▶ validate ─▶ Handlers.commit/2 ─▶ context write ─▶ %R
   the candidate pool or a nutrition field.
 - **Ephemeral by design.** Messages live in socket assigns only, newest first,
   capped at 40; there is no transcript table. `router_turns` keeps content-free
-  diagnostics. Recent user/assistant turns (up to 12, each capped at 600 chars)
-  are passed to `router.classify`, `qa.general` and `profile.prefs_draft` as
-  bounded context. `Mise.Llm` filters and truncates that history again before
+  diagnostics. Recent user/assistant turns (up to 16, each capped at 2,000
+  chars) are passed to `router.classify`, `qa.general` and `profile.prefs_draft`
+  as bounded context. `Mise.Llm` filters and truncates that history again before
   prompt rendering, and hidden-user history drops nutrition lines. Prompt
   versions are bumped when semantics change (today `router.classify` v2,
-  `qa.general` v4, `profile.prefs_draft` v3).
+  `qa.general` v5, `profile.prefs_draft` v3).
+- **Guided preference interview.** Preference-coaching requests start a
+  deterministic one-question-at-a-time scaffold in `ChatLive` (four focused
+  questions, with cancel, early draft and long-answer shortcuts). Answers are
+  kept in socket state and sent with the existing `profile.prefs_capture`
+  handler to `profile.prefs_draft`, which produces the usual approval-gated
+  card; nothing is written until Approve. This avoids walls of questions and
+  keeps free-form preference answers from being misclassified as recipe
+  discovery.
 - **Readable prose.** `qa.general` replies are rendered through the safe
   `MiseWeb.Markdown` renderer inside the assistant bubble, with short
   paragraphs and lists. A small deterministic formatter also splits inline

@@ -455,16 +455,10 @@ defmodule MiseWeb.ChatLiveTest do
   end
 
   describe "conversation" do
-    test "preference-coaching turns answer conversationally and bubbles fit content", %{
-      conn: conn
-    } do
-      Application.put_env(:mise, :llm_fixture, %{
-        "qa.general" => %{
-          "answer" => "A few questions to start: what do you like to cook?",
-          "confidence" => 0.9
-        }
-      })
-
+    test "preference coaching starts a one-question-at-a-time interview and bubbles fit content",
+         %{
+           conn: conn
+         } do
       user = user_fixture(%{show_nutrition: false})
       {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
 
@@ -474,20 +468,44 @@ defmodule MiseWeb.ChatLiveTest do
           "I want to draft a good preferences statement to help tune recommendations/meal planning, but don't really know where to start"
         )
 
-      assert html =~ "A few questions to start"
+      assert html =~ "one at a time"
+      assert html =~ "Question 1 of 4"
+      assert html =~ "What does a normal week look like"
+      refute html =~ "(1) What"
       refute html =~ "Try a full phrase"
       assert html =~ "w-fit"
       assert html =~ "max-w-[min(85%,42rem)]"
 
-      html =
-        send_message(
-          view,
-          "Can you help ask me questions so that I can get a strong preference statement for my profile?"
-        )
+      html = send_message(view, "We cook about four dinners a week for two people.")
+      assert html =~ "Question 2 of 4"
+      assert html =~ "Which cuisines and dishes do you reach for most"
+    end
 
-      assert html =~ "A few questions to start"
-      refute html =~ "Try a full phrase"
-      assert Repo.aggregate(Mise.Llm.Cache.Entry, :count) == 2
+    test "preference interview drafts an approval-gated card after the last answer", %{conn: conn} do
+      Application.put_env(:mise, :llm_fixture, %{
+        "profile.prefs_draft" => %{
+          "body" => "I cook quick weeknight dinners for two and like pasta and stir-fries.",
+          "confidence" => 0.9
+        }
+      })
+
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      send_message(
+        view,
+        "I want to draft a good preferences statement but don't really know where to start"
+      )
+
+      send_message(view, "About four dinners for two people.")
+      send_message(view, "Pasta, stir-fries and Persian food; avoid mushrooms.")
+      send_message(view, "No allergies; I never keep cilantro.")
+      html = send_message(view, "30 minutes on weeknights, leftovers are fine.")
+
+      assert html =~ "Draft preference statement"
+      assert html =~ "quick weeknight dinners"
+      assert html =~ "Approve statement"
+      assert Planning.current_statement(Planning.get_profile_by_user(user.id)) == nil
     end
 
     test "passes prior turns so repeated questions are contextualized", %{conn: conn} do
@@ -513,6 +531,11 @@ defmodule MiseWeb.ChatLiveTest do
     test "renders prose as readable paragraphs and breaks inline numbered questions into a list",
          %{conn: conn} do
       Application.put_env(:mise, :llm_fixture, %{
+        "router.classify" => %{
+          "intent" => "qa.general",
+          "confidence" => 0.9,
+          "entities" => %{}
+        },
         "qa.general" => %{
           "answer" =>
             "Happy to help. A few quick questions: (1) What do you cook? (2) Any dislikes? (3) How much time?",
@@ -523,7 +546,7 @@ defmodule MiseWeb.ChatLiveTest do
       user = user_fixture()
       {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
 
-      html = send_message(view, "Can you ask me questions about my preferences?")
+      html = send_message(view, "what should I cook tonight?")
 
       assert html =~ "markdown-body chat-markdown"
       assert html =~ "<p>Happy to help. A few quick questions:</p>"
@@ -562,17 +585,18 @@ defmodule MiseWeb.ChatLiveTest do
 
     test "explains when the model is unavailable instead of asking for add milk", %{conn: conn} do
       Application.put_env(:mise, :llm_fixture, %{
+        "router.classify" => %{
+          "intent" => "qa.general",
+          "confidence" => 0.9,
+          "entities" => %{}
+        },
         "qa.general" => {:error, :missing_api_key}
       })
 
       user = user_fixture()
       {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
 
-      html =
-        send_message(
-          view,
-          "Can you help ask me questions so that I can get a strong preference statement for my profile?"
-        )
+      html = send_message(view, "what should I cook tonight?")
 
       assert html =~ "isn&#39;t configured" or html =~ "isn't configured"
       refute html =~ "Try a full phrase"

@@ -65,7 +65,7 @@ defmodule Mise.Router.Classifier do
     {"recipe.edit", ~r/^(?:please\s+)?(?:edit|change|update)\b.*\brecipe\b/iu, :empty},
     {"recipe.adapt", ~r/^(?:please\s+)?(?:scale|adapt|resize)\b|\bscale\b.*\brecipe\b/iu, :adapt},
     {"recipe.discover",
-     ~r/^(?:please\s+)?(?:find|suggest|recommend|give\s+me)\b|\bsomething\s+(?:for|on)\b/iu,
+     ~r/^(?:please\s+)?(?:find|suggest|recommend|give\s+me)\b|^something\s+(?:for|on)\b/iu,
      :query}
   ]
 

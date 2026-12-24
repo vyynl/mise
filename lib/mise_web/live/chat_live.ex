@@ -54,6 +54,12 @@ defmodule MiseWeb.ChatLive do
   @message_cap 40
   @default_turns_per_minute 30
   @cleared_note "Nutrition display changed, so model answers were cleared."
+  @preference_questions [
+    "What does a normal week look like — roughly how many meals do you cook, and for how many people?",
+    "Which cuisines and dishes do you reach for most, and what should we avoid?",
+    "Any allergies, dislikes, or ingredients you never keep in the house?",
+    "How much time and effort do you want for weeknight vs. weekend cooking, and how do you feel about leftovers or batch cooking?"
+  ]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -65,6 +71,7 @@ defmodule MiseWeb.ChatLive do
       |> assign(:state, %{})
       |> assign(:pending_proposal, nil)
       |> assign(:preference_draft, nil)
+      |> assign(:preference_interview, nil)
       |> assign(:pending_turn, nil)
       |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
 
@@ -388,15 +395,138 @@ defmodule MiseWeb.ChatLive do
 
       true ->
         history = conversation_history(socket.assigns.messages)
-        socket = append(socket, %{role: :user, text: text})
-        ctx = context(socket, user, history)
 
-        {:noreply,
-         socket
-         |> assign(:pending_turn, text)
-         |> start_async(:chat_turn, fn -> Router.handle(text, ctx) end)}
+        cond do
+          socket.assigns.preference_interview ->
+            handle_preference_answer(socket, user, text)
+
+          preference_interview_request?(text) ->
+            start_preference_interview(socket, text)
+
+          true ->
+            route_turn(socket, user, text, history)
+        end
     end
   end
+
+  defp route_turn(socket, user, text, history) do
+    socket = append(socket, %{role: :user, text: text})
+    ctx = context(socket, user, history)
+
+    {:noreply,
+     socket
+     |> assign(:pending_turn, text)
+     |> start_async(:chat_turn, fn -> Router.handle(text, ctx) end)}
+  end
+
+  # A small deterministic scaffold keeps preference capture conversational:
+  # one question at a time, then the existing approval-gated draft card.
+  defp preference_interview_request?(text) do
+    Regex.match?(
+      ~r/\b(?:ask\s+me\s+(?:\w+\s+){0,6}questions?|(?:where\s+(?:do|should)\s+i\s+start|don'?t\s+(?:really\s+)?know\s+where\s+to\s+start)|help\s+me\s+(?:draft|write|build|create|make|figure\s+out|think\s+through|get\s+started|brainstorm)\b[^.!?]*\bpreferences?|preferences?\s+statement\b[^.!?]*\b(?:where\s+to\s+start|don'?t\s+know|ask\s+me\s+questions?|can\s+you\s+help)\b)\b/iu,
+      text
+    )
+  end
+
+  defp start_preference_interview(socket, text) do
+    socket = append(socket, %{role: :user, text: text})
+    interview = %{index: 0, answers: [], questions: @preference_questions}
+    question = Enum.at(interview.questions, 0)
+    socket = append(socket, %{role: :assistant, text: interview_prompt(0, question)})
+    {:noreply, assign(socket, :preference_interview, interview)}
+  end
+
+  defp handle_preference_answer(socket, user, text) do
+    interview = socket.assigns.preference_interview
+    socket = append(socket, %{role: :user, text: text})
+
+    cond do
+      cancel_interview_text?(text) ->
+        {:noreply,
+         socket
+         |> assign(:preference_interview, nil)
+         |> append(%{role: :system, text: "Preference interview cancelled. Nothing was saved."})}
+
+      finish_interview_text?(text) and interview.answers != [] ->
+        finalize_preference_interview(socket, user, interview)
+
+      true ->
+        record_preference_answer(socket, user, interview, text)
+    end
+  end
+
+  defp record_preference_answer(socket, user, interview, text) do
+    question = Enum.at(interview.questions, interview.index)
+
+    updated = %{
+      interview
+      | answers: interview.answers ++ [%{question: question, answer: text}],
+        index: interview.index + 1
+    }
+
+    if updated.index < length(updated.questions) and not bulk_interview_answer?(text) do
+      next_question = Enum.at(updated.questions, updated.index)
+
+      socket =
+        append(socket, %{role: :assistant, text: interview_prompt(updated.index, next_question)})
+
+      {:noreply, assign(socket, :preference_interview, updated)}
+    else
+      finalize_preference_interview(socket, user, updated)
+    end
+  end
+
+  defp finalize_preference_interview(socket, user, interview) do
+    history = interview_history(interview.answers)
+    ctx = context(socket, user, history)
+
+    socket =
+      socket
+      |> assign(:preference_interview, nil)
+      |> append(%{
+        role: :assistant,
+        text:
+          "Thanks — that's enough to draft your statement. I'll put it in a card you can review and approve."
+      })
+      |> assign(:pending_turn, "drafting preference statement")
+      |> start_async(:chat_turn, fn ->
+        Router.handle("set my preferences from this conversation", ctx)
+      end)
+
+    {:noreply, socket}
+  end
+
+  defp interview_history(answers) do
+    Enum.flat_map(answers, fn %{question: question, answer: answer} ->
+      [%{role: :assistant, text: question}, %{role: :user, text: answer}]
+    end)
+  end
+
+  defp interview_prompt(0, question) do
+    "Happy to help. I'll ask #{length(@preference_questions)} quick questions one at a time, " <>
+      "then turn your answers into a statement you can review and approve.\n\n" <>
+      "Question 1 of #{length(@preference_questions)}: #{question}"
+  end
+
+  defp interview_prompt(index, question) do
+    "Got it. Question #{index + 1} of #{length(@preference_questions)}: #{question}"
+  end
+
+  defp cancel_interview_text?(text) do
+    Regex.match?(
+      ~r/\A(?:please\s+)?(?:cancel|stop|never\s*mind|forget\s+it|exit)(?:[\s!.?]+)?\z/iu,
+      text
+    )
+  end
+
+  defp finish_interview_text?(text) do
+    Regex.match?(
+      ~r/\A(?:please\s+)?(?:draft\s+(?:it|my\s+statement|the\s+statement)(?:\s+now)?|finish(?:\s+it)?|done|that'?s\s+(?:all|enough|it)|enough)(?:[\s!.]+)?\z/iu,
+      text
+    )
+  end
+
+  defp bulk_interview_answer?(text), do: String.length(text) > 500
 
   # The chat flow's rate/cost budget (mise-spec.md §4). One turn can make at most
   # two model calls, so bounding turns bounds spend; the turn log keeps the
@@ -440,7 +570,7 @@ defmodule MiseWeb.ChatLive do
     |> Enum.reverse()
     |> Enum.filter(&(&1.role in [:user, :assistant]))
     |> Enum.map(&%{role: &1.role, text: &1.text})
-    |> Enum.take(-12)
+    |> Enum.take(-16)
   end
 
   defp context(socket, user, history) do

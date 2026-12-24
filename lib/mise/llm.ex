@@ -42,8 +42,8 @@ defmodule Mise.Llm do
 
   @default_model "deepseek-chat"
   @micro_usd_per_unit 1_000_000
-  @history_limit 12
-  @history_text_limit 600
+  @history_limit 16
+  @history_text_limit 2_000
 
   @type result ::
           {:ok, Proposal.t()}
