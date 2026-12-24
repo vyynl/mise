@@ -903,8 +903,13 @@
   /* 44px minimum on touch pointers without inflating dense desktop controls. */
   @media (pointer: coarse) {
     .btn-sm, .btn-xs { min-height: 2.75rem; }
-    .btn-circle.btn-sm, .btn-circle.btn-xs { min-width: 2.75rem; }
     .checkbox, .radio { width: 1.375rem; height: 1.375rem; }
+  }
+
+  /* Phone-sized touch targets: portrait phones plus landscape phones.
+     Wide touchscreens and desktop web clients keep compact controls. */
+  @media (max-width: 639px), (pointer: coarse) and (max-height: 500px) {
+    .btn-circle.btn-sm, .btn-circle.btn-xs { min-width: 2.75rem; }
 
     .input, .select, .file-input,
     .input-sm, .input-xs, .select-sm, .select-xs {
@@ -1275,9 +1280,10 @@
 }
 
 /* Mobile browsers zoom the layout viewport when a focused control is under
-   16px, which scales fixed chrome over the page. Keep controls at 16px.
-   Unlayered so it wins over daisyUI size utilities. */
-@media (pointer: coarse), (max-width: 767px) {
+   16px, which scales fixed chrome over the page. Keep phone-sized controls at
+   16px; wide touchscreens and desktop web clients keep compact type. Unlayered
+   so it wins over daisyUI size utilities. */
+@media (max-width: 639px), (pointer: coarse) and (max-height: 500px) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
   select,
   textarea,
