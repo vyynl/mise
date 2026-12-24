@@ -231,7 +231,7 @@ defmodule MiseWeb.PlanningLive do
                       aria-label={"#{Week.day_long_label(day)} #{Week.slot_label(slot)}"}
                       name={"availability[#{day}][#{slot}]"}
                       value="true"
-                      checked={slot in Map.get(@form.availability, day, [])}
+                      checked={Atom.to_string(slot) in Map.get(@form.availability, day, [])}
                     />
                   </td>
                   <td>

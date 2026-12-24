@@ -121,6 +121,16 @@ defmodule MiseWeb.PlanningLiveTest do
     assert profile.availability["tue"] == []
     assert profile.time_budget_minutes["mon"] == 30
 
+    assert has_element?(
+             view,
+             "input[name='availability[mon][dinner]'][checked]"
+           )
+
+    refute has_element?(
+             view,
+             "input[name='availability[mon][breakfast]'][checked]"
+           )
+
     tunables = Planning.variety_tunables(profile)
     assert tunables.dinner.non_repeat_window_days == 10
     assert tunables.dinner.cuisine_max_per_week == %{"Thai" => 2}
