@@ -119,6 +119,13 @@
 /* Use the data attribute for dark mode  */
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
+/* Full document navigations also keep the outgoing page up until the bloom
+   reveals the destination. LiveView navigations use the same pseudo-element
+   CSS through an explicit View Transition. */
+@view-transition {
+  navigation: auto;
+}
+
 /* Make LiveView wrapper divs transparent for layout */
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
@@ -131,6 +138,8 @@
     --ease-standard: cubic-bezier(0.25, 0.8, 0.25, 1);
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
     --ease-in: cubic-bezier(0.4, 0, 0.2, 1);
+    --page-bloom-duration: 700ms;
+    --page-bloom-ease: cubic-bezier(0.65, 0, 0.35, 1);
 
     /* Shared interaction color rulings. Highlights use the same mix across groups. */
     --hl-hover: color-mix(in oklab, var(--color-base-content) 7%, transparent);
@@ -138,6 +147,13 @@
     --hl-ring: color-mix(in oklab, var(--color-primary) 42%, transparent);
     --surface-hover: color-mix(in oklab, var(--color-base-content) 5%, transparent);
     --surface-border: color-mix(in oklab, var(--color-base-content) 12%, transparent);
+    --page-bloom-crest-color: oklch(22.5% 0.014 70);
+    --page-bloom-crest-width: 20px;
+    --page-bloom-crest-opacity: 0.86;
+  }
+
+  :root[data-theme="dark"] {
+    --page-bloom-crest-color: oklch(97.6% 0.011 85);
   }
 
   html {
@@ -1065,7 +1081,7 @@
 
   ::view-transition-new(root) {
     z-index: 2;
-    animation: theme-wave 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: theme-wave var(--page-bloom-duration) var(--page-bloom-ease) both;
   }
 
   @keyframes theme-wave {
@@ -1074,6 +1090,98 @@
     }
     to {
       clip-path: circle(var(--theme-wave-radius, 150vmax) at var(--theme-wave-x, 50%) var(--theme-wave-y, 50%));
+    }
+  }
+
+  /* Full document loads reuse the exact theme-wave reveal on page content. */
+  html.page-bloom-enter:not(.page-bloom-vt) #main-content {
+    animation: theme-wave var(--page-bloom-duration) var(--page-bloom-ease) both;
+  }
+
+  /* A subtle opposite-theme crest rides just ahead of the page edge. */
+  @property --page-bloom-ring {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @keyframes page-bloom-crest {
+    0% {
+      --page-bloom-ring: 0px;
+      opacity: 0;
+    }
+    8% {
+      opacity: var(--page-bloom-crest-opacity);
+    }
+    75% {
+      opacity: var(--page-bloom-crest-opacity);
+    }
+    100% {
+      --page-bloom-ring: calc(var(--theme-wave-radius, 150vmax) + var(--page-bloom-crest-width));
+      opacity: 0;
+    }
+  }
+
+  #page-bloom-crest {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    pointer-events: none;
+    background-color: transparent;
+    view-transition-name: page-bloom-crest;
+  }
+
+  html.page-blooming #page-bloom-crest,
+  html.page-bloom-enter #page-bloom-crest {
+    background-color: var(--page-bloom-crest-color);
+  }
+
+  html.page-bloom-enter:not(.page-bloom-vt) #page-bloom-crest {
+    animation: page-bloom-crest var(--page-bloom-duration) var(--page-bloom-ease) both;
+  }
+
+  html.page-bloom-enter:not(.page-bloom-vt) #page-bloom-crest,
+  ::view-transition-new(page-bloom-crest) {
+    -webkit-mask-image: radial-gradient(
+      circle at var(--theme-wave-x, 50%) var(--theme-wave-y, 50%),
+      transparent 0,
+      transparent max(0px, calc(var(--page-bloom-ring) - var(--page-bloom-crest-width))),
+      #000 max(0px, calc(var(--page-bloom-ring) - var(--page-bloom-crest-width))),
+      #000 var(--page-bloom-ring),
+      transparent calc(var(--page-bloom-ring) + 1px)
+    );
+    mask-image: radial-gradient(
+      circle at var(--theme-wave-x, 50%) var(--theme-wave-y, 50%),
+      transparent 0,
+      transparent max(0px, calc(var(--page-bloom-ring) - var(--page-bloom-crest-width))),
+      #000 max(0px, calc(var(--page-bloom-ring) - var(--page-bloom-crest-width))),
+      #000 var(--page-bloom-ring),
+      transparent calc(var(--page-bloom-ring) + 1px)
+    );
+  }
+
+  ::view-transition-old(page-bloom-crest) {
+    display: none;
+  }
+
+  ::view-transition-group(page-bloom-crest) {
+    z-index: 3;
+  }
+
+  ::view-transition-new(page-bloom-crest) {
+    animation: page-bloom-crest var(--page-bloom-duration) var(--page-bloom-ease) both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    @view-transition {
+      navigation: none;
+    }
+
+    html.page-bloom-enter #main-content,
+    html.page-bloom-enter #page-bloom-crest,
+    ::view-transition-new(root),
+    ::view-transition-new(page-bloom-crest) {
+      animation: none;
     }
   }
 

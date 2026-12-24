@@ -665,6 +665,29 @@ defmodule Mise.Router.HandlersTest do
       assert body =~ "I'm comfortable cooking"
       assert Mise.Planning.current_statement(Mise.Planning.get_profile_by_user(user.id)) == nil
     end
+
+    test "uses the user's text when a model-classified capture omits the message" do
+      user = user_fixture()
+
+      Application.put_env(:mise, :llm_fixture, %{
+        "router.classify" => %{
+          "intent" => "profile.prefs_capture",
+          "confidence" => 0.9,
+          "entities" => %{}
+        },
+        "profile.prefs_draft" => %{
+          "body" => "I like quick vegetarian dinners.",
+          "confidence" => 0.9
+        }
+      })
+
+      assert {:commit, %Action{intent: "profile.prefs_capture", result: %Result{} = result}} =
+               Router.handle("I like quick vegetarian dinners", context(user))
+
+      assert result.kind == :preference_draft
+      assert result.data.body == "I like quick vegetarian dinners."
+      assert Mise.Planning.current_statement(Mise.Planning.get_profile_by_user(user.id)) == nil
+    end
   end
 
   describe "profile.goals_set" do

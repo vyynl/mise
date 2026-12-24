@@ -362,9 +362,10 @@ text ──▶ Classifier (ordered rules + conversation state)
 ```
 
 - **Deterministic first.** Rules cover shopping, URL import, discovery, recipe
-  adaptation, plans, availability, preference capture and goals. The model is
-  consulted on a miss, for prose, for the planner pool, and for web discovery
-  after an explicit "online" request; it never overrides a confident rule.
+  adaptation, plans, availability, preference capture, preference-coaching
+  conversation and goals. The model is consulted on a miss, for prose, for the
+  planner pool, and for web discovery after an explicit "online" request; it
+  never overrides a confident rule.
   Stable IDs live in the neutral `Mise.Intents` vocabulary;
   `Mise.Router.Taxonomy` adds action/prose/admin rules.
 - **Validators are changesets, not writes.** They normalize and shape-check the
@@ -408,7 +409,12 @@ classify ─▶ validate ─▶ Handlers.commit/2 ─▶ context write ─▶ %R
   the candidate pool or a nutrition field.
 - **Ephemeral by design.** Messages live in socket assigns only, newest first,
   capped at 40; there is no transcript table. `router_turns` keeps content-free
-  diagnostics.
+  diagnostics. Recent user/assistant turns (up to 12, each capped at 600 chars)
+  are passed to `router.classify`, `qa.general` and `profile.prefs_draft` as
+  bounded context. `Mise.Llm` filters and truncates that history again before
+  prompt rendering, and hidden-user history drops nutrition lines. Prompt
+  versions are bumped when semantics change (today `router.classify` v2,
+  `qa.general` v3, `profile.prefs_draft` v3).
 - **Bounded.** Turns are rate limited per user
   (`config :mise, :router, chat_turns_per_minute`, default 30). One turn can make
   at most two model calls, so the rate is also the flow's cost budget.
@@ -553,9 +559,29 @@ round-trip. The theme toggle is a named light/dark button group whose
 `aria-pressed` state follows `data-theme`; theme changes wipe over the page from
 the clicked option using the View Transitions API (skipped for reduced motion).
 The animation layer ignores pointer events, and theme clicks during an active
-wave queue the next switch while the rest of the page stays interactive. Every
-page chooses `page` (wide) or `page-reading`; the layout no longer forces a
-single `max-w-3xl`.
+wave queue the next switch while the rest of the page stays interactive. Page
+navigations reuse the same `theme-wave` bloom at a smooth `700ms`
+`cubic-bezier(0.65, 0, 0.35, 1)`; `assets/js/page_bloom.js` starts a View
+Transition when LiveView navigation begins (`phx:before-navigate`,
+`phx:server-navigate`, or `phx:page-loading-start` for patch/redirect, plus
+full-view back/forward), holds its update promise until
+`phx:page-loading-stop` has patched the destination, and uses the clicked pointer
+or viewport center as origin. Same-view popstate patch entries and server
+`push_patch` patches are left as normal patches. Full document navigations
+(public pages, sign-in, logout, hard reloads) use cross-document View
+Transitions (`@view-transition { navigation: auto; }`) so the outgoing page
+snapshot stays up until the bloom reveals the new one; the root inline script's
+`#main-content` clip is the fallback when cross-document transitions are
+unavailable. A 20px crest in the opposite theme rides just ahead of the
+circular page edge (through the `#page-bloom-crest` layer / named View
+Transition group) for a clear leading ripple, then fades out. Scroll input
+during a playing bloom accelerates the remainder to finish within 150ms only
+when more than 150ms is left; shorter tails finish normally.
+Ordinary in-page LiveView patches are never wrapped as page transitions. All
+paths skip when reduced motion is requested or View Transitions/CSS animation
+is unavailable. Every page chooses
+`page` (wide) or `page-reading`; the layout no longer forces a single
+`max-w-3xl`.
 
 Shared primitives live in `MiseWeb.CoreComponents`: `page_header`,
 `section_card`, `empty_state`, `field`, `checkbox_field`, `toolbar`, `badge`,

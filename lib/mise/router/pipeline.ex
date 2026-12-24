@@ -49,12 +49,14 @@ defmodule Mise.Router.Pipeline do
   end
 
   defp llm_classify(text, ctx, trace_id, meta) do
-    context = %{
-      show_nutrition: show_nutrition?(ctx),
-      input: text,
-      trace_id: trace_id,
-      state: Map.get(ctx, :state, %{})
-    }
+    context =
+      %{
+        show_nutrition: show_nutrition?(ctx),
+        input: text,
+        trace_id: trace_id,
+        state: Map.get(ctx, :state, %{})
+      }
+      |> maybe_put(:history, Map.get(ctx, :history))
 
     case Llm.propose("router.classify", context) do
       {:ok, proposal} ->
@@ -76,7 +78,12 @@ defmodule Mise.Router.Pipeline do
     if Taxonomy.known?(proposal.intent) and not Taxonomy.admin_id?(proposal.intent) do
       %Intent{
         kind: proposal.intent,
-        entities: Map.get(proposal.payload, :entities, %{}),
+        entities:
+          normalize_entities(
+            proposal.intent,
+            Map.get(proposal.payload, :entities, %{}),
+            text
+          ),
         confidence: proposal.confidence,
         source: :llm,
         trace_id: trace_id
@@ -85,6 +92,21 @@ defmodule Mise.Router.Pipeline do
       fallback_intent(text, trace_id)
     end
   end
+
+  # Preference capture always carries the user's own text as its message. If
+  # the model omitted it, fall back to the current turn rather than asking a
+  # confusing validator question. The handler still only drafts a card.
+  defp normalize_entities("profile.prefs_capture", entities, text) when is_map(entities) do
+    message = Map.get(entities, "message") || Map.get(entities, :message)
+
+    if is_binary(message) and String.trim(message) != "" do
+      entities
+    else
+      Map.put(entities, "message", text)
+    end
+  end
+
+  defp normalize_entities(_intent, entities, _text), do: entities
 
   defp fallback_intent(text, trace_id) do
     %Intent{
@@ -130,6 +152,7 @@ defmodule Mise.Router.Pipeline do
       %{show_nutrition: show_nutrition?(ctx), input: text, trace_id: intent.trace_id}
       |> maybe_put(:profile, Map.get(ctx, :profile))
       |> maybe_put(:taste_notes, Map.get(ctx, :taste_notes))
+      |> maybe_put(:history, Map.get(ctx, :history))
 
     case Llm.propose("qa.general", context) do
       {:ok, proposal} ->

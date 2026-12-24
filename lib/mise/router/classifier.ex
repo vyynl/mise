@@ -4,7 +4,9 @@ defmodule Mise.Router.Classifier do
 
   Rules run in a fixed order over normalized text, then conversation state fills
   a pending clarification, and only a total miss returns `:miss` so the pipeline
-  can ask the model. The model never overrides a confident rule.
+  can ask the model. The model never overrides a confident rule. A narrow
+  `qa.general` rule keeps preference-coaching questions conversational instead
+  of letting an action classifier misread them as preference capture.
 
   Rules intentionally extract only what they can see. When a required entity is
   missing (for example a week start for `plan.propose`), the turn is classified
@@ -49,6 +51,9 @@ defmodule Mise.Router.Classifier do
     {"profile.goals_set", ~r/\b(?:set|change|update)\b.*\bgoals?\b|\bmy\s+goal\s+is\b/iu, :goals},
     {"profile.prefs_capture",
      ~r/\b(?:set|edit|update)\b.*\b(?:preferences?|style)\b|\bpreference\s+capture\b/iu, :prefs},
+    {"qa.general",
+     ~r/\b(?:ask\s+me\s+(?:\w+\s+){0,6}questions?|(?:where\s+(?:do|should)\s+i\s+start|don'?t\s+(?:really\s+)?know\s+where\s+to\s+start)|help\s+me\s+(?:figure\s+out|think\s+through|get\s+started|brainstorm)\b[^.!?]*\bpreferences?\b|preferences?\s+statement\b[^.!?]*\b(?:where\s+to\s+start|don'?t\s+know|ask\s+me\s+questions?)\b)\b/iu,
+     :question},
     {"recipe.import_photo",
      ~r/\b(?:import|scan|read)\b.*\b(?:photo|picture|image|cookbook\s+page)\b/iu, :empty},
     {"recipe.edit", ~r/^(?:please\s+)?rename\s+(?<from>.+?)\s+to\s+(?<to>.+)$/iu, :rename},
@@ -203,6 +208,7 @@ defmodule Mise.Router.Classifier do
 
   defp entities(:goals, _captures, text, _state), do: maybe_put(%{}, :goal, extract_goal(text))
   defp entities(:prefs, _captures, text, _state), do: %{message: text}
+  defp entities(:question, _captures, text, _state), do: %{question: text}
 
   defp entities(:adapt, _captures, text, _state) do
     %{query: text}

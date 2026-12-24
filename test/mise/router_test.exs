@@ -146,6 +146,15 @@ defmodule Mise.RouterTest do
                Router.classify("my goal is to lose fat")
     end
 
+    test "classifies preference-coaching questions as general conversation" do
+      for text <- [
+            "I want to draft a good preferences statement to help tune recommendations/meal planning, but don't really know where to start",
+            "Can you help ask me questions so that I can get a strong preference statement for my profile?"
+          ] do
+        assert {:ok, %{kind: "qa.general", source: :rule}} = Router.classify(text)
+      end
+    end
+
     test "uses conversation state for confirmation and pending clarifications" do
       assert {:ok, %{kind: "plan.approve"}} =
                Router.classify("yes", state: %{last_intent: "plan.propose"})
@@ -498,6 +507,34 @@ defmodule Mise.RouterTest do
                Router.handle("what should I eat?", %{show_nutrition: false})
 
       assert Repo.one(TurnLog.Entry).outcome == :reply
+    end
+
+    test "passes recent conversation history into the QA prompt and cache key" do
+      configure(%{
+        "router.classify" => %{
+          "intent" => "qa.general",
+          "confidence" => 0.9,
+          "entities" => %{}
+        },
+        "qa.general" => %{"answer" => "Add a splash of stock.", "confidence" => 0.9}
+      })
+
+      history = [
+        %{role: :user, text: "I have half an onion and some rice."},
+        %{role: :assistant, text: "What else is in the pantry?"}
+      ]
+
+      assert {:reply, "Add a splash of stock."} =
+               Router.handle("What can I make?", %{show_nutrition: false, history: history})
+
+      assert Repo.aggregate(Mise.Llm.Cache.Entry, :count) == 2
+
+      assert {:reply, "Add a splash of stock."} =
+               Router.handle("What can I make?", %{show_nutrition: false, history: []})
+
+      # The classifier and QA prompts both had a different context, so no cache
+      # entry from the history-bearing turn can be reused.
+      assert Repo.aggregate(Mise.Llm.Cache.Entry, :count) == 4
     end
 
     test "blocks a nutrition-only answer for a hidden-nutrition user" do

@@ -1148,7 +1148,7 @@ defmodule Mise.Router.Handlers do
   defp profile_prefs_capture(%Action{payload: payload} = action, ctx) do
     with {:ok, actor} <- authorize(ctx),
          {:ok, profile} <- Planning.ensure_profile(actor) do
-      body = preference_body(payload.message, profile, actor, action.trace_id)
+      body = preference_body(payload.message, profile, actor, action.trace_id, ctx)
 
       {:ok,
        %Result{
@@ -1159,12 +1159,13 @@ defmodule Mise.Router.Handlers do
     end
   end
 
-  defp preference_body(message, profile, actor, trace_id) do
+  defp preference_body(message, profile, actor, trace_id, ctx) do
     context = %{
       show_nutrition: actor.show_nutrition,
       input: message,
       profile: profile,
       trace_id: trace_id,
+      history: Map.get(ctx, :history, []),
       taste_notes: RecipesApi.taste_notes_for_user(actor.id, show_nutrition: actor.show_nutrition)
     }
 

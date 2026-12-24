@@ -454,6 +454,107 @@ defmodule MiseWeb.ChatLiveTest do
     end
   end
 
+  describe "conversation" do
+    test "preference-coaching turns answer conversationally and bubbles fit content", %{
+      conn: conn
+    } do
+      Application.put_env(:mise, :llm_fixture, %{
+        "qa.general" => %{
+          "answer" => "A few questions to start: what do you like to cook?",
+          "confidence" => 0.9
+        }
+      })
+
+      user = user_fixture(%{show_nutrition: false})
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html =
+        send_message(
+          view,
+          "I want to draft a good preferences statement to help tune recommendations/meal planning, but don't really know where to start"
+        )
+
+      assert html =~ "A few questions to start"
+      refute html =~ "Try a full phrase"
+      assert html =~ "w-fit"
+      assert html =~ "max-w-[min(85%,42rem)]"
+
+      html =
+        send_message(
+          view,
+          "Can you help ask me questions so that I can get a strong preference statement for my profile?"
+        )
+
+      assert html =~ "A few questions to start"
+      refute html =~ "Try a full phrase"
+      assert Repo.aggregate(Mise.Llm.Cache.Entry, :count) == 2
+    end
+
+    test "passes prior turns so repeated questions are contextualized", %{conn: conn} do
+      Application.put_env(:mise, :llm_fixture, %{
+        "router.classify" => %{
+          "intent" => "qa.general",
+          "confidence" => 0.9,
+          "entities" => %{}
+        },
+        "qa.general" => %{"answer" => "Try a traybake.", "confidence" => 0.9}
+      })
+
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      send_message(view, "what should I cook?")
+      assert Repo.aggregate(Mise.Llm.Cache.Entry, :count) == 2
+
+      send_message(view, "what should I cook?")
+      assert Repo.aggregate(Mise.Llm.Cache.Entry, :count) == 4
+    end
+
+    test "a model-classified preference capture with no message still drafts a card", %{
+      conn: conn
+    } do
+      Application.put_env(:mise, :llm_fixture, %{
+        "router.classify" => %{
+          "intent" => "profile.prefs_capture",
+          "confidence" => 0.9,
+          "entities" => %{}
+        },
+        "profile.prefs_draft" => %{
+          "body" => "I like quick vegetarian dinners.",
+          "confidence" => 0.9
+        }
+      })
+
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "I like quick vegetarian dinners")
+
+      assert html =~ "Draft preference statement"
+      assert html =~ "I like quick vegetarian dinners."
+      assert html =~ "Approve statement"
+      assert Planning.current_statement(Planning.get_profile_by_user(user.id)) == nil
+    end
+
+    test "explains when the model is unavailable instead of asking for add milk", %{conn: conn} do
+      Application.put_env(:mise, :llm_fixture, %{
+        "qa.general" => {:error, :missing_api_key}
+      })
+
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html =
+        send_message(
+          view,
+          "Can you help ask me questions so that I can get a strong preference statement for my profile?"
+        )
+
+      assert html =~ "isn&#39;t configured" or html =~ "isn't configured"
+      refute html =~ "Try a full phrase"
+    end
+  end
+
   describe "clarifications" do
     test "asks a human question instead of echoing a changeset field", %{conn: conn} do
       user = user_fixture()

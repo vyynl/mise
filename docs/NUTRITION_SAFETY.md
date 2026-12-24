@@ -35,6 +35,7 @@ claim is enforced and how it is tested.
 | Planner page | The candidate pool is never rendered; the week summary is rendered on demand with the fresh flag, and a flag broadcast clears it | `PlanLive` + `Planner.Narrative` |
 | Assumed meals | Fallback macros are planner input only. The settings section and dashboard overview render only when `show_nutrition` is true; shared plan, shopping, chat and public views never receive them | `PlanningLive`, `Dashboard`, `Planner.AssumedIntake` |
 | Chat prose | `qa.general` answers are prompt-constrained and output-filtered; card/clarify text is filtered again with the viewer's flag | `MiseWeb.ChatLive` + `Mise.Llm` |
+| Chat history | Recent conversation turns are role-allowlisted, capped, truncated, and nutrition-filtered at the LLM boundary before entering a prompt for a hidden viewer | `Mise.Llm` |
 | Chat cards | Only typed results render: dish names, portions, waste counts, shopping rows. No planner pool, candidate tags or macro field | `Mise.Router.Handlers` + `ChatLive` |
 | Chat flag change | A `planning:user:<id>` broadcast clears model prose from the open conversation | `ChatLive` |
 | Cache | Nutrition mode is part of the LLM cache key | `Mise.Llm` |
@@ -150,6 +151,11 @@ and flipping the flag while the page is open clears the rendered summary.
 `test/mise_web/live/home_live_test.exs` guards the dashboard overview: hidden
 users see no nutrition values or progress bars, opted-in users see macro bars
 with accessible target ratios, and an opt-out broadcast clears the block.
+
+`test/mise/llm_test.exs` also verifies bounded prompt history: hidden-user
+history drops nutrition sentences and blocked entries, system roles are ignored,
+the latest turns are kept and long text is truncated; visible-user history
+passes through.
 
 `test/mise_web/live/chat_live_test.exs` adds the chat surface: a hidden-nutrition
 partner's Q&A answer is rewritten to drop the nutrition sentence, an opted-in

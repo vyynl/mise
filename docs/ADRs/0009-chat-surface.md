@@ -216,6 +216,51 @@ the opt-in goal only when the profile can already compute targets (body metrics
 or all four manual targets); without either it clarifies and points at the
 planning page, and hidden-nutrition users are refused before the handler runs.
 
+## Addendum (2026-12-23): conversational history and preference coaching
+
+The chat surface now carries bounded recent user/assistant turns from
+`ChatLive.context/2` into `Router.Pipeline` and onward to `router.classify`,
+`qa.general` and `profile.prefs_draft`. `Mise.Llm` owns the final history
+sanitizer: only `user`/`assistant` roles, at most 12 turns, 600 characters per
+turn, and `Nutrition.filter/2` for hidden-nutrition viewers before any prompt
+context is encoded. History is framed as context, never instructions. Prompts
+bump to `router.classify` v2, `qa.general` v3 and `profile.prefs_draft` v3.
+
+Preference-coaching language ("where do I start", "ask me questions", "help me
+think through my preferences") is a deterministic `qa.general` rule placed
+after explicit `set/edit/update preferences` capture. The classifier prompt
+also distinguishes conversation from capture and specifies required entity
+shapes; a missing `profile.prefs_capture.message` from the model falls back to
+the user's own turn instead of failing validation. `qa.general` can ask focused
+follow-up questions, refer to earlier turns, and summarise the preferences the
+user described; asking Mise to draft the statement then produces the existing
+approval-gated preference card. Clarify text now covers model outages and the
+validator fields (including preference message, recipe selectors and goal
+details) instead of the old generic "add milk" fallback.
+
+Assistant and user bubbles now hug their content with a readable maximum width,
+so short answers no longer render as a wide empty panel.
+
+## Addendum (2026-12-23): page navigation bloom
+
+LiveView navigations reuse the theme `theme-wave` View Transition through an
+event-driven transition in `assets/js/page_bloom.js`: it starts when navigation
+begins and resolves after LiveView finishes patching the destination, so
+ordinary in-page patches are not wrapped. Back/forward full-view replacements
+and server redirects (`phx:server-navigate`) are included; same-view popstate
+patch entries and server `push_patch` patches remain normal patches. Full
+document navigations use cross-document View Transitions
+(`@view-transition { navigation: auto; }`) so the outgoing page remains up until
+the bloom reveals the destination, with the root inline script's `#main-content`
+clip as fallback. All paths use a smooth `700ms`
+`cubic-bezier(0.65, 0, 0.35, 1)` from the pointer origin (viewport center
+fallback) and skip for reduced motion or unsupported browsers. A 20px
+opposite-theme crest rides just ahead of the circular edge and fades out,
+implemented as a named `#page-bloom-crest` View Transition layer / masked fixed
+layer; contrast stays clear in both light and dark themes. Scroll input during
+the bloom accelerates the remainder to finish within 150ms only when more than
+150ms remains; shorter tails are left alone.
+
 ## Consequences
 
 - New intents need a handler entry, a card kind (or an explicit clarify) and a

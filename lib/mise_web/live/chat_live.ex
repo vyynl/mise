@@ -210,14 +210,14 @@ defmodule MiseWeb.ChatLive do
             class="chat-message-in space-y-2"
           >
             <p :if={message.role == :user} class="flex justify-end">
-              <span class="max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content break-words">
+              <span class="w-fit max-w-[min(85%,42rem)] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content break-words">
                 {message.text}
               </span>
             </p>
 
             <div
               :if={message.role == :assistant}
-              class="max-w-[90%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm whitespace-pre-line break-words"
+              class="w-fit max-w-[min(85%,42rem)] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm whitespace-pre-line break-words"
             >
               {message.text}
             </div>
@@ -378,8 +378,9 @@ defmodule MiseWeb.ChatLive do
          })}
 
       true ->
+        history = conversation_history(socket.assigns.messages)
         socket = append(socket, %{role: :user, text: text})
-        ctx = context(socket, user)
+        ctx = context(socket, user, history)
 
         {:noreply,
          socket
@@ -422,13 +423,25 @@ defmodule MiseWeb.ChatLive do
     |> Keyword.get(key, default)
   end
 
-  defp context(socket, user) do
+  # Only prior conversational turns are sent to the router/model. System notes
+  # are UI state, and the current user message is the explicit `input` instead.
+  # Llm sanitizes and nutrition-filters history again at the model boundary.
+  defp conversation_history(messages) do
+    messages
+    |> Enum.reverse()
+    |> Enum.filter(&(&1.role in [:user, :assistant]))
+    |> Enum.map(&%{role: &1.role, text: &1.text})
+    |> Enum.take(-12)
+  end
+
+  defp context(socket, user, history) do
     ctx = %{
       actor: user,
       show_nutrition: user.show_nutrition,
       state: socket.assigns.state,
       handlers: Handlers.map(),
       profile: Planning.get_profile_by_user(user),
+      history: history,
       taste_notes: Recipes.taste_notes_for_user(user.id, show_nutrition: user.show_nutrition)
     }
 
@@ -1012,6 +1025,36 @@ defmodule MiseWeb.ChatLive do
     "I can't help with nutrition details. Ask me about technique, timing, or substitutions."
   end
 
+  defp clarify_text({:model_unavailable, :missing_api_key}, show_nutrition) do
+    safe(
+      "The language model isn't configured right now, so I can't answer that. " <>
+        "Lists, recipes and local actions still work.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text({:model_unavailable, :rate_limited}, show_nutrition) do
+    safe(
+      "The language model is rate limited right now. Try again in a moment.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text({:model_unavailable, _reason}, show_nutrition) do
+    safe("I couldn't reach the language model. Try again in a moment.", show_nutrition)
+  end
+
+  defp clarify_text(:empty_answer, show_nutrition) do
+    safe("I didn't get a usable answer. Try asking a different way.", show_nutrition)
+  end
+
+  defp clarify_text({:invalid_output, _reason}, show_nutrition) do
+    safe(
+      "I couldn't turn that answer into something usable. Try rephrasing your question.",
+      show_nutrition
+    )
+  end
+
   defp clarify_text({:unsupported_waste_resolution, _action}, show_nutrition) do
     safe(
       "Only accepting a waste row is supported from chat. " <>
@@ -1327,12 +1370,45 @@ defmodule MiseWeb.ChatLive do
       {:servings,
        "How many servings should it make? For example, “scale onion soup to 4 servings”."},
       {:item_id, "Which item? Say the action and the item, for example “check off milk”."},
-      {:name, "Which item? Say the action and the item, for example “check off milk”."}
+      {:name, "Which item? Say the action and the item, for example “check off milk”."},
+      {:message, "Tell me what you'd like your preference statement to say."},
+      {:question, "What would you like to ask?"},
+      {:url, "Share a public http(s) recipe link."},
+      {:query, "Which recipe do you mean? Say its name."},
+      {:recipe_id, "Which recipe do you mean? Say its name."},
+      {:parent_recipe_id, "Which recipe should I split? Say its name."},
+      {:target_query, "What should I link that recipe to?"},
+      {:target_id, "What should I link that recipe to?"},
+      {:target_type, "Should that link point at a recipe or an ingredient?"},
+      {:link_type, "How should the recipes be linked: pairing, served with, or substitute?"},
+      {:changes, "What should I change?"},
+      {:components,
+       "Say the recipe and its parts, for example “split lasagna into pasta and sauce”."},
+      {:goal, "Which goal should I set? Say maintain, bulk, or cut."},
+      {:sex, "Check the profile details in Configure."},
+      {:age, "Check the age in your profile."},
+      {:height_cm, "Check the height in your profile."},
+      {:weight_kg, "Check the weight in your profile."},
+      {:target_kcal, "Check the goal details in Configure."},
+      {:target_protein_g, "Check the goal details in Configure."},
+      {:target_carbs_g, "Check the goal details in Configure."},
+      {:target_fat_g, "Check the goal details in Configure."},
+      {:category, "Which shopping category should it go in?"},
+      {:meal_type, "Which meal is that for? Breakfast, lunch, dinner or snacks."},
+      {:slot_date, "Which day is that for?"},
+      {:mode, "Is that for eating or cooking?"},
+      {:source, "Should that be planned, leftovers, or skipped?"},
+      {:slot_overrides,
+       "Changing individual slots during a proposal isn't supported from chat yet. Open the planner page."},
+      {:override_notes, "Add a short note for that change."},
+      {:apply, "Should I apply that proposal?"},
+      {:resolutions, "Which waste row should I accept?"},
+      {:upload_id, "Open the import page and choose a photo."}
     ]
     |> Enum.find_value(fn {key, text} -> if Map.has_key?(errors, key), do: text end)
     |> case do
       nil ->
-        "I need a bit more detail to do that. Try a full phrase, for example “add milk”."
+        "I need a bit more detail to do that. Tell me what you'd like to change or ask a question."
 
       text ->
         text

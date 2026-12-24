@@ -105,10 +105,63 @@
           const theme = (e.target && e.target.dataset && e.target.dataset.phxTheme) || (target && target.dataset.phxTheme);
           setTheme(theme, originFor(target));
         });
+
+        // Full document loads (dead views, public pages, hard reloads) reuse
+        // the same theme-wave keyframes on #main-content. LiveView navigation
+        // handles its own View Transition in page_bloom.js.
+        try {
+          const storedOrigin = sessionStorage.getItem("mise:page-bloom-origin");
+          sessionStorage.removeItem("mise:page-bloom-origin");
+          const saved = storedOrigin ? JSON.parse(storedOrigin) : null;
+          const valid =
+            saved &&
+            Number.isFinite(saved.x) &&
+            Number.isFinite(saved.y);
+          const origin = valid
+            ? saved
+            : {x: window.innerWidth / 2, y: window.innerHeight / 2};
+
+          if (!reducedMotion()) {
+            const radius = Math.hypot(
+              Math.max(origin.x, window.innerWidth - origin.x),
+              Math.max(origin.y, window.innerHeight - origin.y)
+            );
+            document.documentElement.style.setProperty("--theme-wave-x", `${origin.x}px`);
+            document.documentElement.style.setProperty("--theme-wave-y", `${origin.y}px`);
+            document.documentElement.style.setProperty("--theme-wave-radius", `${Math.ceil(radius)}px`);
+            document.documentElement.classList.add("page-bloom-enter");
+
+            const clearBloom = () => {
+              document.documentElement.classList.remove("page-bloom-enter");
+              document.documentElement.classList.remove("page-bloom-vt");
+            };
+            window.setTimeout(clearBloom, 900);
+            window.addEventListener("pagereveal", (event) => {
+              if (!event.viewTransition) return;
+              document.documentElement.classList.add("page-bloom-vt");
+              if (event.viewTransition.finished) {
+                event.viewTransition.finished.then(clearBloom, clearBloom);
+              }
+            });
+            window.addEventListener("DOMContentLoaded", () => {
+              const main = document.getElementById("main-content");
+              if (!main) {
+                clearBloom();
+                return;
+              }
+              main.addEventListener("animationend", (event) => {
+                if (event.target === main) clearBloom();
+              });
+            });
+          }
+        } catch (_error) {
+          document.documentElement.classList.remove("page-bloom-enter");
+        }
       })();
     </script>
   </head>
   <body>
     {@inner_content}
+    <div id="page-bloom-crest" aria-hidden="true"></div>
   </body>
 </html>

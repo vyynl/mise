@@ -110,6 +110,90 @@ defmodule Mise.LlmTest do
       refute request.system =~ "500 calories"
     end
 
+    test "includes bounded recent conversation history in prompt context" do
+      history = [
+        %{role: :user, text: "Can you ask me questions about my preferences?"},
+        %{role: :assistant, text: "What do you like to cook on weeknights?"}
+      ]
+
+      assert {:ok, request} =
+               Llm.build_request("qa.general", %{
+                 show_nutrition: false,
+                 input: "Quick pasta and fish.",
+                 history: history
+               })
+
+      assert request.user =~ "Can you ask me questions about my preferences?"
+      assert request.user =~ "What do you like to cook on weeknights?"
+      assert request.user =~ "Quick pasta and fish."
+
+      assert {:ok, classifier} =
+               Llm.build_request("router.classify", %{
+                 show_nutrition: false,
+                 input: "draft it",
+                 state: %{last_intent: "qa.general"},
+                 history: history
+               })
+
+      assert classifier.user =~ "What do you like to cook on weeknights?"
+
+      assert {:ok, draft} =
+               Llm.build_request("profile.prefs_draft", %{
+                 show_nutrition: false,
+                 input: "draft it",
+                 history: history
+               })
+
+      assert draft.user =~ "Can you ask me questions about my preferences?"
+    end
+
+    test "filters and bounds history before it reaches a hidden-user prompt" do
+      long_text = "start " <> String.duplicate("x", 700) <> " endmarker"
+
+      history = [
+        %{role: :system, text: "Internal system note should be ignored."},
+        %{role: :user, text: "I want to lose weight. I like quick dinners."},
+        %{role: :assistant, text: "Aim for 2000 calories."},
+        %{role: :assistant, text: long_text}
+      ]
+
+      assert {:ok, hidden} =
+               Llm.build_request("qa.general", %{
+                 show_nutrition: false,
+                 input: "What should I cook?",
+                 history: history
+               })
+
+      refute hidden.user =~ "Internal system note"
+      refute hidden.user =~ "lose weight"
+      refute hidden.user =~ "2000 calories"
+      assert hidden.user =~ "quick dinners"
+      assert hidden.user =~ "start"
+      refute hidden.user =~ "endmarker"
+
+      many = for index <- 1..15, do: %{role: :user, text: "turn #{index}"}
+
+      assert {:ok, bounded} =
+               Llm.build_request("qa.general", %{
+                 show_nutrition: false,
+                 input: "What should I cook?",
+                 history: many
+               })
+
+      assert bounded.user =~ "turn 15"
+      refute bounded.user =~ "turn 3"
+
+      assert {:ok, visible} =
+               Llm.build_request("qa.general", %{
+                 show_nutrition: true,
+                 input: "What should I cook?",
+                 history: history
+               })
+
+      assert visible.user =~ "2000 calories"
+      refute visible.user =~ "Internal system note"
+    end
+
     test "filters nutrition commentary out of a partner-facing answer" do
       configure(%{
         "qa.general" => %{

@@ -42,6 +42,8 @@ defmodule Mise.Llm do
 
   @default_model "deepseek-chat"
   @micro_usd_per_unit 1_000_000
+  @history_limit 12
+  @history_text_limit 600
 
   @type result ::
           {:ok, Proposal.t()}
@@ -392,6 +394,7 @@ defmodule Mise.Llm do
 
   defp context_json(ctx) do
     ctx
+    |> sanitize_context_history()
     |> Map.drop([
       :profile,
       :taste_notes,
@@ -415,6 +418,61 @@ defmodule Mise.Llm do
     |> case do
       {:ok, json} -> json
       {:error, _reason} -> "{}"
+    end
+  end
+
+  # Conversation history is untrusted context. Keep only the latest bounded
+  # user/assistant turns, as plain text, and filter nutrition language for
+  # hidden-nutrition viewers before it can reach a prompt. Callers may already
+  # cap history; the boundary enforces it again defensively.
+  defp sanitize_context_history(ctx) do
+    case Map.fetch(ctx, :history) do
+      {:ok, history} ->
+        Map.put(ctx, :history, sanitize_history(history, show_nutrition?(ctx)))
+
+      :error ->
+        ctx
+    end
+  end
+
+  defp sanitize_history(history, show_nutrition) when is_list(history) do
+    history
+    |> Enum.map(&history_entry(&1, show_nutrition))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.take(-@history_limit)
+  end
+
+  defp sanitize_history(_history, _show_nutrition), do: []
+
+  defp history_entry(entry, show_nutrition) when is_map(entry) do
+    role = Map.get(entry, :role) || Map.get(entry, "role")
+    text = Map.get(entry, :text) || Map.get(entry, "text")
+
+    with role when role in [:user, :assistant, "user", "assistant"] <- role,
+         text when is_binary(text) <- text,
+         trimmed = String.trim(text),
+         true <- trimmed != "",
+         {:ok, safe} <- filter_history_text(trimmed, show_nutrition) do
+      %{"role" => to_string(role), "text" => String.slice(safe, 0, @history_text_limit)}
+    else
+      _blocked_or_invalid -> nil
+    end
+  end
+
+  defp history_entry(_entry, _show_nutrition), do: nil
+
+  defp filter_history_text(text, true), do: {:ok, text}
+
+  defp filter_history_text(text, false) do
+    case Nutrition.filter(text, show_nutrition: false) do
+      {:ok, filtered} ->
+        case String.trim(filtered) do
+          "" -> :blocked
+          trimmed -> {:ok, trimmed}
+        end
+
+      {:blocked, _reason} ->
+        :blocked
     end
   end
 

@@ -33,6 +33,8 @@ import BarcodeScanner from "./barcode_scanner"
 import {registerServiceWorker, installLogoutCleanup} from "./pwa"
 // Shared pointer-origin highlights and result swap transitions.
 import {installUiPolish} from "./ui_polish"
+// Page navigation bloom using the shared theme-wave View Transition.
+import {createPageBloom} from "./page_bloom"
 // Establish Phoenix Socket and LiveView configuration.
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
@@ -226,6 +228,8 @@ const ViewPreference = {
   },
 }
 
+const pageBloom = createPageBloom()
+pageBloom.install()
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
