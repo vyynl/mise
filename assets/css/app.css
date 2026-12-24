@@ -152,7 +152,7 @@
   html {
     -webkit-text-size-adjust: 100%;
     touch-action: manipulation;
-    scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
   }
 
   body {
@@ -868,7 +868,7 @@
   /* Mobile bottom navigation reserves its own space. */
   .app-main {
     padding-top: 1.5rem;
-    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(7rem + env(safe-area-inset-bottom));
   }
 
   @media (min-width: 640px) {
