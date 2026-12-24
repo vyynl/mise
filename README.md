@@ -61,7 +61,16 @@ services:
     environment:
       PUBLIC_URL: http://localhost:4000
       SECRET_KEY_BASE: replace-with-output-of-openssl-rand-hex-64
+      # Optional AI features. Get a key at https://platform.deepseek.com/api_keys
       LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_VISION_MODEL: ${LLM_VISION_MODEL:-deepseek-flash}
+      # Optional USDA FDC fallback after Open Food Facts (which needs no key).
+      # Get a USDA key at https://fdc.nal.usda.gov/api-key-signup
+      USDA_FDC_API_KEY: ${USDA_FDC_API_KEY:-}
+      USDA_FDC_BASE_URL: ${USDA_FDC_BASE_URL:-https://api.nal.usda.gov}
+      OPEN_FOOD_FACTS_BASE_URL: ${OPEN_FOOD_FACTS_BASE_URL:-https://world.openfoodfacts.org}
     volumes:
       - mise_data:/data
 
@@ -86,8 +95,12 @@ the only account setup step; extra household members are added from
 
 Mise works without an AI key, but one key unlocks model-assisted chat answers,
 the planner pool and narrative, web recipe discovery, and cookbook-photo import.
-The default provider is DeepSeek's OpenAI-compatible API, and the same key covers
-both text (`deepseek-chat`) and image (`deepseek-flash`) calls.
+The default provider is DeepSeek's OpenAI-compatible API
+(`https://api.deepseek.com`), and the same key covers both text (`deepseek-chat`)
+and image (`deepseek-flash`) calls. Get a key at
+https://platform.deepseek.com/api_keys. Open Food Facts barcode lookup needs no
+key; the optional USDA FDC fallback uses a free key from
+https://fdc.nal.usda.gov/api-key-signup.
 
 Put the key in a `.env` file next to `compose.yaml` (Compose reads it for the
 `LLM_API_KEY` line) or edit that line directly, then restart:

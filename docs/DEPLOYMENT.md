@@ -74,7 +74,7 @@ There are no DNS, certificate, tunnel or Cloudflare settings in this repository.
 | `POOL_SIZE` | no | Database connection pool size; default `5`. |
 | `BACKUP_PATH` | no | Snapshot folder; default next to the database in `/data/backups`. |
 | `BACKUP_RETENTION_DAYS` | no | Delete nightly snapshots older than this; default `14`. |
-| `LLM_API_KEY` | no | Enables AI-assisted chat answers, planner pool/narrative, web recipe discovery and cookbook-photo import. Works with any OpenAI-compatible provider; defaults to DeepSeek. |
+| `LLM_API_KEY` | no | Enables AI-assisted chat answers, planner pool/narrative, web recipe discovery and cookbook-photo import. Works with any OpenAI-compatible provider; defaults to DeepSeek. Get a key at https://platform.deepseek.com/api_keys. |
 | `LLM_BASE_URL` | no | Provider address; default `https://api.deepseek.com`. |
 | `LLM_MODEL` | no | Text model; default `deepseek-chat`. |
 | `LLM_VISION_MODEL` | no | Image model; default `deepseek-flash`. |
@@ -84,7 +84,7 @@ There are no DNS, certificate, tunnel or Cloudflare settings in this repository.
 | `LLM_CACHE_TTL_DAYS` | no | How long model answers are cached; default `14`. |
 | `OPEN_FOOD_FACTS_BASE_URL` | no | Open Food Facts base URL; default `https://world.openfoodfacts.org`. Used first for barcode scans with no API key. |
 | `USDA_FDC_BASE_URL` | no | USDA FDC base URL; default `https://api.nal.usda.gov`. |
-| `USDA_FDC_API_KEY` | no | Optional USDA FoodData Central API key; enables the fallback after Open Food Facts. Skipped when unset. |
+| `USDA_FDC_API_KEY` | no | Optional USDA FoodData Central API key; enables the fallback after Open Food Facts. Skipped when unset. Get a key at https://fdc.nal.usda.gov/api-key-signup. |
 | `GITHUB_*` / `GOOGLE_*` | no | Optional linked sign-in identities. |
 | `DEMO_MODE` | no | Enables the isolated demo sign-in and demo seed guard (`true` only for disposable demo instances). |
 
