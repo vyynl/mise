@@ -66,6 +66,10 @@ for OAuth logins and the recovery sign-in path (`email + code`).
 - The WebAuthn origin is `PUBLIC_URL` and the RP ID is derived from it
   (`:auto`). They must match the browser origin or every ceremony fails; see
   [ADR 0013](0013-deployment.md).
+- Passkey options are prefetched on page load (refreshed on focus when stale) so
+  `navigator.credentials.create/get` is invoked directly in the click/tap task.
+  This preserves user activation on iOS Safari and avoids empty
+  `allowCredentials` compatibility issues during discoverable sign-in.
 - OAuth redirect URIs also derive from `PUBLIC_URL` (`/auth/<provider>/callback`).
 - TOTP secrets are stored as raw bytes in the database. A database dump
   therefore contains the second factor; access to the database is already

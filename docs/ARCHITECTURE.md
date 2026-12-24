@@ -56,7 +56,11 @@ browser ── passkey assertion ──▶ PasskeyLoginController ──▶ wax_
 - **Passkeys (primary).** Discoverable WebAuthn credentials. The authenticator
   returns an opaque `userHandle` stored on `users.webauthn_user_handle`, so no
   email prompt is needed. Multiple passkeys per user; removing the last factor
-  is refused.
+  is refused. The browser prefetches ceremony options on page load (and refreshes
+  them on focus when stale) so `navigator.credentials.create/get` runs directly
+  inside the tap/click task — Safari on iOS drops transient user activation
+  across an awaited fetch. Empty `allowCredentials` is omitted for discoverable
+  sign-in.
 - **TOTP (alternate second factor).** `nimble_totp`; enrolment is pending until
   a code confirms the secret. The last used 30-second step is stored to block
   replay. TOTP is also the recovery-grade sign-in (`email + code`).
