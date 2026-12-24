@@ -254,12 +254,9 @@ document navigations use cross-document View Transitions
 the bloom reveals the destination, with the root inline script's `#main-content`
 clip as fallback. All paths use a smooth `700ms`
 `cubic-bezier(0.65, 0, 0.35, 1)` from the pointer origin (viewport center
-fallback) and skip for reduced motion or unsupported browsers. A 20px
-opposite-theme crest rides just ahead of the circular edge and fades out,
-implemented as a named `#page-bloom-crest` View Transition layer / masked fixed
-layer; contrast stays clear in both light and dark themes. Scroll input during
-the bloom accelerates the remainder to finish within 150ms only when more than
-150ms remains; shorter tails are left alone.
+fallback) and skip for reduced motion or unsupported browsers. Scroll input
+during the bloom accelerates the remainder to finish within 150ms only when
+more than 150ms remains; shorter tails are left alone.
 
 ## Consequences
 

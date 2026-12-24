@@ -4,7 +4,7 @@ defmodule Mise.MixProject do
   def project do
     [
       app: :mise,
-      version: "0.1.6",
+      version: "0.1.7",
       elixir: "~> 1.15",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,

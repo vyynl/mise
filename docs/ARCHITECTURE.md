@@ -572,11 +572,9 @@ or viewport center as origin. Same-view popstate patch entries and server
 Transitions (`@view-transition { navigation: auto; }`) so the outgoing page
 snapshot stays up until the bloom reveals the new one; the root inline script's
 `#main-content` clip is the fallback when cross-document transitions are
-unavailable. A 20px crest in the opposite theme rides just ahead of the
-circular page edge (through the `#page-bloom-crest` layer / named View
-Transition group) for a clear leading ripple, then fades out. Scroll input
-during a playing bloom accelerates the remainder to finish within 150ms only
-when more than 150ms is left; shorter tails finish normally.
+unavailable. Scroll input during a playing bloom accelerates the remainder to
+finish within 150ms only when more than 150ms is left; shorter tails finish
+normally.
 Ordinary in-page LiveView patches are never wrapped as page transitions. All
 paths skip when reduced motion is requested or View Transitions/CSS animation
 is unavailable. Every page chooses

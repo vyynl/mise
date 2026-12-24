@@ -60,14 +60,12 @@ export function createPageBloom() {
     if (!state || active !== state) return
     active = null
     if (state.timeout) window.clearTimeout(state.timeout)
-    document.documentElement.classList.remove("page-blooming")
   }
 
   const reveal = (state) => {
     if (!state || state.resolved) return
     state.resolved = true
     lastHref = window.location.href
-    document.documentElement.classList.add("page-blooming")
 
     if (state.resolveUpdate) {
       const resolve = state.resolveUpdate
@@ -90,7 +88,6 @@ export function createPageBloom() {
         // Already finished; nothing to skip.
       }
     }
-    document.documentElement.classList.remove("page-blooming")
     return true
   }
 
@@ -141,7 +138,6 @@ export function createPageBloom() {
       )
     } catch (_error) {
       if (active === state) cleanup(state)
-      document.documentElement.classList.remove("page-blooming")
     }
   }
 
@@ -157,7 +153,6 @@ export function createPageBloom() {
       const root = document.documentElement
       const bloomActive =
         (active && active.resolved) ||
-        root.classList.contains("page-blooming") ||
         root.classList.contains("page-bloom-vt") ||
         root.classList.contains("page-bloom-enter")
       if (!bloomActive) return
@@ -165,7 +160,7 @@ export function createPageBloom() {
       const now = performance.now()
       for (const animation of document.getAnimations()) {
         if (animation.playState !== "running") continue
-        if (!["theme-wave", "page-bloom-crest"].includes(animation.animationName)) continue
+        if (animation.animationName !== "theme-wave") continue
 
         const timing = animation.effect && animation.effect.getComputedTiming
           ? animation.effect.getComputedTiming()
