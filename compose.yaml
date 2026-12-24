@@ -9,7 +9,8 @@ services:
       - "127.0.0.1:4000:4000"
     environment:
       PUBLIC_URL: http://localhost:4000
-      SECRET_KEY_BASE: replace-with-output-of-mix-phx-gen-secret
+      SECRET_KEY_BASE: replace-with-output-of-openssl-rand-hex-64
+      LLM_API_KEY: ${LLM_API_KEY:-}
     volumes:
       - mise_data:/data
 

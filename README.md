@@ -46,8 +46,9 @@ workspace sleeps after inactivity and resets its demo database when it restarts.
 ## Run it
 
 You need Docker. This minimal `compose.yaml` is all you need to start Mise on
-your machine. Set `SECRET_KEY_BASE` to a fresh `mix phx.gen.secret` value and
-change `PUBLIC_URL` to the exact origin users open:
+your machine. Generate a random `SECRET_KEY_BASE` from the shell with
+`openssl rand -hex 64` (or `head -c 64 /dev/urandom | base64`), and change
+`PUBLIC_URL` to the exact origin users open:
 
 ```yaml
 services:
@@ -59,7 +60,8 @@ services:
       - "127.0.0.1:4000:4000"
     environment:
       PUBLIC_URL: http://localhost:4000
-      SECRET_KEY_BASE: replace-with-output-of-mix-phx-gen-secret
+      SECRET_KEY_BASE: replace-with-output-of-openssl-rand-hex-64
+      LLM_API_KEY: ${LLM_API_KEY:-}
     volumes:
       - mise_data:/data
 
@@ -79,6 +81,35 @@ docker compose exec -e MISE_ADMIN_EMAIL=you@example.com \
 Open the printed one-time link on the device that will hold the passkey. That is
 the only account setup step; extra household members are added from
 `/admin/users`.
+
+### Enable the AI integration (optional)
+
+Mise works without an AI key, but one key unlocks model-assisted chat answers,
+the planner pool and narrative, web recipe discovery, and cookbook-photo import.
+The default provider is DeepSeek's OpenAI-compatible API, and the same key covers
+both text (`deepseek-chat`) and image (`deepseek-flash`) calls.
+
+Put the key in a `.env` file next to `compose.yaml` (Compose reads it for the
+`LLM_API_KEY` line) or edit that line directly, then restart:
+
+```dotenv
+LLM_API_KEY=sk-your-key
+```
+
+```bash
+docker compose up -d
+```
+
+Without a key, URL import, manual entry, rule-based chat, deterministic planning
+with catalog-only candidates, shopping, ratings, cookbooks and the public pages
+all still work. Model output is schema-validated, never writes directly, and
+passes through `Mise.Nutrition.filter/2`. Provider and model overrides
+(`LLM_BASE_URL`, `LLM_MODEL`, `LLM_VISION_*`, timeouts and cache TTL) are listed
+in [`docs/DEPLOYMENT.md#configuration`](docs/DEPLOYMENT.md#configuration).
+
+In the Codespaces demo, add `LLM_API_KEY` as a Codespaces secret if you want the
+preview to use AI; leave it unset on a shared public demo or use a dedicated
+low-budget key. The demo start script keeps the key unset by default.
 
 `PUBLIC_URL` is the address a browser uses to reach Mise; passkeys need
 `https://` or `http://localhost`. The app does not configure TLS, DNS, tunnels

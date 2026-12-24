@@ -74,7 +74,7 @@ There are no DNS, certificate, tunnel or Cloudflare settings in this repository.
 | `POOL_SIZE` | no | Database connection pool size; default `5`. |
 | `BACKUP_PATH` | no | Snapshot folder; default next to the database in `/data/backups`. |
 | `BACKUP_RETENTION_DAYS` | no | Delete nightly snapshots older than this; default `14`. |
-| `LLM_API_KEY` | no | Enables chat answers and cookbook-photo import. Works with any OpenAI-compatible provider. |
+| `LLM_API_KEY` | no | Enables AI-assisted chat answers, planner pool/narrative, web recipe discovery and cookbook-photo import. Works with any OpenAI-compatible provider; defaults to DeepSeek. |
 | `LLM_BASE_URL` | no | Provider address; default `https://api.deepseek.com`. |
 | `LLM_MODEL` | no | Text model; default `deepseek-chat`. |
 | `LLM_VISION_MODEL` | no | Image model; default `deepseek-flash`. |

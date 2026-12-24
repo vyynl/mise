@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 
 export MIX_ENV=dev
 export DEMO_MODE=true
-export LLM_API_KEY=""
+export LLM_API_KEY="${LLM_API_KEY:-}"
 export PORT=4000
 
 if [ -n "${CODESPACE_NAME:-}" ]; then
