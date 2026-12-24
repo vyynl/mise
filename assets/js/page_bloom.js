@@ -1,9 +1,8 @@
-// Page navigation bloom: reuses the theme-wave keyframes defined in
-// assets/css/app.css. Desktop starts a View Transition when a navigation begins
-// and holds it open until LiveView has patched the destination. Compact/touch
-// screens instead clip-animate #main-content after the patch so fixed bottom
-// tabs stay tappable while the bloom plays. Ordinary LiveView updates (forms,
-// chat, toggles) are never wrapped as page changes.
+// Page navigation bloom: reuses the theme-wave View Transition already defined
+// in assets/css/app.css. A View Transition is started when a navigation begins
+// and held open until LiveView has patched the destination, so the outgoing
+// page stays up until the bloom overtakes it. Ordinary LiveView updates (forms,
+// chat, toggles) never get wrapped as page changes.
 
 const STORAGE_KEY = "mise:page-bloom-origin"
 const POINTER_INTENT_MS = 1600
@@ -11,12 +10,6 @@ const COMPLETE_TIMEOUT_MS = 4000
 
 const reducedMotion = () =>
   window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
-
-// View Transitions render snapshots that swallow hit-testing until the wave
-// finishes. Phones use the #main-content clip bloom instead, keeping the fixed
-// bottom tabs interactive throughout.
-const compactViewport = () =>
-  window.matchMedia && window.matchMedia("(max-width: 1023px), (pointer: coarse)").matches
 
 const normalizeHref = (value) => {
   try {
@@ -44,10 +37,6 @@ export function createPageBloom() {
   let lastPointer = null
   let lastHref = window.location.href
   let active = null
-  let compactOrigin = null
-  let contentBloomTimer = null
-  let contentBloomMain = null
-  let contentBloomEnd = null
 
   const rememberPointer = (event) => {
     lastPointer = {x: event.clientX, y: event.clientY, at: Date.now()}
@@ -66,33 +55,6 @@ export function createPageBloom() {
       return {x: lastPointer.x, y: lastPointer.y}
     }
     return {x: window.innerWidth / 2, y: window.innerHeight / 2}
-  }
-
-  const clearContentBloom = () => {
-    document.documentElement.classList.remove("page-bloom-enter")
-    if (contentBloomMain && contentBloomEnd) {
-      contentBloomMain.removeEventListener("animationend", contentBloomEnd)
-    }
-    contentBloomMain = null
-    contentBloomEnd = null
-    if (contentBloomTimer) window.clearTimeout(contentBloomTimer)
-    contentBloomTimer = null
-  }
-
-  const triggerContentBloom = (origin) => {
-    const main = document.getElementById("main-content")
-    if (!main) return
-
-    setWaveOrigin(origin)
-    clearContentBloom()
-    void main.offsetWidth
-    document.documentElement.classList.add("page-bloom-enter")
-    contentBloomMain = main
-    contentBloomEnd = (event) => {
-      if (event.target === main) clearContentBloom()
-    }
-    main.addEventListener("animationend", contentBloomEnd)
-    contentBloomTimer = window.setTimeout(clearContentBloom, 1100)
   }
 
   const cleanup = (state) => {
@@ -131,14 +93,11 @@ export function createPageBloom() {
   }
 
   const begin = () => {
-    if (reducedMotion()) return
-
-    if (compactViewport()) {
-      compactOrigin = navigationOrigin()
-      return
-    }
-
-    if (typeof document.startViewTransition !== "function" || !supersede()) {
+    if (
+      reducedMotion() ||
+      typeof document.startViewTransition !== "function" ||
+      !supersede()
+    ) {
       return
     }
 
@@ -188,6 +147,44 @@ export function createPageBloom() {
       capture: true,
       passive: true,
     })
+
+    // View Transition snapshots swallow hit-testing while a page or theme wave
+    // plays. Route taps on the fixed header and bottom tabs through their
+    // controls so navigation never feels frozen during the bloom.
+    const chromeTargetAt = (x, y) => {
+      const selector = [
+        "header a[href]",
+        "header button",
+        "header summary",
+        "nav.bottom-nav a[href]",
+      ].join(", ")
+
+      let match = null
+      for (const el of document.querySelectorAll(selector)) {
+        if (el.disabled || el.getAttribute("aria-disabled") === "true") continue
+        if (el.closest("[inert], dialog:not([open])")) continue
+        const rect = el.getBoundingClientRect()
+        if (rect.width === 0 || rect.height === 0) continue
+        if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue
+        match = el
+      }
+      return match
+    }
+
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (event.target !== document.documentElement && event.target !== document.body) return
+
+        const target = chromeTargetAt(event.clientX, event.clientY)
+        if (!target) return
+
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        target.click()
+      },
+      true
+    )
 
     const accelerated = new WeakMap()
 
@@ -275,11 +272,6 @@ export function createPageBloom() {
       if (active) reveal(active)
       lastHref = window.location.href
 
-      if (compactOrigin && document.getElementById("main-content")) {
-        const origin = compactOrigin
-        compactOrigin = null
-        triggerContentBloom(origin)
-      }
     })
   }
 
