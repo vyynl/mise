@@ -218,7 +218,7 @@ defmodule MiseWeb.ChatLive do
             class="chat-message-in space-y-2"
           >
             <p :if={message.role == :user} class="flex justify-end">
-              <span class="w-fit max-w-[min(85%,42rem)] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content break-words">
+              <span class="w-fit max-w-[min(85%,42rem)] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content whitespace-pre-line break-words">
                 {message.text}
               </span>
             </p>
@@ -333,16 +333,17 @@ defmodule MiseWeb.ChatLive do
         aria-busy={to_string(@pending_turn != nil)}
       >
         <label for="chat-message" class="sr-only">Message</label>
-        <input
+        <textarea
           id="chat-message"
-          type="text"
           name="message[text]"
+          rows="1"
           maxlength="2000"
           required
           autocomplete="off"
-          placeholder="e.g. add 2 kg onions"
-          class="input input-bordered flex-1"
-        />
+          placeholder="Ask anything food-related…"
+          phx-hook="ChatComposer"
+          class="textarea textarea-bordered flex-1 min-h-11 max-h-40 resize-none overflow-y-auto leading-snug"
+        ></textarea>
         <button
           type="submit"
           class="btn btn-primary"
@@ -354,8 +355,8 @@ defmodule MiseWeb.ChatLive do
       </form>
 
       <p class="mt-2 text-xs muted">
-        Plan previews never approve themselves. Applying a proposal still leaves the
-        waste gate in place.
+        Enter sends · Shift+Enter adds a line (continues - and 1. lists). Plan previews
+        never approve themselves; applying a proposal still leaves the waste gate in place.
       </p>
     </Layouts.app>
     """

@@ -232,7 +232,10 @@ advice). The appended nutrition constraint overrides it for hidden-nutrition
 viewers; opted-in viewers can ask nutrition questions. `qa.general` prose is
 rendered as safe Markdown inside the chat bubble and inline numbered
 enumerations from the model are split into a Markdown list, so answers stay
-scannable without changing typed card rendering. General food/health phrasings
+scannable without changing typed card rendering. The composer is an auto-growing
+textarea: Enter sends, Shift+Enter inserts a line break and auto-continues
+`-`/`*`/`+` and numbered list markers, and user bubbles preserve newlines.
+General food/health phrasings
 such as "give me cooking tips" or "I need meal prep tips" are not captured by
 shopping or recipe-discovery rules; they fall through to classification as
 `qa.general`.

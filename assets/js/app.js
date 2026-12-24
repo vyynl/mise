@@ -56,6 +56,103 @@ const ChatScroll = {
   },
 }
 
+// Growing chat composer: Enter sends, Shift+Enter inserts a line break and
+// continues Markdown list markers (bullets and numbered items).
+const ChatComposer = {
+  mounted() {
+    this.form = this.el.form
+    this.maxHeight = 160
+
+    this.resize = () => {
+      this.el.style.height = "auto"
+      const next = Math.min(this.el.scrollHeight + 2, this.maxHeight)
+      this.el.style.height = `${Math.max(next, 44)}px`
+      this.el.style.overflowY = this.el.scrollHeight > this.maxHeight ? "auto" : "hidden"
+    }
+
+    this.onInput = () => this.resize()
+
+    this.onKeyDown = (event) => {
+      if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return
+
+      if (!event.shiftKey) {
+        if (event.ctrlKey || event.metaKey || event.altKey) return
+        event.preventDefault()
+        this.submit()
+        return
+      }
+
+      this.continueList(event)
+    }
+
+    this.onSubmit = () => {
+      const hadFocus = document.activeElement === this.el
+      window.setTimeout(() => {
+        if (!this.el.isConnected) return
+        this.el.value = ""
+        this.resize()
+        if (hadFocus) this.el.focus()
+      }, 0)
+    }
+
+    this.el.addEventListener("input", this.onInput)
+    this.el.addEventListener("keydown", this.onKeyDown)
+    if (this.form) this.form.addEventListener("submit", this.onSubmit)
+    this.resize()
+  },
+
+  updated() {
+    if (this.resize) this.resize()
+  },
+
+  destroyed() {
+    this.el.removeEventListener("input", this.onInput)
+    this.el.removeEventListener("keydown", this.onKeyDown)
+    if (this.form) this.form.removeEventListener("submit", this.onSubmit)
+  },
+
+  submit() {
+    if (!this.form || this.el.value.trim() === "") return
+    const button = this.form.querySelector('button[type="submit"]')
+    if (button && button.disabled) return
+    this.form.requestSubmit(button || undefined)
+  },
+
+  continueList(event) {
+    const value = this.el.value
+    const start = this.el.selectionStart
+    const end = this.el.selectionEnd
+    const lineStart = value.lastIndexOf("\n", start - 1) + 1
+    const nextBreak = value.indexOf("\n", start)
+    const lineEnd = nextBreak === -1 ? value.length : nextBreak
+    const line = value.slice(lineStart, lineEnd)
+    const unordered = /^(\s*)([-*+]) (.*)$/.exec(line)
+    const ordered = /^(\s*)(\d+)([.)]) (.*)$/.exec(line)
+
+    if (!unordered && !ordered) return
+    event.preventDefault()
+
+    if (unordered) {
+      const [, indent, marker, content] = unordered
+      if (content.trim() === "") {
+        this.el.setRangeText(`\n${indent}`, lineStart, lineEnd, "end")
+      } else {
+        this.el.setRangeText(`\n${indent}${marker} `, start, end, "end")
+      }
+    } else {
+      const [, indent, number, delimiter, content] = ordered
+      if (content.trim() === "") {
+        this.el.setRangeText(`\n${indent}`, lineStart, lineEnd, "end")
+      } else {
+        const next = Number.parseInt(number, 10) + 1
+        this.el.setRangeText(`\n${indent}${next}${delimiter} `, start, end, "end")
+      }
+    }
+
+    this.resize()
+  },
+}
+
 const CopyLink = {
   mounted() {
     this.label = this.el.querySelector("[data-copy-label]")
@@ -234,7 +331,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, MarkdownEditor, BarcodeScanner, ChatScroll, CopyLink, ViewPreference, RatingPicker},
+  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, MarkdownEditor, BarcodeScanner, ChatScroll, ChatComposer, CopyLink, ViewPreference, RatingPicker},
 })
 
 // Show progress bar on live navigation and form submits

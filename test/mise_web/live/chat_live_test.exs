@@ -530,6 +530,29 @@ defmodule MiseWeb.ChatLiveTest do
       assert html =~ "Cool it quickly, refrigerate within two hours"
     end
 
+    test "uses a multiline composer and preserves newlines in user bubbles", %{conn: conn} do
+      Application.put_env(:mise, :llm_fixture, %{
+        "router.classify" => %{
+          "intent" => "qa.general",
+          "confidence" => 0.9,
+          "entities" => %{}
+        },
+        "qa.general" => %{"answer" => "Noted.", "confidence" => 0.9}
+      })
+
+      user = user_fixture()
+      {:ok, view, html} = live(log_in(conn, user), ~p"/chat")
+
+      assert html =~ "<textarea"
+      assert html =~ ~s(phx-hook="ChatComposer")
+      assert html =~ ~s(name="message[text]")
+
+      html = send_message(view, "first line\nsecond line")
+
+      assert html =~ "first line\nsecond line"
+      assert html =~ "whitespace-pre-line"
+    end
+
     test "passes prior turns so repeated questions are contextualized", %{conn: conn} do
       Application.put_env(:mise, :llm_fixture, %{
         "router.classify" => %{

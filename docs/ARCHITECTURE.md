@@ -436,6 +436,10 @@ classify ─▶ validate ─▶ Handlers.commit/2 ─▶ context write ─▶ %R
   paragraphs and lists. A small deterministic formatter also splits inline
   `(1) ... (2) ...` enumerations into a real Markdown list when a model returns
   them in one paragraph. Card and clarify text keeps the plain pre-line layout.
+- **Multiline composer.** The chat box is an auto-growing textarea: Enter sends,
+  Shift+Enter inserts a newline and continues Markdown `-`/`*`/`+` or numbered
+  `1.`/`1)` list markers. User bubbles preserve newlines with `pre-line`, and
+  the composer grows vertically up to a scrollable cap.
 - **Bounded.** Turns are rate limited per user
   (`config :mise, :router, chat_turns_per_minute`, default 30). One turn can make
   at most two model calls, so the rate is also the flow's cost budget.
