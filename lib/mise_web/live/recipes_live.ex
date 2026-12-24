@@ -140,39 +140,13 @@ defmodule MiseWeb.RecipesLive do
 
         <.section_card class="mt-6">
           <.toolbar label="Filter recipes">
-            <form
-              id="recipe-filters"
-              phx-change="search"
-              phx-submit="search"
-              phx-debounce="200"
-              class="flex min-w-0 flex-1 flex-wrap items-end gap-2"
-            >
-              <.recipe_filter_fields
-                query={@query}
-                role={@role}
-                meal_tag={@meal_tag}
-                cuisine={@cuisine}
-              />
-              <div class="flex items-end gap-1">
-                <div class="space-y-1">
-                  <span class="block text-sm font-medium">View</span>
-                  <.view_toggle
-                    id="recipe-view-toggle"
-                    view={@view}
-                    view_key="recipes"
-                    label="Recipe layout"
-                  />
-                </div>
-                <button
-                  :if={filters_active?(@query, @role, @meal_tag, @cuisine)}
-                  type="button"
-                  class="btn btn-ghost btn-sm"
-                  phx-click="clear_filters"
-                >
-                  Clear filters
-                </button>
-              </div>
-            </form>
+            <.recipe_filters
+              query={@query}
+              role={@role}
+              meal_tag={@meal_tag}
+              cuisine={@cuisine}
+              view={@view}
+            />
           </.toolbar>
         </.section_card>
 
@@ -245,41 +219,13 @@ defmodule MiseWeb.RecipesLive do
             </p>
           </header>
 
-          <div class="flex flex-wrap items-center gap-2">
-            <form
-              id="recipe-filters"
-              phx-change="search"
-              phx-submit="search"
-              phx-debounce="200"
-              class="flex min-w-0 flex-1 flex-wrap items-end gap-2"
-            >
-              <.recipe_filter_fields
-                query={@query}
-                role={@role}
-                meal_tag={@meal_tag}
-                cuisine={@cuisine}
-              />
-              <div class="flex items-end gap-1">
-                <div class="space-y-1">
-                  <span class="block text-sm font-medium">View</span>
-                  <.view_toggle
-                    id="recipe-view-toggle"
-                    view={@view}
-                    view_key="recipes"
-                    label="Recipe layout"
-                  />
-                </div>
-                <button
-                  :if={filters_active?(@query, @role, @meal_tag, @cuisine)}
-                  type="button"
-                  class="btn btn-ghost btn-sm"
-                  phx-click="clear_filters"
-                >
-                  Clear filters
-                </button>
-              </div>
-            </form>
-          </div>
+          <.recipe_filters
+            query={@query}
+            role={@role}
+            meal_tag={@meal_tag}
+            cuisine={@cuisine}
+            view={@view}
+          />
 
           <div
             :if={!@recipes.ok?}
@@ -346,51 +292,88 @@ defmodule MiseWeb.RecipesLive do
   attr :role, :string, required: true
   attr :meal_tag, :string, required: true
   attr :cuisine, :string, required: true
+  attr :view, :string, required: true
 
-  defp recipe_filter_fields(assigns) do
+  defp recipe_filters(assigns) do
     ~H"""
-    <input type="hidden" name="cuisine" value={@cuisine} />
+    <form
+      id="recipe-filters"
+      phx-change="search"
+      phx-submit="search"
+      phx-debounce="200"
+      class="grid w-full min-w-0 gap-3 sm:flex sm:flex-wrap sm:items-end sm:gap-2"
+    >
+      <input type="hidden" name="cuisine" value={@cuisine} />
 
-    <.field for="recipe-query" label="Search" class="min-w-0 flex-1">
-      <input
-        id="recipe-query"
-        type="search"
-        name="query"
-        value={@query}
-        placeholder="Search by title…"
-        class="input input-bordered input-sm w-full"
-      />
-    </.field>
+      <div class="min-w-0 sm:flex-1">
+        <.field for="recipe-query" label="Search" class="min-w-0">
+          <input
+            id="recipe-query"
+            type="search"
+            name="query"
+            value={@query}
+            placeholder="Search by title…"
+            class="input input-bordered input-sm w-full"
+          />
+        </.field>
+      </div>
 
-    <.field for="recipe-role-filter" label="Role">
-      <select id="recipe-role-filter" name="role" class="select select-bordered select-sm">
-        <option value="">All roles</option>
-        <option
-          :for={role <- Recipe.roles()}
-          value={role}
-          selected={@role == Atom.to_string(role)}
+      <div class="grid min-w-0 grid-cols-2 gap-2 sm:contents">
+        <.field for="recipe-role-filter" label="Role" class="min-w-0">
+          <select
+            id="recipe-role-filter"
+            name="role"
+            class="select select-bordered select-sm w-full sm:w-auto"
+          >
+            <option value="">All roles</option>
+            <option
+              :for={role <- Recipe.roles()}
+              value={role}
+              selected={@role == Atom.to_string(role)}
+            >
+              {label(role)}
+            </option>
+          </select>
+        </.field>
+
+        <.field for="recipe-meal-filter" label="Meal" class="min-w-0">
+          <select
+            id="recipe-meal-filter"
+            name="meal_tag"
+            class="select select-bordered select-sm w-full sm:w-auto"
+          >
+            <option value="">Any meal</option>
+            <option
+              :for={{value, option_label} <- meal_tag_options()}
+              value={value}
+              selected={@meal_tag == value}
+            >
+              {option_label}
+            </option>
+          </select>
+        </.field>
+      </div>
+
+      <div class="flex min-w-0 flex-wrap items-end gap-2">
+        <div class="space-y-1.5">
+          <span class="block text-sm font-medium">View</span>
+          <.view_toggle
+            id="recipe-view-toggle"
+            view={@view}
+            view_key="recipes"
+            label="Recipe layout"
+          />
+        </div>
+        <button
+          :if={filters_active?(@query, @role, @meal_tag, @cuisine)}
+          type="button"
+          class="btn btn-ghost btn-sm"
+          phx-click="clear_filters"
         >
-          {label(role)}
-        </option>
-      </select>
-    </.field>
-
-    <.field for="recipe-meal-filter" label="Meal">
-      <select
-        id="recipe-meal-filter"
-        name="meal_tag"
-        class="select select-bordered select-sm"
-      >
-        <option value="">Any meal</option>
-        <option
-          :for={{value, option_label} <- meal_tag_options()}
-          value={value}
-          selected={@meal_tag == value}
-        >
-          {option_label}
-        </option>
-      </select>
-    </.field>
+          Clear filters
+        </button>
+      </div>
+    </form>
     """
   end
 

@@ -210,7 +210,9 @@ URL ──▶ UrlGuard (SSRF guard) ──▶ Req fetch ──▶ JSON-LD + stat
   and ingredient rows can be added, removed, and drag-reordered. Each section
   carries one title, structured ingredient rows with quantity, measure, name,
   notes, and a ranked catalog match or new-ingredient choice, plus its steps
-  and a live step preview. Existing ingredient links are scored against
+  and a live step preview. Narrow screens reflow each ingredient row to
+  Qty/Measure/Remove, full-width Ingredient and Notes, then full-width Match
+  and hint. Existing ingredient links are scored against
   the typed name; a weak saved link is marked for review while explicit match
   choices stay selected across form changes.
   `/recipes/:id/cook` is the focused cooking view where the whole step row
@@ -584,13 +586,21 @@ Recipes / Cookbooks / Shop / Pantry / Chat / Configure with an active state and
 a native `<details>` user menu. Configure combines the planning profile and
 Security as tabs. Mobile has four bottom tabs (Home / Plan / Shop / Recipes) and
 a checkbox-driven More drawer; both are instant local UI and need no server
-round-trip. The theme toggle is a named light/dark button group whose
+round-trip. Mobile chrome opts into safe-area insets and keyboard-driven viewport
+resizing (`viewport-fit=cover`, `interactive-widget=resizes-content`), keeps form
+controls at 16px with 44px touch targets, reserves the fixed bottom-nav space in
+the main column, and hides the bottom tabs while an editable field is focused so
+an on-screen keyboard cannot leave the bar over the form. The theme toggle is a
+named light/dark button group whose
 `aria-pressed` state follows `data-theme`; theme changes wipe over the page from
-the clicked option using the View Transitions API (skipped for reduced motion).
-The animation layer ignores pointer events, and theme clicks during an active
-wave queue the next switch while the rest of the page stays interactive. Page
+the clicked option using the View Transitions API (skipped for reduced motion
+and on compact/touch screens). The animation layer ignores pointer events, and
+theme clicks during an active wave queue the next switch while the rest of the
+page stays interactive. Page
 navigations reuse the same `theme-wave` bloom at a smooth `700ms`
-`cubic-bezier(0.65, 0, 0.35, 1)`; `assets/js/page_bloom.js` starts a View
+`cubic-bezier(0.65, 0, 0.35, 1)` on desktop; compact/touch screens skip View
+Transitions because their snapshots swallow taps until the wave finishes.
+`assets/js/page_bloom.js` starts a View
 Transition when LiveView navigation begins (`phx:before-navigate`,
 `phx:server-navigate`, or `phx:page-loading-start` for patch/redirect, plus
 full-view back/forward), holds its update promise until

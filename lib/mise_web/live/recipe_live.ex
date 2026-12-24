@@ -1051,9 +1051,9 @@ defmodule MiseWeb.RecipeLive do
             class="space-y-3 rounded-box border border-base-300 p-3 sm:p-4"
           >
             <% steps = preview_steps(section) %>
-            <div class="flex items-start gap-1">
+            <div class="flex flex-wrap items-end gap-2">
               <span
-                class="drag-handle-hit mt-6"
+                class="drag-handle-hit shrink-0"
                 draggable="true"
                 data-drag-handle
                 role="button"
@@ -1062,7 +1062,11 @@ defmodule MiseWeb.RecipeLive do
                 title="Drag to reorder section"
               ></span>
               <div class="min-w-0 flex-1">
-                <.field for={"recipe-section-#{index}-title"} label="Section title">
+                <.field
+                  for={"recipe-section-#{index}-title"}
+                  label="Section title"
+                  class="min-w-0"
+                >
                   <input
                     id={"recipe-section-#{index}-title"}
                     type="text"
@@ -1075,18 +1079,19 @@ defmodule MiseWeb.RecipeLive do
               </div>
               <button
                 type="button"
-                class="btn btn-ghost btn-sm mt-6 text-error"
+                class="btn btn-ghost btn-sm shrink-0 text-error"
                 phx-click="remove_section"
                 phx-value-index={index}
                 aria-label={"Remove section #{index + 1}"}
               >
-                <.icon name="hero-trash" class="size-4" /> Remove
+                <.icon name="hero-trash" class="size-4" />
+                <span class="hidden sm:inline">Remove</span>
               </button>
             </div>
 
             <div class="space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <h3 class="text-sm font-semibold">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="min-w-0 text-sm font-semibold">
                   Ingredients
                   <span class="ml-1 text-xs font-normal muted">
                     {length(section.ingredients)} {if length(section.ingredients) == 1,
@@ -1118,99 +1123,97 @@ defmodule MiseWeb.RecipeLive do
                 <div
                   :for={{row, row_index} <- Enum.with_index(section.ingredients)}
                   class={[
-                    "rounded-field border border-base-200 bg-base-100 p-2",
+                    "grid grid-cols-[auto_minmax(4.5rem,1fr)_minmax(0,1fr)_auto] items-end gap-x-2 gap-y-2 rounded-field border border-base-200 bg-base-100 p-2 sm:grid-cols-[auto_4rem_6rem_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-start",
                     match_row_class(row)
                   ]}
                   data-ingredient-row
                   data-ingredient-index={row_index}
                   draggable="true"
                 >
-                  <div class="flex flex-wrap items-start gap-2">
-                    <span
-                      class="drag-handle-hit mt-5"
-                      draggable="true"
-                      data-drag-handle
-                      role="button"
-                      tabindex="0"
-                      aria-label={
-                        "Drag section #{index + 1} ingredient #{row_index + 1} to reorder"
-                      }
-                      title="Drag to reorder"
-                    ></span>
+                  <span
+                    class="drag-handle-hit col-start-1 row-span-3 row-start-1 self-stretch sm:col-auto sm:row-auto sm:mt-5 sm:self-start"
+                    draggable="true"
+                    data-drag-handle
+                    role="button"
+                    tabindex="0"
+                    aria-label={
+                      "Drag section #{index + 1} ingredient #{row_index + 1} to reorder"
+                    }
+                    title="Drag to reorder"
+                  ></span>
 
-                    <.field
-                      for={"recipe-section-#{index}-ingredient-#{row_index}-quantity"}
-                      label="Qty"
-                      class="w-16"
-                    >
-                      <input
-                        id={"recipe-section-#{index}-ingredient-#{row_index}-quantity"}
-                        type="text"
-                        name={"recipe[sections][#{index}][ingredients][#{row_index}][quantity]"}
-                        value={decimal(row.quantity)}
-                        placeholder="-"
-                        class="input input-bordered input-xs w-full"
-                      />
-                    </.field>
+                  <.field
+                    for={"recipe-section-#{index}-ingredient-#{row_index}-quantity"}
+                    label="Qty"
+                    class="col-start-2 row-start-1 min-w-0 sm:col-auto sm:row-auto"
+                  >
+                    <input
+                      id={"recipe-section-#{index}-ingredient-#{row_index}-quantity"}
+                      type="text"
+                      name={"recipe[sections][#{index}][ingredients][#{row_index}][quantity]"}
+                      value={decimal(row.quantity)}
+                      placeholder="-"
+                      class="input input-bordered input-xs w-full"
+                    />
+                  </.field>
 
-                    <.field
-                      for={"recipe-section-#{index}-ingredient-#{row_index}-measure"}
-                      label="Measure"
-                      class="w-24"
-                    >
-                      <input
-                        id={"recipe-section-#{index}-ingredient-#{row_index}-measure"}
-                        type="text"
-                        name={"recipe[sections][#{index}][ingredients][#{row_index}][unit]"}
-                        value={row.unit}
-                        placeholder="each"
-                        class="input input-bordered input-xs w-full"
-                      />
-                    </.field>
+                  <.field
+                    for={"recipe-section-#{index}-ingredient-#{row_index}-measure"}
+                    label="Measure"
+                    class="col-start-3 row-start-1 min-w-0 sm:col-auto sm:row-auto"
+                  >
+                    <input
+                      id={"recipe-section-#{index}-ingredient-#{row_index}-measure"}
+                      type="text"
+                      name={"recipe[sections][#{index}][ingredients][#{row_index}][unit]"}
+                      value={row.unit}
+                      placeholder="each"
+                      class="input input-bordered input-xs w-full"
+                    />
+                  </.field>
 
-                    <.field
-                      for={"recipe-section-#{index}-ingredient-#{row_index}-name"}
-                      label="Ingredient"
-                      class="min-w-32 flex-1"
-                    >
-                      <input
-                        id={"recipe-section-#{index}-ingredient-#{row_index}-name"}
-                        type="text"
-                        name={"recipe[sections][#{index}][ingredients][#{row_index}][name]"}
-                        value={row.name}
-                        class="input input-bordered input-xs w-full"
-                      />
-                    </.field>
+                  <.field
+                    for={"recipe-section-#{index}-ingredient-#{row_index}-name"}
+                    label="Ingredient"
+                    class="col-span-3 col-start-2 row-start-2 min-w-0 sm:col-span-1 sm:col-start-auto sm:row-start-auto"
+                  >
+                    <input
+                      id={"recipe-section-#{index}-ingredient-#{row_index}-name"}
+                      type="text"
+                      name={"recipe[sections][#{index}][ingredients][#{row_index}][name]"}
+                      value={row.name}
+                      class="input input-bordered input-xs w-full"
+                    />
+                  </.field>
 
-                    <.field
-                      for={"recipe-section-#{index}-ingredient-#{row_index}-notes"}
-                      label="Notes"
-                      class="min-w-24 flex-1"
-                    >
-                      <input
-                        id={"recipe-section-#{index}-ingredient-#{row_index}-notes"}
-                        type="text"
-                        name={"recipe[sections][#{index}][ingredients][#{row_index}][notes]"}
-                        value={row.notes}
-                        placeholder="-"
-                        class="input input-bordered input-xs w-full"
-                      />
-                    </.field>
+                  <.field
+                    for={"recipe-section-#{index}-ingredient-#{row_index}-notes"}
+                    label="Notes"
+                    class="col-span-3 col-start-2 row-start-3 min-w-0 sm:col-span-1 sm:col-start-auto sm:row-start-auto"
+                  >
+                    <input
+                      id={"recipe-section-#{index}-ingredient-#{row_index}-notes"}
+                      type="text"
+                      name={"recipe[sections][#{index}][ingredients][#{row_index}][notes]"}
+                      value={row.notes}
+                      placeholder="-"
+                      class="input input-bordered input-xs w-full"
+                    />
+                  </.field>
 
-                    <button
-                      type="button"
-                      class="btn btn-ghost btn-xs mt-5 text-error"
-                      phx-click="remove_ingredient"
-                      phx-value-section={index}
-                      phx-value-index={row_index}
-                      aria-label={"Remove section #{index + 1} ingredient #{row_index + 1}"}
-                      title="Remove ingredient"
-                    >
-                      <.icon name="hero-trash" class="size-3.5" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-xs col-start-4 row-start-1 self-end justify-self-end text-error sm:col-auto sm:row-auto sm:mt-5 sm:self-start"
+                    phx-click="remove_ingredient"
+                    phx-value-section={index}
+                    phx-value-index={row_index}
+                    aria-label={"Remove section #{index + 1} ingredient #{row_index + 1}"}
+                    title="Remove ingredient"
+                  >
+                    <.icon name="hero-trash" class="size-3.5" />
+                  </button>
 
-                  <div class="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                  <div class="col-span-full grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                     <.field
                       for={"recipe-section-#{index}-ingredient-#{row_index}-match"}
                       label="Match"
