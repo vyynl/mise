@@ -9,9 +9,9 @@ services:
     environment:
       PUBLIC_URL: http://localhost:4000
       SECRET_KEY_BASE: replace-with-output-of-openssl-rand-hex-64
-      # One-time first-admin bootstrap. Used by /app/bin/create-admin.
-      MISE_ADMIN_EMAIL: ${MISE_ADMIN_EMAIL:-}
-      MISE_ADMIN_NAME: ${MISE_ADMIN_NAME:-}
+      # First administrator created on first start when the database has no users.
+      MISE_ADMIN_EMAIL: ${MISE_ADMIN_EMAIL:-admin@example.com}
+      MISE_ADMIN_NAME: ${MISE_ADMIN_NAME:-Administrator}
       # Optional AI features. Get a key at https://platform.deepseek.com/api_keys
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}

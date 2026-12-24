@@ -34,12 +34,7 @@ defmodule Mise.Release do
       Ecto.Migrator.with_repo(Mise.Repo, fn _repo ->
         case Mise.Admin.provision(email, name) do
           {:ok, %{user: user, url: url}} ->
-            IO.puts("""
-            Administrator: #{user.email}
-            One-time setup link (expires in 24 hours):
-                #{url}
-            """)
-
+            print_setup_link(user, url)
             :ok
 
           {:error, reason} ->
@@ -49,6 +44,59 @@ defmodule Mise.Release do
 
     :ok
   end
+
+  @doc """
+  Runs migrations and, when `MISE_ADMIN_EMAIL` is set and the database has no
+  users yet, provisions the first administrator and prints the setup link.
+
+  Called by the release server wrapper on boot so a fresh Compose stack can be
+  set up from environment variables without a separate `/app/bin/create-admin`
+  step. Existing households are left alone.
+  """
+  def bootstrap_admin do
+    email = System.get_env("MISE_ADMIN_EMAIL") |> blank_to_nil()
+
+    if email do
+      name = System.get_env("MISE_ADMIN_NAME") |> blank_to_nil() || "Administrator"
+      load_app()
+
+      {:ok, :ok, _apps} =
+        Ecto.Migrator.with_repo(Mise.Repo, &bootstrap_in_repo(&1, email, name))
+    end
+
+    :ok
+  end
+
+  defp bootstrap_in_repo(repo, email, name) do
+    Ecto.Migrator.run(repo, :up, all: true)
+
+    if Mise.Accounts.list_users() == [] do
+      provision_initial_admin(email, name)
+    end
+
+    :ok
+  end
+
+  defp provision_initial_admin(email, name) do
+    case Mise.Admin.provision(email, name) do
+      {:ok, %{user: user, url: url}} ->
+        print_setup_link(user, url)
+
+      {:error, reason} ->
+        IO.puts(:stderr, "Could not create initial administrator: #{inspect(reason)}")
+    end
+  end
+
+  defp print_setup_link(user, url) do
+    IO.puts("""
+    Administrator: #{user.email}
+    One-time setup link (expires in 24 hours):
+        #{url}
+    """)
+  end
+
+  defp blank_to_nil(value) when value in [nil, ""], do: nil
+  defp blank_to_nil(value), do: String.trim(value)
 
   @doc "Writes one verified snapshot to `BACKUP_PATH`."
   def backup do

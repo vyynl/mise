@@ -13,8 +13,8 @@ services:
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?Set PUBLIC_URL to the address users type}
       SECRET_KEY_BASE: ${SECRET_KEY_BASE:?Set SECRET_KEY_BASE (mix phx.gen.secret)}
-      MISE_ADMIN_EMAIL: ${MISE_ADMIN_EMAIL:-}
-      MISE_ADMIN_NAME: ${MISE_ADMIN_NAME:-}
+      MISE_ADMIN_EMAIL: ${MISE_ADMIN_EMAIL:-admin@example.com}
+      MISE_ADMIN_NAME: ${MISE_ADMIN_NAME:-Administrator}
       DATABASE_PATH: /data/mise.db
       PORT: "4000"
       POOL_SIZE: ${POOL_SIZE:-5}
