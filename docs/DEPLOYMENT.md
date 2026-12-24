@@ -82,9 +82,9 @@ There are no DNS, certificate, tunnel or Cloudflare settings in this repository.
 | `LLM_VISION_BASE_URL` | no | Optional vision provider address; defaults to `LLM_BASE_URL`. |
 | `LLM_TIMEOUT_MS` | no | Per-call timeout; default `30000`. |
 | `LLM_CACHE_TTL_DAYS` | no | How long model answers are cached; default `14`. |
-| `OPEN_FOOD_FACTS_BASE_URL` | no | Open Food Facts base URL; default `https://world.openfoodfacts.org`. |
+| `OPEN_FOOD_FACTS_BASE_URL` | no | Open Food Facts base URL; default `https://world.openfoodfacts.org`. Used first for barcode scans with no API key. |
 | `USDA_FDC_BASE_URL` | no | USDA FDC base URL; default `https://api.nal.usda.gov`. |
-| `USDA_FDC_API_KEY` | no | Barcode fallback after Open Food Facts. |
+| `USDA_FDC_API_KEY` | no | Optional USDA FoodData Central API key; enables the fallback after Open Food Facts. Skipped when unset. |
 | `GITHUB_*` / `GOOGLE_*` | no | Optional linked sign-in identities. |
 | `DEMO_MODE` | no | Enables the isolated demo sign-in and demo seed guard (`true` only for disposable demo instances). |
 
@@ -93,6 +93,12 @@ optional feature keys. Every override in this table is supported by the full
 stack in [`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml); add the
 ones you need to `.env`. Do not enable `DEMO_MODE` on a household instance: it
 adds the public demo sign-in route and allows the demo seed task to reset data.
+
+Barcode scans try Open Food Facts first with no key configured. If it misses or
+is unreachable, USDA FoodData Central is tried only when `USDA_FDC_API_KEY` is
+set, then the scan falls back to manual entry. URL and photo recipe imports do
+not fetch nutrition from these providers automatically; macros come from the
+ingredient catalog or label entry.
 
 ### `PUBLIC_URL` examples
 

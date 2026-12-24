@@ -120,7 +120,10 @@ barcode ──▶ Barcode.lookup ──▶ Open Food Facts ──▶ USDA FDC �
                                               Ingredients.save_scanned/2
 ```
 
-Nothing is written before confirmation. Edits to an OFF match are marked
+Open Food Facts is configured by default and needs no key. USDA FDC is a
+configured-endpoint fallback that runs only when `USDA_FDC_API_KEY` is set; if
+both miss or fail, the scan falls back to manual entry. Nothing is written
+before confirmation. Edits to an OFF match are marked
 `:manual_over_off`; USDA edits become `:manual`. Recipe imports create
 `:generic_pending_review` stubs through `Ingredients.InternalApi`, so planning
 is never blocked on an unknown ingredient, and the stub is visibly flagged for

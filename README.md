@@ -165,12 +165,13 @@ flowchart LR
   You["Household browser or phone"] --> App["Mise app (Phoenix LiveView)"]
   App --> DB[("SQLite file on /data")]
   App -. optional .-> LLM["Your LLM provider"]
-  App -. optional .-> Food["Open Food Facts / USDA"]
+  App -. barcode lookup .-> Food["Open Food Facts (default) / USDA (optional key)"]
 ```
 
-One container serves the app and stores everything in `/data`. Optional
-integrations (LLM chat and photo import, barcode lookups, OAuth) stay off until
-configured.
+One container serves the app and stores everything in `/data`. Barcode lookup
+queries Open Food Facts out of the box with no key, with manual entry as the
+fallback. Optional integrations (LLM chat and photo import, the USDA FDC
+fallback, OAuth) stay off until configured.
 
 ## Scope and limits
 
