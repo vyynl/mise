@@ -81,6 +81,8 @@ defmodule MiseWeb.Layouts do
         </nav>
 
         <div class="ml-auto flex items-center gap-2 lg:ml-2">
+          <span :if={Mise.demo_mode?()} class="badge badge-info badge-sm">Demo</span>
+
           <span
             id="connection-status"
             phx-hook="ConnectionStatus"

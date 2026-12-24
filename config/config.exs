@@ -9,7 +9,8 @@ import Config
 
 config :mise,
   ecto_repos: [Mise.Repo],
-  generators: [timestamp_type: :utc_datetime]
+  generators: [timestamp_type: :utc_datetime],
+  demo_mode: false
 
 # Session cookies are marked Secure when PUBLIC_URL uses HTTPS. The decision is
 # derived at runtime from the operator's public origin (Mise.PublicUrl), not by

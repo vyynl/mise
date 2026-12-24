@@ -44,6 +44,7 @@ does not attempt to isolate households from each other.
 | Secrets | Environment variables only; `.env`, keys and databases are git-ignored; Gitleaks runs in CI. |
 | HTML caching | Authenticated HTML is never cached by the service worker; HTML responses are `Cache-Control: no-store`; sign-out clears Cache Storage and the offline outbox. |
 | Offline writes | Typed replay boundary with per-operation re-authorization; no ad-hoc SQL write path. |
+| Demo mode | `DEMO_MODE=true` is off by default; `POST /demo` returns 404 unless enabled, shares the auth rate limit, and signs in only the seeded non-admin demo member. Use it only with a disposable database. |
 
 ## Operator responsibilities
 

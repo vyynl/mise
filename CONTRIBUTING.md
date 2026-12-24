@@ -24,6 +24,19 @@ test links, OAuth callbacks or cookie behavior:
 PUBLIC_URL=https://mise.example.com mix phx.server
 ```
 
+## Demo preview
+
+The GitHub Codespaces dev container seeds a disposable demo household and
+starts Mise automatically. Locally:
+
+```bash
+DEMO_MODE=true mix run priv/repo/demo_seeds.exs
+DEMO_MODE=true mix phx.server
+```
+
+Click **Explore demo** on `/login`. The demo sign-in is refused unless
+`DEMO_MODE=true`; never enable it on a household instance.
+
 ## The gate
 
 Every change must pass:

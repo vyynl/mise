@@ -39,6 +39,20 @@ defmodule MiseWeb.SessionHTML do
         </div>
       <% else %>
         <div class="index-card p-6 space-y-4">
+          <%= if assigns[:demo_mode] do %>
+            <div class="space-y-2 rounded-field border border-warning/40 bg-warning/10 p-3 text-sm">
+              <p class="font-medium">Mise demo</p>
+              <p class="text-xs muted">
+                This is a shared, seeded demo household. Changes reset when the workspace restarts.
+              </p>
+              <form action={~p"/demo"} method="post">
+                <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
+                <button type="submit" class="btn btn-primary w-full">Explore demo</button>
+              </form>
+            </div>
+            <div class="divider text-xs opacity-60">or sign in normally</div>
+          <% end %>
+
           <button
             type="button"
             class="btn btn-primary w-full"

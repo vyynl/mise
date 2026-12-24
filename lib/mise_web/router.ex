@@ -61,6 +61,7 @@ defmodule MiseWeb.Router do
     get "/login", SessionController, :new
     post "/login", SessionController, :create
     post "/login/two-factor", SessionController, :verify_two_factor
+    post "/demo", DemoController, :create
   end
 
   scope "/", MiseWeb do

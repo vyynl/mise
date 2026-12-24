@@ -86,11 +86,13 @@ There are no DNS, certificate, tunnel or Cloudflare settings in this repository.
 | `USDA_FDC_BASE_URL` | no | USDA FDC base URL; default `https://api.nal.usda.gov`. |
 | `USDA_FDC_API_KEY` | no | Barcode fallback after Open Food Facts. |
 | `GITHUB_*` / `GOOGLE_*` | no | Optional linked sign-in identities. |
+| `DEMO_MODE` | no | Enables the isolated demo sign-in and demo seed guard (`true` only for disposable demo instances). |
 
 The minimal `.env.example` lists only the required values and the common
 optional feature keys. Every override in this table is supported by the full
 stack in [`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml); add the
-ones you need to `.env`.
+ones you need to `.env`. Do not enable `DEMO_MODE` on a household instance: it
+adds the public demo sign-in route and allows the demo seed task to reset data.
 
 ### `PUBLIC_URL` examples
 

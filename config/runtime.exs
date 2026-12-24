@@ -1,5 +1,7 @@
 import Config
 
+config :mise, :demo_mode, System.get_env("DEMO_MODE") == "true"
+
 non_empty_env = fn name ->
   case System.get_env(name) do
     nil -> nil
@@ -61,9 +63,17 @@ public = Mise.PublicUrl.parse!(public_url)
 
 config :mise, :public_url, public
 
+http_options =
+  [port: String.to_integer(System.get_env("PORT", "4000"))] ++
+    if config_env() != :prod and System.get_env("CODESPACES") == "true" do
+      [ip: {0, 0, 0, 0}]
+    else
+      []
+    end
+
 config :mise, MiseWeb.Endpoint,
   url: Mise.PublicUrl.endpoint_options(public),
-  http: [port: String.to_integer(System.get_env("PORT", "4000"))]
+  http: http_options
 
 if config_env() != :test do
   config :mise, :barcode,

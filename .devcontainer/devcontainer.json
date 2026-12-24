@@ -1,0 +1,19 @@
+{
+  "name": "Mise demo",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "remoteUser": "root",
+  "forwardPorts": [4000],
+  "portsAttributes": {
+    "4000": {
+      "label": "Mise",
+      "onAutoForward": "openPreview"
+    }
+  },
+  "postCreateCommand": "mix setup",
+  "postStartCommand": "bash .devcontainer/start.sh"
+}

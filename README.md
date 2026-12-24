@@ -33,6 +33,16 @@ Elixir suite (762 tests), Credo, formatting, assets and documentation links.
 The full set, including mobile, dark mode, ratings, the cookbook editor and the
 public recipe page, is in [`docs/GALLERY.md`](docs/GALLERY.md).
 
+## Live preview
+
+[Open Mise in GitHub Codespaces](https://codespaces.new/vyynl/mise)
+
+The development container starts Mise with a seeded demo household. Open the
+forwarded port 4000 and click **Explore demo** on the sign-in page. To share the
+preview with other people, set port 4000 to public in the Codespaces Ports panel
+(or run `gh codespace ports visibility 4000:public -c <codespace>`). The demo
+workspace sleeps after inactivity and resets its demo database when it restarts.
+
 ## Run it
 
 You need Docker. This minimal `compose.yaml` is all you need to start Mise on

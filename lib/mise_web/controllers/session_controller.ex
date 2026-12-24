@@ -15,6 +15,7 @@ defmodule MiseWeb.SessionController do
     conn
     |> assign(:pending_2fa, pending_two_factor_user(conn))
     |> assign(:oauth_providers, Mise.OAuth.configured_providers())
+    |> assign(:demo_mode, Mise.demo_mode?())
     |> render(:new)
   end
 
