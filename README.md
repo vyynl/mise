@@ -80,17 +80,41 @@ volumes:
 ```
 
 Save it over the tracked [`compose.yaml`](compose.yaml) (or edit that file's two
-values directly), then start Mise and create the first administrator:
+values directly), then start Mise:
 
 ```bash
 docker compose up -d
+```
+
+### First sign-in (there is no default account)
+
+Mise has no self-registration and no default email or password. Create the
+first administrator once the container is healthy:
+
+```bash
 docker compose exec -e MISE_ADMIN_EMAIL=you@example.com \
   -e MISE_ADMIN_NAME="Your Name" mise /app/bin/create-admin
 ```
 
-Open the printed one-time link on the device that will hold the passkey. That is
-the only account setup step; extra household members are added from
-`/admin/users`.
+The command prints a one-time setup link built from `PUBLIC_URL` (for example
+`https://mise.example.com/setup/<token>`). Open that link on the device that
+will hold the passkey. It signs you in once and lands on Settings, Security,
+where you register a passkey and/or enrol TOTP. The link is single-use and
+expires after 24 hours; rerun the command for a fresh link. After that, sign in
+normally at `/login` with a passkey or email plus an authenticator code. Extra
+household members are added from `/admin/users`.
+
+On TrueNAS or Portainer where the container name is not `mise`, find it and run
+the same command directly:
+
+```bash
+docker ps --filter ancestor=docker.io/vyynl/mise:latest
+docker exec -e MISE_ADMIN_EMAIL=you@example.com \
+  -e MISE_ADMIN_NAME="Your Name" <container-name> /app/bin/create-admin
+```
+
+On a plain HTTP origin, passkeys are unavailable; enrol TOTP from the setup
+session and sign in with email plus code afterward.
 
 ### Enable the AI integration (optional)
 
