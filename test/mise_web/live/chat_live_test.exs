@@ -474,7 +474,7 @@ defmodule MiseWeb.ChatLiveTest do
       refute html =~ "(1) What"
       refute html =~ "Try a full phrase"
       assert html =~ "w-fit"
-      assert html =~ "max-w-[min(85%,42rem)]"
+      assert html =~ "max-w-[85%]"
 
       html = send_message(view, "We cook about four dinners a week for two people.")
       assert html =~ "Question 2 of 4"

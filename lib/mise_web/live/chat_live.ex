@@ -218,7 +218,7 @@ defmodule MiseWeb.ChatLive do
             class="chat-message-in space-y-2"
           >
             <p :if={message.role == :user} class="flex justify-end">
-              <span class="w-fit max-w-[min(85%,42rem)] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content whitespace-pre-line break-words">
+              <span class="block w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content whitespace-pre-line break-words">
                 {message.text}
               </span>
             </p>
@@ -226,7 +226,7 @@ defmodule MiseWeb.ChatLive do
             <div
               :if={message.role == :assistant}
               class={[
-                "w-fit max-w-[min(85%,42rem)] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm break-words",
+                "w-fit max-w-[85%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm leading-relaxed break-words",
                 message.kind == :prose && "markdown-body chat-markdown",
                 message.kind != :prose && "whitespace-pre-line"
               ]}

@@ -254,8 +254,9 @@ back to the user's own turn instead of failing validation. Clarify text covers
 model outages and the validator fields (including preference message, recipe
 selectors and goal details) instead of the old generic "add milk" fallback.
 
-Assistant and user bubbles now hug their content with a readable maximum width,
-so short answers no longer render as a wide empty panel.
+Assistant and user bubbles now hug their content up to 85% of the chat width,
+so short answers no longer render as a wide empty panel and long answers use
+the available row naturally instead of being forced into a narrow fixed box.
 
 ## Addendum (2026-12-23): page navigation bloom
 
