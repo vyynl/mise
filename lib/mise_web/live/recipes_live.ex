@@ -301,11 +301,11 @@ defmodule MiseWeb.RecipesLive do
       phx-change="search"
       phx-submit="search"
       phx-debounce="200"
-      class="grid w-full min-w-0 gap-3 sm:flex sm:flex-wrap sm:items-end sm:gap-2"
+      class="flex w-full min-w-0 flex-wrap items-end gap-2"
     >
       <input type="hidden" name="cuisine" value={@cuisine} />
 
-      <div class="min-w-0 sm:flex-1">
+      <div class="min-w-0 grow basis-48">
         <.field for="recipe-query" label="Search" class="min-w-0">
           <input
             id="recipe-query"
@@ -318,41 +318,47 @@ defmodule MiseWeb.RecipesLive do
         </.field>
       </div>
 
-      <div class="grid min-w-0 grid-cols-2 gap-2 sm:contents">
-        <.field for="recipe-role-filter" label="Role" class="min-w-0">
-          <select
-            id="recipe-role-filter"
-            name="role"
-            class="select select-bordered select-sm w-full sm:w-auto"
+      <.field
+        for="recipe-role-filter"
+        label="Role"
+        class="min-w-0 grow basis-32 sm:grow-0 sm:basis-auto"
+      >
+        <select
+          id="recipe-role-filter"
+          name="role"
+          class="select select-bordered select-sm w-full sm:w-auto"
+        >
+          <option value="">All roles</option>
+          <option
+            :for={role <- Recipe.roles()}
+            value={role}
+            selected={@role == Atom.to_string(role)}
           >
-            <option value="">All roles</option>
-            <option
-              :for={role <- Recipe.roles()}
-              value={role}
-              selected={@role == Atom.to_string(role)}
-            >
-              {label(role)}
-            </option>
-          </select>
-        </.field>
+            {label(role)}
+          </option>
+        </select>
+      </.field>
 
-        <.field for="recipe-meal-filter" label="Meal" class="min-w-0">
-          <select
-            id="recipe-meal-filter"
-            name="meal_tag"
-            class="select select-bordered select-sm w-full sm:w-auto"
+      <.field
+        for="recipe-meal-filter"
+        label="Meal"
+        class="min-w-0 grow basis-32 sm:grow-0 sm:basis-auto"
+      >
+        <select
+          id="recipe-meal-filter"
+          name="meal_tag"
+          class="select select-bordered select-sm w-full sm:w-auto"
+        >
+          <option value="">Any meal</option>
+          <option
+            :for={{value, option_label} <- meal_tag_options()}
+            value={value}
+            selected={@meal_tag == value}
           >
-            <option value="">Any meal</option>
-            <option
-              :for={{value, option_label} <- meal_tag_options()}
-              value={value}
-              selected={@meal_tag == value}
-            >
-              {option_label}
-            </option>
-          </select>
-        </.field>
-      </div>
+            {option_label}
+          </option>
+        </select>
+      </.field>
 
       <div class="flex min-w-0 flex-wrap items-end gap-2">
         <div class="space-y-1.5">

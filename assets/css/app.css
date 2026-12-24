@@ -900,19 +900,6 @@
     .action-bar { bottom: 1rem; }
   }
 
-  /* While editing on mobile the keyboard is up; keeping the fixed bottom bar
-     on screen pushes it over the form in browsers that resize the visual
-     viewport. Hide it and let sticky action bars sit at the bottom instead. */
-  @media (max-width: 1023px) {
-    html.mobile-editing .bottom-nav {
-      display: none;
-    }
-
-    html.mobile-editing .action-bar {
-      bottom: calc(0.75rem + env(safe-area-inset-bottom));
-    }
-  }
-
   /* 44px minimum on touch pointers without inflating dense desktop controls. */
   @media (pointer: coarse) {
     .btn-sm, .btn-xs { min-height: 2.75rem; }

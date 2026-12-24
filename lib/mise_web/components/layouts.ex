@@ -139,7 +139,6 @@ defmodule MiseWeb.Layouts do
           :for={{key, path, label, icon} <- @primary_nav}
           navigate={path}
           class="tab-link"
-          phx-click={JS.dispatch("phx:close-more") |> JS.dispatch("phx:close-menus")}
           aria-current={@active == key && "page"}
         >
           <span class="tab-icon">

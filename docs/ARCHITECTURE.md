@@ -586,12 +586,11 @@ Recipes / Cookbooks / Shop / Pantry / Chat / Configure with an active state and
 a native `<details>` user menu. Configure combines the planning profile and
 Security as tabs. Mobile has four bottom tabs (Home / Plan / Shop / Recipes) and
 a checkbox-driven More drawer; both are instant local UI and need no server
-round-trip. Mobile chrome opts into safe-area insets and keyboard-driven viewport
-resizing (`viewport-fit=cover`, `interactive-widget=resizes-content`), keeps form
-controls at 16px with 44px touch targets, reserves the fixed bottom-nav space in
-the main column, and hides the bottom tabs while an editable field is focused so
-an on-screen keyboard cannot leave the bar over the form. The theme toggle is a
-named light/dark button group whose
+round-trip. Mobile chrome opts into safe-area insets (`viewport-fit=cover`),
+keeps form controls at 16px with 44px touch targets, reserves the fixed
+bottom-nav space in the main column, and lets catalog filters wrap and stack
+each control as space runs out instead of squeezing labels or controls. The
+theme toggle is a named light/dark button group whose
 `aria-pressed` state follows `data-theme`; theme changes wipe over the page from
 the clicked option using the View Transitions API (skipped for reduced motion
 and on compact/touch screens). The animation layer ignores pointer events, and

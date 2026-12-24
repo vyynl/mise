@@ -9,14 +9,13 @@ defmodule MiseWeb.MobileLayoutTest do
 
       assert html =~ ~s(name="viewport")
       assert html =~ "viewport-fit=cover"
-      assert html =~ "interactive-widget=resizes-content"
+      refute html =~ "interactive-widget=resizes-content"
     end
 
     test "standalone 404 keeps the mobile viewport settings", %{conn: conn} do
       html = conn |> get(~p"/r/missing-recipe") |> html_response(404)
 
       assert html =~ "viewport-fit=cover"
-      assert html =~ "interactive-widget=resizes-content"
     end
 
     test "app shell reserves bottom-nav space and keeps the theme toggle compact", %{conn: conn} do
@@ -30,6 +29,9 @@ defmodule MiseWeb.MobileLayoutTest do
 
       nav = doc |> Floki.find("nav.bottom-nav")
       assert length(nav) == 1
+      bottom_links = doc |> Floki.find("nav.bottom-nav a")
+      assert length(bottom_links) == 4
+      assert Enum.all?(bottom_links, fn link -> Floki.attribute(link, "phx-click") == [] end)
 
       theme_toggle =
         doc
@@ -59,8 +61,11 @@ defmodule MiseWeb.MobileLayoutTest do
       form = doc |> Floki.find("form#recipe-filters")
       assert length(form) == 1
       form_class = form |> Floki.attribute("class") |> List.first()
-      assert form_class =~ "grid"
-      assert form_class =~ "sm:flex"
+      assert form_class =~ "flex"
+      assert form_class =~ "flex-wrap"
+
+      assert html =~ "grow basis-48"
+      assert html =~ "grow basis-32 sm:grow-0 sm:basis-auto"
 
       role_class =
         doc

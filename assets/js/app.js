@@ -436,50 +436,6 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeMenus()
 })
 
-// Keep the fixed mobile tabs out of the way of the on-screen keyboard. A
-// short restore delay lets the blur-triggering tap land before the tabs cover
-// the control again.
-const MOBILE_EDITABLE_SELECTOR = [
-  "input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='button']):not([type='submit']):not([type='reset'])",
-  "select",
-  "textarea",
-  "[contenteditable='true']",
-].join(", ")
-
-let mobileEditingTimer = null
-
-const setMobileEditing = (active) => {
-  window.clearTimeout(mobileEditingTimer)
-  const root = document.documentElement
-
-  if (active) {
-    if (window.matchMedia("(max-width: 1023px)").matches) {
-      root.classList.add("mobile-editing")
-    }
-  } else {
-    mobileEditingTimer = window.setTimeout(() => {
-      root.classList.remove("mobile-editing")
-    }, 250)
-  }
-}
-
-document.addEventListener("focusin", (event) => {
-  if (event.target instanceof Element && event.target.matches(MOBILE_EDITABLE_SELECTOR)) {
-    setMobileEditing(true)
-  }
-})
-
-document.addEventListener("focusout", (event) => {
-  if (event.target instanceof Element && event.target.matches(MOBILE_EDITABLE_SELECTOR)) {
-    setMobileEditing(false)
-  }
-})
-
-window.addEventListener("phx:page-loading-start", () => {
-  window.clearTimeout(mobileEditingTimer)
-  document.documentElement.classList.remove("mobile-editing")
-})
-
 // Native <dialog> drawers: JS.show does not call showModal, so bridge the
 // open/close commands explicitly. The browser keeps the focus trap and Escape.
 const closeDialog = (dialog) => {
@@ -527,10 +483,17 @@ window.addEventListener("phx:close-dialog", (event) => {
   closeDialog(dialog)
 })
 
-// A navigation starts with a clean dialog state; an editor left open on the
-// previous recipe must not reopen on the next one.
+// A navigation starts with a clean overlay state; an editor, menu or drawer
+// left open on the previous page must not linger on the next one.
 window.addEventListener("phx:page-loading-start", () => {
   document.querySelectorAll("dialog").forEach((dialog) => closeDialog(dialog))
+
+  const drawer = moreDrawer()
+  if (drawer && drawer.checked) {
+    drawer.checked = false
+    syncMoreExpanded()
+  }
+  closeMenus()
 })
 
 // Close an open slot-editor dialog only after the server confirmed the save.
