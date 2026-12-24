@@ -142,7 +142,7 @@ defmodule MiseWeb.SecurityLive do
             </div>
             <button
               type="button"
-              class="btn btn-primary"
+              class="btn btn-primary btn-sm"
               data-webauthn="register"
               data-options-url={~p"/settings/passkeys/options"}
               data-verify-url={~p"/settings/passkeys"}
@@ -192,35 +192,52 @@ defmodule MiseWeb.SecurityLive do
           </div>
 
           <%= if @qr_svg do %>
-            <div class="space-y-3">
-              <div class="w-56 rounded-box bg-white p-3">
+            <div class="flex flex-col gap-4 sm:flex-row sm:items-start">
+              <div class="qr-frame w-56 max-w-full shrink-0">
                 {Phoenix.HTML.raw(@qr_svg)}
               </div>
-              <p class="text-xs opacity-70">
-                Can't scan? Enter this secret:
-                <code class="font-mono">{Base.encode32(@totp_secret, padding: false)}</code>
-              </p>
-              <form id="confirm-totp-form" phx-submit="confirm_totp" class="flex items-end gap-2">
-                <label class="form-control">
-                  <span class="label-text">6-digit code</span>
-                  <input
-                    type="text"
-                    name="code"
-                    aria-label="6-digit authenticator code"
-                    inputmode="numeric"
-                    pattern="[0-9]{6}"
-                    maxlength="6"
-                    required
-                    class="input input-bordered"
-                  />
-                </label>
-                <button type="submit" class="btn btn-primary" phx-disable-with="Confirming…">
-                  Confirm
-                </button>
-              </form>
+              <div class="min-w-0 flex-1 space-y-3">
+                <div class="space-y-1">
+                  <p class="text-xs muted">Can't scan? Enter this secret:</p>
+                  <code class="block break-all rounded-field bg-base-200 px-2 py-1.5 font-mono text-xs">
+                    {Base.encode32(@totp_secret, padding: false)}
+                  </code>
+                </div>
+                <form
+                  id="confirm-totp-form"
+                  phx-submit="confirm_totp"
+                  class="flex flex-wrap items-end gap-2"
+                >
+                  <label class="form-control">
+                    <span class="label-text">6-digit code</span>
+                    <input
+                      type="text"
+                      name="code"
+                      aria-label="6-digit authenticator code"
+                      inputmode="numeric"
+                      pattern="[0-9]{6}"
+                      maxlength="6"
+                      required
+                      class="input input-bordered input-sm"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    class="btn btn-primary btn-sm"
+                    phx-disable-with="Confirming…"
+                  >
+                    Confirm
+                  </button>
+                </form>
+              </div>
             </div>
           <% else %>
-            <button :if={!@totp_enabled} type="button" phx-click="start_totp" class="btn btn-outline">
+            <button
+              :if={!@totp_enabled}
+              type="button"
+              phx-click="start_totp"
+              class="btn btn-outline btn-sm"
+            >
               Enable authenticator
             </button>
             <button
@@ -228,7 +245,7 @@ defmodule MiseWeb.SecurityLive do
               type="button"
               phx-click="disable_totp"
               data-confirm="Disable authenticator codes for this account?"
-              class="btn btn-ghost text-error"
+              class="btn btn-ghost btn-sm text-error"
             >
               Disable authenticator
             </button>
@@ -244,7 +261,7 @@ defmodule MiseWeb.SecurityLive do
             <.link
               :for={provider <- @oauth_providers}
               href={~p"/auth/#{provider}"}
-              class="btn btn-outline capitalize"
+              class="btn btn-outline btn-sm capitalize"
             >
               Connect {provider}
             </.link>

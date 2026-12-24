@@ -744,6 +744,19 @@
     border-color: var(--color-primary);
   }
 
+  .qr-frame {
+    overflow: hidden;
+    border-radius: var(--radius-box);
+    background-color: #ffffff;
+    padding: 0.75rem;
+  }
+
+  .qr-code {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
   .form-actions {
     display: flex;
     flex-wrap: wrap;

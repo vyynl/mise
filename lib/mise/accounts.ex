@@ -386,7 +386,7 @@ defmodule Mise.Accounts do
   end
 
   defp qr_svg(uri) do
-    uri |> EQRCode.encode() |> EQRCode.SVG.svg()
+    uri |> EQRCode.encode() |> EQRCode.SVG.svg(width: 200, class: "qr-code")
   end
 
   defp serialize_public_key(%{public_key: public_key} = attrs) when is_map(public_key) do

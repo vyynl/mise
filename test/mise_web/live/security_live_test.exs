@@ -42,6 +42,7 @@ defmodule MiseWeb.SecurityLiveTest do
     html = render_click(view, "start_totp", %{})
     assert html =~ "Can&#39;t scan?" or html =~ "Can't scan?"
     assert html =~ "Confirm"
+    assert html =~ "qr-code"
 
     secret = Accounts.get_user!(user.id).totp_secret
     assert is_binary(secret)
