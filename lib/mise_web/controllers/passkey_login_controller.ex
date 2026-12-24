@@ -53,7 +53,7 @@ defmodule MiseWeb.PasskeyLoginController do
       |> json(%{redirect: "/"})
     else
       error ->
-        Logger.debug("Passkey sign-in rejected: #{inspect(error)}")
+        Logger.warning("Passkey sign-in rejected: #{inspect(error)}")
 
         conn
         |> put_status(401)

@@ -66,7 +66,7 @@ For a TrueNAS SCALE Custom App / Install via YAML deployment:
 
 ## Addresses, passkeys and HTTPS
 
-`PUBLIC_URL` must match the exact address a browser uses. That keeps links, passkeys, OAuth callbacks and cookies consistent.
+`PUBLIC_URL` must match the exact address a browser uses, including the scheme. That keeps links, passkeys, OAuth callbacks and cookies consistent. Browsers HSTS-preload `.dev` domains, so a `.dev` origin must be `https://...` even if a reverse proxy also listens on HTTP.
 
 - Passkeys require a secure context: `https://…` or `http://localhost`.
 - On a plain-HTTP LAN address, users can sign in with an authenticator app (TOTP) instead.

@@ -50,7 +50,7 @@ defmodule MiseWeb.PasskeyController do
       json(conn, %{ok: true, redirect: ~p"/settings/security"})
     else
       error ->
-        Logger.debug("Passkey registration rejected: #{inspect(error)}")
+        Logger.warning("Passkey registration rejected: #{inspect(error)}")
 
         conn
         |> put_status(422)

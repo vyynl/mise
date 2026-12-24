@@ -46,6 +46,10 @@ function showError(button, message) {
 }
 
 async function register(button) {
+  if (!window.isSecureContext) {
+    return showError(button, "Passkeys require HTTPS (or localhost). Use an authenticator code instead.")
+  }
+
   if (!window.PublicKeyCredential) {
     return showError(button, "This browser does not support passkeys.")
   }
@@ -81,6 +85,10 @@ async function register(button) {
 }
 
 async function login(button) {
+  if (!window.isSecureContext) {
+    return showError(button, "Passkeys require HTTPS (or localhost). Use an authenticator code instead.")
+  }
+
   if (!window.PublicKeyCredential) {
     return showError(button, "This browser does not support passkeys. Use an authenticator code instead.")
   }
