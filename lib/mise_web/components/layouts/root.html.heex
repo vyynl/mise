@@ -43,6 +43,38 @@
 
         let activeThemeTransition = null;
         let queuedTheme = null;
+        let contentBloomTimer = null;
+
+        // Mobile fallback: animate only #main-content so fixed navigation stays
+        // fully tappable while the bloom reveals the new page or theme.
+        const bloomContent = (origin) => {
+          const main = document.getElementById("main-content");
+          if (!main || !origin) return;
+
+          const root = document.documentElement;
+          const radius = Math.hypot(
+            Math.max(origin.x, window.innerWidth - origin.x),
+            Math.max(origin.y, window.innerHeight - origin.y)
+          );
+          root.style.setProperty("--theme-wave-x", `${origin.x}px`);
+          root.style.setProperty("--theme-wave-y", `${origin.y}px`);
+          root.style.setProperty("--theme-wave-radius", `${Math.ceil(radius)}px`);
+          window.clearTimeout(contentBloomTimer);
+          root.classList.remove("page-bloom-enter");
+          void main.offsetWidth;
+          root.classList.add("page-bloom-enter");
+
+          const clear = () => {
+            root.classList.remove("page-bloom-enter");
+            window.clearTimeout(contentBloomTimer);
+          };
+          main.addEventListener("animationend", function onEnd(event) {
+            if (event.target !== main) return;
+            main.removeEventListener("animationend", onEnd);
+            clear();
+          });
+          contentBloomTimer = window.setTimeout(clear, 1100);
+        };
 
         const setTheme = (theme, origin) => {
           if (activeThemeTransition) {
@@ -52,17 +84,19 @@
 
           const next = normalizeTheme(theme);
           const current = document.documentElement.getAttribute("data-theme");
-          const canWave =
+          const themeChanged = current !== next;
+          const canViewTransition =
             origin &&
             typeof document.startViewTransition === "function" &&
             !reducedMotion() &&
             !compactViewport() &&
-            current !== next;
+            themeChanged;
 
           const apply = () => applyTheme(next, true);
 
-          if (!canWave) {
+          if (!canViewTransition) {
             apply();
+            if (origin && !reducedMotion() && themeChanged) bloomContent(origin);
             return;
           }
 
@@ -113,7 +147,7 @@
 
         // Full document loads (dead views, public pages, hard reloads) reuse
         // the same theme-wave keyframes on #main-content. LiveView navigation
-        // handles its own View Transition in page_bloom.js.
+        // handles its own bloom in page_bloom.js.
         try {
           const storedOrigin = sessionStorage.getItem("mise:page-bloom-origin");
           sessionStorage.removeItem("mise:page-bloom-origin");
@@ -126,7 +160,7 @@
             ? saved
             : {x: window.innerWidth / 2, y: window.innerHeight / 2};
 
-          if (!reducedMotion() && !compactViewport()) {
+          if (!reducedMotion()) {
             const radius = Math.hypot(
               Math.max(origin.x, window.innerWidth - origin.x),
               Math.max(origin.y, window.innerHeight - origin.y)

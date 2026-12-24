@@ -591,28 +591,29 @@ keeps form controls at 16px with 44px touch targets, reserves the fixed
 bottom-nav space in the main column, and lets catalog filters wrap and stack
 each control as space runs out instead of squeezing labels or controls. The
 theme toggle is a named light/dark button group whose
-`aria-pressed` state follows `data-theme`; theme changes wipe over the page from
-the clicked option using the View Transitions API (skipped for reduced motion
-and on compact/touch screens). The animation layer ignores pointer events, and
+`aria-pressed` state follows `data-theme`; theme changes wipe from the clicked
+option using the View Transitions API on desktop, while compact/touch screens
+play the same wave on `#main-content` so fixed navigation stays tappable (all
+skip for reduced motion). The animation layer ignores pointer events, and
 theme clicks during an active wave queue the next switch while the rest of the
-page stays interactive. Page
-navigations reuse the same `theme-wave` bloom at a smooth `700ms`
-`cubic-bezier(0.65, 0, 0.35, 1)` on desktop; compact/touch screens skip View
-Transitions because their snapshots swallow taps until the wave finishes.
-`assets/js/page_bloom.js` starts a View
-Transition when LiveView navigation begins (`phx:before-navigate`,
-`phx:server-navigate`, or `phx:page-loading-start` for patch/redirect, plus
-full-view back/forward), holds its update promise until
-`phx:page-loading-stop` has patched the destination, and uses the clicked pointer
-or viewport center as origin. Same-view popstate patch entries and server
-`push_patch` patches are left as normal patches. Full document navigations
-(public pages, sign-in, logout, hard reloads) use cross-document View
-Transitions (`@view-transition { navigation: auto; }`) so the outgoing page
-snapshot stays up until the bloom reveals the new one; the root inline script's
-`#main-content` clip is the fallback when cross-document transitions are
-unavailable. Scroll input during a playing bloom accelerates the remainder to
-finish within 150ms only when more than 150ms is left; shorter tails finish
-normally.
+page stays interactive. Page navigations reuse the same `theme-wave` bloom at a
+smooth `700ms` `cubic-bezier(0.65, 0, 0.35, 1)`. On desktop
+`assets/js/page_bloom.js` starts a View Transition when LiveView navigation
+begins (`phx:before-navigate`, `phx:server-navigate`, or
+`phx:page-loading-start` for patch/redirect, plus full-view back/forward),
+holds its update promise until `phx:page-loading-stop` has patched the
+destination, and uses the clicked pointer or viewport center as origin. On
+compact/touch screens, where View Transition snapshots swallow hit-testing, the
+bloom queues the origin and clip-animates `#main-content` once the patch lands;
+the fixed bottom tabs remain interactive throughout. Same-view popstate patch
+entries and server `push_patch` patches are left as normal patches. Full
+document navigations (public pages, sign-in, logout, hard reloads) use
+cross-document View Transitions (`@view-transition { navigation: auto; }`) so
+the outgoing page snapshot stays up until the bloom reveals the new one; the
+root inline script's `#main-content` clip is the fallback when cross-document
+transitions are unavailable. Scroll input during a playing bloom accelerates
+the remainder to finish within 150ms only when more than 150ms is left; shorter
+tails finish normally.
 Ordinary in-page LiveView patches are never wrapped as page transitions. All
 paths skip when reduced motion is requested or View Transitions/CSS animation
 is unavailable. Every page chooses
