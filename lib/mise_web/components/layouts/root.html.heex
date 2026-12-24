@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
     <meta name="theme-color" content="#faf7f2" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#1c1813" media="(prefers-color-scheme: dark)" />
     <link rel="manifest" href={~p"/manifest.webmanifest"} />
@@ -18,6 +21,7 @@
     <script>
       (() => {
         const reducedMotion = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const compactViewport = () => window.matchMedia && window.matchMedia("(max-width: 1023px), (pointer: coarse)").matches;
         const normalizeTheme = (theme) => theme === "dark" ? "dark" : "light";
         const initialTheme = () => {
           const saved = localStorage.getItem("phx:theme");
@@ -52,6 +56,7 @@
             origin &&
             typeof document.startViewTransition === "function" &&
             !reducedMotion() &&
+            !compactViewport() &&
             current !== next;
 
           const apply = () => applyTheme(next, true);
@@ -121,7 +126,7 @@
             ? saved
             : {x: window.innerWidth / 2, y: window.innerHeight / 2};
 
-          if (!reducedMotion()) {
+          if (!reducedMotion() && !compactViewport()) {
             const radius = Math.hypot(
               Math.max(origin.x, window.innerWidth - origin.x),
               Math.max(origin.y, window.innerHeight - origin.y)

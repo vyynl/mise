@@ -151,7 +151,8 @@
 
   html {
     -webkit-text-size-adjust: 100%;
-    scroll-padding-bottom: 6rem;
+    touch-action: manipulation;
+    scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
   }
 
   body {
@@ -228,7 +229,8 @@
     width: 100%;
     max-width: var(--container-wide);
     margin-inline: auto;
-    padding-inline: 1rem;
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
   }
 
   .page-reading {
@@ -238,11 +240,21 @@
   }
 
   @media (min-width: 640px) {
-    .page { padding-inline: 1.5rem; }
+    .page {
+      padding-left: max(1.5rem, env(safe-area-inset-left));
+      padding-right: max(1.5rem, env(safe-area-inset-right));
+    }
   }
 
   @media (min-width: 1024px) {
-    .page { padding-inline: 2rem; }
+    .page {
+      padding-left: max(2rem, env(safe-area-inset-left));
+      padding-right: max(2rem, env(safe-area-inset-right));
+    }
+  }
+
+  .app-header {
+    padding-top: env(safe-area-inset-top);
   }
 
   /* Index card: the only elevated surface in the system. */
@@ -849,13 +861,25 @@
     100% { background-position: -100% 0; }
   }
 
+  .segmented-toggle {
+    min-height: 2rem;
+  }
+
   /* Mobile bottom navigation reserves its own space. */
   .app-main {
-    padding-bottom: calc(4.75rem + env(safe-area-inset-bottom));
+    padding-top: 1.5rem;
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+
+  @media (min-width: 640px) {
+    .app-main { padding-top: 2rem; }
   }
 
   @media (min-width: 1024px) {
-    .app-main { padding-bottom: 3rem; }
+    .app-main {
+      padding-top: 2rem;
+      padding-bottom: 3rem;
+    }
   }
 
   .bottom-nav {
@@ -876,10 +900,39 @@
     .action-bar { bottom: 1rem; }
   }
 
+  /* While editing on mobile the keyboard is up; keeping the fixed bottom bar
+     on screen pushes it over the form in browsers that resize the visual
+     viewport. Hide it and let sticky action bars sit at the bottom instead. */
+  @media (max-width: 1023px) {
+    html.mobile-editing .bottom-nav {
+      display: none;
+    }
+
+    html.mobile-editing .action-bar {
+      bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    }
+  }
+
   /* 44px minimum on touch pointers without inflating dense desktop controls. */
   @media (pointer: coarse) {
     .btn-sm, .btn-xs { min-height: 2.75rem; }
+    .btn-circle.btn-sm, .btn-circle.btn-xs { min-width: 2.75rem; }
     .checkbox, .radio { width: 1.375rem; height: 1.375rem; }
+
+    .input, .select, .file-input,
+    .input-sm, .input-xs, .select-sm, .select-xs {
+      min-height: 2.75rem;
+    }
+
+    .theme-toggle button {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+
+    .segmented-toggle {
+      height: auto;
+      min-height: 2.75rem;
+    }
   }
 
   /* Recipe and import review drag ordering. The handle opts out of touch
@@ -1053,6 +1106,7 @@
   }
 
   .more-drawer-panel {
+    padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
     transition: transform var(--motion-base) var(--ease-out);
   }
 
@@ -1100,6 +1154,10 @@
     ::view-transition-new(root) {
       animation: none;
     }
+  }
+
+  .theme-toggle {
+    width: fit-content;
   }
 
   .theme-toggle [aria-pressed="true"] {
@@ -1226,5 +1284,18 @@
       animation: none !important;
       transform: scaleX(1);
     }
+  }
+}
+
+/* Mobile browsers zoom the layout viewport when a focused control is under
+   16px, which scales fixed chrome over the page. Keep controls at 16px.
+   Unlayered so it wins over daisyUI size utilities. */
+@media (pointer: coarse), (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
+  select,
+  textarea,
+  .markdown-editor .md-block-input,
+  .markdown-editor .md-placeholder {
+    font-size: 1rem;
   }
 }

@@ -65,7 +65,7 @@ defmodule MiseWeb.Layouts do
 
     <header
       :if={@current_user}
-      class="sticky top-0 z-40 border-b border-base-300 bg-base-100/95 backdrop-blur"
+      class="app-header sticky top-0 z-40 border-b border-base-300 bg-base-100/95 backdrop-blur"
     >
       <div class={["page flex min-h-14 items-center gap-3", @wide && "max-w-none"]}>
         <.brand_link />
@@ -114,7 +114,7 @@ defmodule MiseWeb.Layouts do
     <main
       id="main-content"
       class={[
-        "page app-main py-6 sm:py-8",
+        "page app-main",
         !@current_user && "py-10",
         @wide && "max-w-none"
       ]}
@@ -139,6 +139,7 @@ defmodule MiseWeb.Layouts do
           :for={{key, path, label, icon} <- @primary_nav}
           navigate={path}
           class="tab-link"
+          phx-click={JS.dispatch("phx:close-more") |> JS.dispatch("phx:close-menus")}
           aria-current={@active == key && "page"}
         >
           <span class="tab-icon">
@@ -229,7 +230,7 @@ defmodule MiseWeb.Layouts do
         </li>
         <li><a href={~p"/browse"} target="_blank" rel="noopener">Public browse</a></li>
         <li class="menu-title"><span>Theme</span></li>
-        <li class="px-2 pb-1"><.theme_toggle class="w-full" /></li>
+        <li class="px-2 pb-1"><.theme_toggle /></li>
         <li class="mt-1 border-t border-base-200 pt-1">
           <form action={~p"/logout"} method="post">
             <input type="hidden" name="_method" value="delete" />
@@ -266,7 +267,7 @@ defmodule MiseWeb.Layouts do
 
     <aside
       id="more-drawer-panel"
-      class="more-drawer-panel fixed inset-y-0 right-0 z-50 w-[min(20rem,88vw)] translate-x-full overflow-y-auto overscroll-contain border-l border-base-300 bg-base-100 p-4 shadow-2xl peer-checked:translate-x-0 lg:hidden"
+      class="more-drawer-panel fixed inset-y-0 right-0 z-50 w-[min(20rem,88vw)] translate-x-full overflow-y-auto overscroll-contain border-l border-base-300 bg-base-100 shadow-2xl pointer-events-none peer-checked:pointer-events-auto peer-checked:translate-x-0 lg:hidden"
       aria-label="More"
       aria-hidden="true"
       inert
@@ -339,7 +340,7 @@ defmodule MiseWeb.Layouts do
 
   def public(assigns) do
     ~H"""
-    <header class="border-b border-base-300">
+    <header class="app-header border-b border-base-300">
       <div class={["page flex min-h-14 items-center justify-between gap-3", @wide && "max-w-none"]}>
         <.link navigate={~p"/"} class="flex min-h-11 items-center gap-2">
           <.brand_mark class="size-[26px] -translate-y-0.5" />

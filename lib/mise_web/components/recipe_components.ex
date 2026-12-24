@@ -24,7 +24,7 @@ defmodule MiseWeb.RecipeComponents do
     <div
       id={@id}
       class={[
-        "segmented-toggle inline-flex h-8 items-center rounded-field border border-base-300 bg-base-200/60 p-0.5",
+        "segmented-toggle inline-flex items-center rounded-field border border-base-300 bg-base-200/60 p-0.5",
         @class
       ]}
       role="group"

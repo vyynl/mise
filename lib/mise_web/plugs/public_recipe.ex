@@ -35,7 +35,7 @@ defmodule MiseWeb.Plugs.PublicRecipe do
     <html lang="en">
       <head>
         <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
         <meta name="theme-color" content="#faf7f2" media="(prefers-color-scheme: light)" />
         <meta name="theme-color" content="#1c1813" media="(prefers-color-scheme: dark)" />
         <title>Recipe not found · Mise</title>

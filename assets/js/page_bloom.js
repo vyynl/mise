@@ -10,6 +10,12 @@ const COMPLETE_TIMEOUT_MS = 4000
 const reducedMotion = () =>
   window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
+// View Transitions render snapshots that swallow hit-testing until the wave
+// finishes. On phones that dead window makes fast taps feel ignored, so the
+// bloom stays a desktop-only flourish.
+const compactViewport = () =>
+  window.matchMedia && window.matchMedia("(max-width: 1023px), (pointer: coarse)").matches
+
 const normalizeHref = (value) => {
   try {
     return new URL(value, window.location.href).href
@@ -94,6 +100,7 @@ export function createPageBloom() {
   const begin = () => {
     if (
       reducedMotion() ||
+      compactViewport() ||
       typeof document.startViewTransition !== "function" ||
       !supersede()
     ) {

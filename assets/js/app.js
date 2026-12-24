@@ -417,10 +417,67 @@ window.addEventListener("phx:close-more", () => {
   syncMoreExpanded()
 })
 
-window.addEventListener("phx:close-menus", () => {
+const closeMenus = () => {
   document.querySelectorAll("details.dropdown[open]").forEach((details) => {
     details.open = false
   })
+}
+
+window.addEventListener("phx:close-menus", closeMenus)
+
+document.addEventListener("click", (event) => {
+  if (!(event.target instanceof Element)) return
+  document.querySelectorAll("details.dropdown[open]").forEach((details) => {
+    if (!details.contains(event.target)) details.open = false
+  })
+})
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeMenus()
+})
+
+// Keep the fixed mobile tabs out of the way of the on-screen keyboard. A
+// short restore delay lets the blur-triggering tap land before the tabs cover
+// the control again.
+const MOBILE_EDITABLE_SELECTOR = [
+  "input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='button']):not([type='submit']):not([type='reset'])",
+  "select",
+  "textarea",
+  "[contenteditable='true']",
+].join(", ")
+
+let mobileEditingTimer = null
+
+const setMobileEditing = (active) => {
+  window.clearTimeout(mobileEditingTimer)
+  const root = document.documentElement
+
+  if (active) {
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      root.classList.add("mobile-editing")
+    }
+  } else {
+    mobileEditingTimer = window.setTimeout(() => {
+      root.classList.remove("mobile-editing")
+    }, 250)
+  }
+}
+
+document.addEventListener("focusin", (event) => {
+  if (event.target instanceof Element && event.target.matches(MOBILE_EDITABLE_SELECTOR)) {
+    setMobileEditing(true)
+  }
+})
+
+document.addEventListener("focusout", (event) => {
+  if (event.target instanceof Element && event.target.matches(MOBILE_EDITABLE_SELECTOR)) {
+    setMobileEditing(false)
+  }
+})
+
+window.addEventListener("phx:page-loading-start", () => {
+  window.clearTimeout(mobileEditingTimer)
+  document.documentElement.classList.remove("mobile-editing")
 })
 
 // Native <dialog> drawers: JS.show does not call showModal, so bridge the
