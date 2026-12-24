@@ -46,6 +46,7 @@ defmodule MiseWeb.ChatLive do
   alias Mise.Router.Action
   alias Mise.Router.Handlers
   alias Mise.Router.Handlers.Result
+  alias MiseWeb.Markdown
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
@@ -217,9 +218,17 @@ defmodule MiseWeb.ChatLive do
 
             <div
               :if={message.role == :assistant}
-              class="w-fit max-w-[min(85%,42rem)] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm whitespace-pre-line break-words"
+              class={[
+                "w-fit max-w-[min(85%,42rem)] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm break-words",
+                message.kind == :prose && "markdown-body chat-markdown",
+                message.kind != :prose && "whitespace-pre-line"
+              ]}
             >
-              {message.text}
+              <%= if message.kind == :prose do %>
+                {Markdown.to_html(message.text)}
+              <% else %>
+                {message.text}
+              <% end %>
             </div>
 
             <ul :if={message[:recipes] not in [nil, []]} class="space-y-1 pl-1 text-sm">
@@ -551,10 +560,61 @@ defmodule MiseWeb.ChatLive do
         :state,
         Map.merge(socket.assigns.state, Map.put(state_extra, :last_intent, "qa.general"))
       )
-      |> append(%{role: :assistant, text: text})
+      |> append(%{role: :assistant, kind: :prose, text: format_prose(text)})
 
     {:noreply, socket}
   end
+
+  # Models occasionally return inline enumerations ("(1) ... (2) ...") in one
+  # paragraph. Break those into a real Markdown list before rendering so the
+  # chat bubble stays scannable even when the model ignores formatting hints.
+  defp format_prose(text) when is_binary(text) do
+    text
+    |> String.replace(~r/\r\n?/u, "\n")
+    |> String.trim()
+    |> break_inline_numbered_items()
+  end
+
+  defp format_prose(_text), do: ""
+
+  defp break_inline_numbered_items(text) do
+    if inline_numbered_items?(text), do: split_inline_numbered_items(text) || text, else: text
+  end
+
+  defp inline_numbered_items?(text) do
+    not Regex.match?(~r/^\s*(?:\d+[.)]|[-*+])\s+/mu, text) and
+      Regex.match?(~r/\(1\)\s+\S/u, text) and Regex.match?(~r/\(2\)\s+\S/u, text)
+  end
+
+  defp split_inline_numbered_items(text) do
+    parts = Regex.split(~r/\s+(?=\(\d+\)\s+)/u, text, trim: true)
+    {intro_parts, item_parts} = Enum.split_while(parts, &(not numbered_item?(&1)))
+
+    if valid_numbered_items?(item_parts) do
+      intro = Enum.join(intro_parts, "\n\n")
+      list = Enum.map_join(item_parts, "\n", &number_inline_item/1)
+      if intro == "", do: list, else: intro <> "\n\n" <> list
+    end
+  end
+
+  defp valid_numbered_items?(item_parts) do
+    numbers = Enum.map(item_parts, &item_number/1)
+
+    length(item_parts) >= 2 and Enum.all?(numbers) and
+      numbers == Enum.to_list(1..length(numbers))
+  end
+
+  defp numbered_item?(part), do: Regex.match?(~r/^\(\d+\)\s+/u, part)
+
+  defp item_number(part) do
+    case Regex.run(~r/^\((\d+)\)\s+/u, part) do
+      [_, number] -> String.to_integer(number)
+      _other -> nil
+    end
+  end
+
+  defp number_inline_item(part),
+    do: Regex.replace(~r/^\((\d+)\)\s+/u, part, "\\1. ")
 
   defp clarified(socket, reason, show_nutrition) do
     socket = drop_dead_proposal(socket, reason)

@@ -414,7 +414,12 @@ classify ─▶ validate ─▶ Handlers.commit/2 ─▶ context write ─▶ %R
   bounded context. `Mise.Llm` filters and truncates that history again before
   prompt rendering, and hidden-user history drops nutrition lines. Prompt
   versions are bumped when semantics change (today `router.classify` v2,
-  `qa.general` v3, `profile.prefs_draft` v3).
+  `qa.general` v4, `profile.prefs_draft` v3).
+- **Readable prose.** `qa.general` replies are rendered through the safe
+  `MiseWeb.Markdown` renderer inside the assistant bubble, with short
+  paragraphs and lists. A small deterministic formatter also splits inline
+  `(1) ... (2) ...` enumerations into a real Markdown list when a model returns
+  them in one paragraph. Card and clarify text keeps the plain pre-line layout.
 - **Bounded.** Turns are rate limited per user
   (`config :mise, :router, chat_turns_per_minute`, default 30). One turn can make
   at most two model calls, so the rate is also the flow's cost budget.

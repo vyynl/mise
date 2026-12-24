@@ -510,6 +510,30 @@ defmodule MiseWeb.ChatLiveTest do
       assert Repo.aggregate(Mise.Llm.Cache.Entry, :count) == 4
     end
 
+    test "renders prose as readable paragraphs and breaks inline numbered questions into a list",
+         %{conn: conn} do
+      Application.put_env(:mise, :llm_fixture, %{
+        "qa.general" => %{
+          "answer" =>
+            "Happy to help. A few quick questions: (1) What do you cook? (2) Any dislikes? (3) How much time?",
+          "confidence" => 0.9
+        }
+      })
+
+      user = user_fixture()
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "Can you ask me questions about my preferences?")
+
+      assert html =~ "markdown-body chat-markdown"
+      assert html =~ "<p>Happy to help. A few quick questions:</p>"
+
+      assert html =~
+               "<ol><li>What do you cook?</li><li>Any dislikes?</li><li>How much time?</li></ol>"
+
+      refute html =~ "(1) What do you cook?"
+    end
+
     test "a model-classified preference capture with no message still drafts a card", %{
       conn: conn
     } do
