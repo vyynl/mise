@@ -469,7 +469,8 @@ defmodule MiseWeb.ChatLiveTest do
         )
 
       assert html =~ "one at a time"
-      assert html =~ "Question 1 of 4"
+      assert html =~ ~r/<p class="whitespace-pre-line">Happy to help\./
+      assert html =~ ~r/<p class="whitespace-pre-line">Question 1 of 4:/
       assert html =~ "What does a normal week look like"
       refute html =~ "(1) What"
       refute html =~ "Try a full phrase"

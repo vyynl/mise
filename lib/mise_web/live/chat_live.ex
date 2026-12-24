@@ -218,21 +218,27 @@ defmodule MiseWeb.ChatLive do
             class="chat-message-in space-y-2"
           >
             <p :if={message.role == :user} class="flex justify-end">
-              <span class="block w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content whitespace-pre-line break-words">{message.text}</span>
+              <span
+                class="block w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content whitespace-pre-line break-words"
+                phx-no-format
+              >{message.text}</span>
             </p>
 
             <div
               :if={message.role == :assistant and message.kind == :prose}
               class="markdown-body chat-markdown w-fit max-w-[85%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm leading-relaxed break-words"
-            >
-              {Markdown.to_html(message.text)}
-            </div>
+              phx-no-format
+            >{Markdown.to_html(message.text)}</div>
 
             <div
               :if={message.role == :assistant and message.kind != :prose}
-              class="w-fit max-w-[85%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm leading-relaxed whitespace-pre-line break-words"
+              class="w-fit max-w-[85%] space-y-2 rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm leading-relaxed break-words"
             >
-              {message.text}
+              <p
+                :for={paragraph <- text_paragraphs(message.text)}
+                class="whitespace-pre-line"
+                phx-no-format
+              >{paragraph}</p>
             </div>
 
             <ul :if={message[:recipes] not in [nil, []]} class="space-y-1 pl-1 text-sm">
@@ -576,6 +582,19 @@ defmodule MiseWeb.ChatLive do
     |> Enum.map(&%{role: &1.role, text: &1.text})
     |> Enum.take(-16)
   end
+
+  # Assistant/card text uses blank lines as paragraph breaks. Rendering each
+  # paragraph as a block keeps the gap compact instead of preserving an empty
+  # pre-line row (which made bubbles look tall and pushed text downward).
+  defp text_paragraphs(text) when is_binary(text) do
+    text
+    |> String.replace(~r/\r\n?/u, "\n")
+    |> String.split(~r/\n[ \t]*\n+/u, trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp text_paragraphs(_text), do: []
 
   defp context(socket, user, history) do
     ctx = %{
