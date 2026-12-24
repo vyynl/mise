@@ -65,13 +65,12 @@ For a TrueNAS SCALE Custom App / Install via YAML deployment:
 - Set `PUBLIC_URL` to the exact LAN or reverse-proxy origin, and set `SECRET_KEY_BASE` to `openssl rand -hex 64` output.
 - Use a TrueNAS snapshot/replication job for the dataset, plus the app's nightly backups under `/data/backups`.
 - On plain HTTP LAN origins, use email + TOTP sign-in; passkeys require HTTPS (or localhost). Put HTTPS termination and WebSocket forwarding for `/live` in a reverse proxy in front of port `4000`.
-- There is no default account. Create the first administrator from the TrueNAS shell:
+- There is no default account. Put `MISE_ADMIN_EMAIL` and `MISE_ADMIN_NAME` in the stack environment, then create the first administrator from the TrueNAS shell:
   ```bash
   docker ps --filter ancestor=docker.io/vyynl/mise:latest
-  docker exec -e MISE_ADMIN_EMAIL=you@example.com \
-    -e MISE_ADMIN_NAME="Your Name" <container-name> /app/bin/create-admin
+  docker exec <container-name> /app/bin/create-admin
   ```
-  Open the printed single-use `/setup/<token>` link on the device that will hold the passkey, then register a passkey or enrol TOTP on the Security page.
+  Open the printed single-use `/setup/<token>` link on the device that will hold the passkey, then register a passkey or enrol TOTP on the Security page. The admin variables are only read by `create-admin`; they do not bootstrap an account automatically on startup.
 
 ## Addresses, passkeys and HTTPS
 

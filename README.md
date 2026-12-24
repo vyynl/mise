@@ -62,6 +62,9 @@ services:
     environment:
       PUBLIC_URL: http://localhost:4000
       SECRET_KEY_BASE: replace-with-output-of-openssl-rand-hex-64
+      # One-time first-admin bootstrap. Used by /app/bin/create-admin.
+      MISE_ADMIN_EMAIL: ${MISE_ADMIN_EMAIL:-}
+      MISE_ADMIN_NAME: ${MISE_ADMIN_NAME:-}
       # Optional AI features. Get a key at https://platform.deepseek.com/api_keys
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
@@ -88,13 +91,17 @@ docker compose up -d
 
 ### First sign-in (there is no default account)
 
-Mise has no self-registration and no default email or password. Create the
-first administrator once the container is healthy:
+Mise has no self-registration and no default email or password. Set
+`MISE_ADMIN_EMAIL` and `MISE_ADMIN_NAME` in the Compose environment and run
+the bootstrap command once the container is healthy:
 
 ```bash
-docker compose exec -e MISE_ADMIN_EMAIL=you@example.com \
-  -e MISE_ADMIN_NAME="Your Name" mise /app/bin/create-admin
+docker compose exec mise /app/bin/create-admin
 ```
+
+You can instead pass the two values with `docker exec -e MISE_ADMIN_EMAIL=... -e
+MISE_ADMIN_NAME=... <container> /app/bin/create-admin`. The variables are only
+read by `create-admin`; they do not create an account automatically at boot.
 
 The command prints a one-time setup link built from `PUBLIC_URL` (for example
 `https://mise.example.com/setup/<token>`). Open that link on the device that
@@ -104,13 +111,13 @@ expires after 24 hours; rerun the command for a fresh link. After that, sign in
 normally at `/login` with a passkey or email plus an authenticator code. Extra
 household members are added from `/admin/users`.
 
-On TrueNAS or Portainer where the container name is not `mise`, find it and run
-the same command directly:
+On TrueNAS or Portainer where the container name is not `mise`, put
+`MISE_ADMIN_EMAIL` and `MISE_ADMIN_NAME` in the stack environment and run the
+command directly (or use the TrueNAS container console):
 
 ```bash
 docker ps --filter ancestor=docker.io/vyynl/mise:latest
-docker exec -e MISE_ADMIN_EMAIL=you@example.com \
-  -e MISE_ADMIN_NAME="Your Name" <container-name> /app/bin/create-admin
+docker exec <container-name> /app/bin/create-admin
 ```
 
 On a plain HTTP origin, passkeys are unavailable; enrol TOTP from the setup
