@@ -218,24 +218,21 @@ defmodule MiseWeb.ChatLive do
             class="chat-message-in space-y-2"
           >
             <p :if={message.role == :user} class="flex justify-end">
-              <span class="block w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content whitespace-pre-line break-words">
-                {message.text}
-              </span>
+              <span class="block w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content whitespace-pre-line break-words">{message.text}</span>
             </p>
 
             <div
-              :if={message.role == :assistant}
-              class={[
-                "w-fit max-w-[85%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm leading-relaxed break-words",
-                message.kind == :prose && "markdown-body chat-markdown",
-                message.kind != :prose && "whitespace-pre-line"
-              ]}
+              :if={message.role == :assistant and message.kind == :prose}
+              class="markdown-body chat-markdown w-fit max-w-[85%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm leading-relaxed break-words"
             >
-              <%= if message.kind == :prose do %>
-                {Markdown.to_html(message.text)}
-              <% else %>
-                {message.text}
-              <% end %>
+              {Markdown.to_html(message.text)}
+            </div>
+
+            <div
+              :if={message.role == :assistant and message.kind != :prose}
+              class="w-fit max-w-[85%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm leading-relaxed whitespace-pre-line break-words"
+            >
+              {message.text}
             </div>
 
             <ul :if={message[:recipes] not in [nil, []]} class="space-y-1 pl-1 text-sm">

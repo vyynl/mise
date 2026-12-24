@@ -549,7 +549,7 @@ defmodule MiseWeb.ChatLiveTest do
 
       html = send_message(view, "first line\nsecond line")
 
-      assert html =~ "first line\nsecond line"
+      assert html =~ ~r/>first line\nsecond line<\/span>/
       assert html =~ "whitespace-pre-line"
     end
 
