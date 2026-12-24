@@ -45,16 +45,17 @@ workspace sleeps after inactivity and resets its demo database when it restarts.
 
 ## Run it
 
-You need Docker. This minimal `compose.yaml` is all you need to start Mise on
-your machine. Generate a random `SECRET_KEY_BASE` from the shell with
-`openssl rand -hex 64` (or `head -c 64 /dev/urandom | base64`), and change
-`PUBLIC_URL` to the exact origin users open:
+You need Docker. The prebuilt image is published on Docker Hub as
+[`vyynl/mise:latest`](https://hub.docker.com/r/vyynl/mise). This minimal
+`compose.yaml` is all you need to start Mise on your machine. Generate a random
+`SECRET_KEY_BASE` from the shell with `openssl rand -hex 64` (or
+`head -c 64 /dev/urandom | base64`), and change `PUBLIC_URL` to the exact origin
+users open:
 
 ```yaml
 services:
   mise:
-    build: .
-    image: mise:latest
+    image: vyynl/mise:latest
     restart: unless-stopped
     ports:
       - "127.0.0.1:4000:4000"
@@ -82,7 +83,7 @@ Save it over the tracked [`compose.yaml`](compose.yaml) (or edit that file's two
 values directly), then start Mise and create the first administrator:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 docker compose exec -e MISE_ADMIN_EMAIL=you@example.com \
   -e MISE_ADMIN_NAME="Your Name" mise /app/bin/create-admin
 ```

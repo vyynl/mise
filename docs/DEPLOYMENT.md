@@ -12,14 +12,16 @@ Mise runs as one Docker container. Everything durable lives in a single `/data` 
 ## Quick start (Docker)
 
 The minimal path is the tracked [`compose.yaml`](../compose.yaml): edit its
-`PUBLIC_URL` and `SECRET_KEY_BASE` values, then run `docker compose up -d --build`.
-For the full stack with every optional environment setting and Portainer
-defaults, copy `.env.example` to `.env`, fill in the two required values, and
-use [`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml). The plain
-Docker equivalent is below. Run these from the repository checkout.
+`PUBLIC_URL` and `SECRET_KEY_BASE` values, then run `docker compose up -d`. It
+pulls the published `vyynl/mise:latest` image from Docker Hub. For the full
+stack with every optional environment setting and Portainer defaults, copy
+`.env.example` to `.env`, fill in the two required values, and use
+[`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml). The plain Docker
+equivalent is below.
 
 ```bash
-docker build -t mise:latest .
+docker pull vyynl/mise:latest
+# Or build from a checkout: docker build -t vyynl/mise:latest .
 
 docker run -d --name mise \
   -p 127.0.0.1:4000:4000 \
@@ -27,7 +29,7 @@ docker run -d --name mise \
   -e SECRET_KEY_BASE="$(openssl rand -hex 64)" \
   -e DATABASE_PATH=/data/mise.db \
   -v mise_data:/data \
-  mise:latest
+  vyynl/mise:latest
 
 curl -fsS http://127.0.0.1:4000/health
 ```
@@ -45,12 +47,24 @@ There is no self-registration. Add other household members from `/admin/users`.
 
 ## Portainer
 
-1. Build the image on the host, or publish it to a registry and set `MISE_IMAGE` to that tag.
+1. Use the published `vyynl/mise:latest` image, or build/push your own image and set `MISE_IMAGE` to that tag.
 2. In Portainer, create a stack from [`deploy/portainer-stack.yml`](../deploy/portainer-stack.yml). It is the full Compose stack; the minimal [`compose.yaml`](../compose.yaml) is also valid for a quick local run.
 3. Fill in `PUBLIC_URL` and `SECRET_KEY_BASE` (and any optional keys you want). Deploy.
 4. Open the stack's console and run `/app/bin/create-admin` with `MISE_ADMIN_EMAIL` and `MISE_ADMIN_NAME` set to create the first account.
 
 The stack creates one service, a `/data` volume, a restart policy and a health check. It binds to `127.0.0.1` by default. To reach it from another machine, either set `MISE_BIND=0.0.0.0` or leave the port on loopback and put a proxy in front.
+
+## TrueNAS SCALE
+
+For a TrueNAS SCALE Custom App / Install via YAML deployment:
+
+- Pull `vyynl/mise:latest` (no local build required).
+- Create a dataset such as `/mnt/tank/apps/mise` and mount it at `/data`.
+- The image runs as `nobody` (`65534:65534`), so make the dataset writable by that user. The TrueNAS `apps` user (`568:568`) is not the container user.
+- Remove `build:` from the compose and set `pull_policy: never` only if you are using a locally built image instead of Docker Hub.
+- Set `PUBLIC_URL` to the exact LAN or reverse-proxy origin, and set `SECRET_KEY_BASE` to `openssl rand -hex 64` output.
+- Use a TrueNAS snapshot/replication job for the dataset, plus the app's nightly backups under `/data/backups`.
+- On plain HTTP LAN origins, use email + TOTP sign-in; passkeys require HTTPS (or localhost). Put HTTPS termination and WebSocket forwarding for `/live` in a reverse proxy in front of port `4000`.
 
 ## Addresses, passkeys and HTTPS
 
@@ -133,7 +147,7 @@ docker run --rm -v mise_data:/data \
   -e SECRET_KEY_BASE="$(openssl rand -hex 64)" \
   -e DATABASE_PATH=/data/mise.db \
   -e MISE_RESTORE_SOURCE=/data/backups/mise-20261125T030000Z-123.db \
-  mise:latest /app/bin/restore
+  vyynl/mise:latest /app/bin/restore
 docker start mise
 ```
 
@@ -143,8 +157,8 @@ Any 64+ byte random `SECRET_KEY_BASE` works for the restore run; the database it
 
 ```bash
 docker exec mise /app/bin/backup
-docker pull your-registry/mise:latest      # or docker build -t mise:latest .
-docker compose up -d                        # or docker restart mise
+docker compose pull && docker compose up -d
+# or: docker pull vyynl/mise:latest && docker restart mise
 ```
 
 Migrations run automatically when the container starts. Back up first; migrations are forward-only in normal use.

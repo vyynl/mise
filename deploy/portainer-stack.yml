@@ -5,7 +5,7 @@
 # optional override is shown with its default; see docs/DEPLOYMENT.md.
 services:
   mise:
-    image: ${MISE_IMAGE:-mise:latest}
+    image: ${MISE_IMAGE:-vyynl/mise:latest}
     container_name: mise
     restart: unless-stopped
     ports:
