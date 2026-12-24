@@ -212,19 +212,26 @@ defmodule MiseWeb.PlanningLive do
             dinner only.
           </p>
           <div class="table-wrap">
-            <table class="table table-sm">
+            <table class="availability-table table table-sm table-fixed w-full min-w-[34rem]">
               <caption class="sr-only">Meals and cooking time by weekday</caption>
+              <colgroup>
+                <col class="w-[18%]" />
+                <col :for={_ <- Week.slot_types()} class="w-[15%]" />
+                <col class="w-[22%]" />
+              </colgroup>
               <thead>
                 <tr>
                   <th scope="col">Day</th>
-                  <th :for={slot <- Week.slot_types()} scope="col">{Week.slot_label(slot)}</th>
+                  <th :for={slot <- Week.slot_types()} scope="col" class="text-center">
+                    {Week.slot_label(slot)}
+                  </th>
                   <th scope="col">Dinner active cook minutes</th>
                 </tr>
               </thead>
               <tbody>
                 <tr :for={day <- Week.days()}>
                   <th scope="row" class="font-medium">{Week.day_long_label(day)}</th>
-                  <td :for={slot <- Week.slot_types()}>
+                  <td :for={slot <- Week.slot_types()} class="text-center">
                     <input
                       type="checkbox"
                       class="checkbox checkbox-sm"

@@ -47,6 +47,7 @@ defmodule MiseWeb.PlanningLiveTest do
     active = view |> element("button.btn-active[phx-value-section='availability']") |> render()
     assert active =~ "Availability"
     assert html =~ "Which meals do you normally eat"
+    assert html =~ "availability-table"
   end
 
   test "an admin can configure cooking and availability for another member", %{conn: conn} do
