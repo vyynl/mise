@@ -413,8 +413,8 @@ classify ─▶ validate ─▶ Handlers.commit/2 ─▶ context write ─▶ %R
   chars) are passed to `router.classify`, `qa.general` and `profile.prefs_draft`
   as bounded context. `Mise.Llm` filters and truncates that history again before
   prompt rendering, and hidden-user history drops nutrition lines. Prompt
-  versions are bumped when semantics change (today `router.classify` v2,
-  `qa.general` v5, `profile.prefs_draft` v3).
+  versions are bumped when semantics change (today `router.classify` v3,
+  `qa.general` v6, `profile.prefs_draft` v3).
 - **Guided preference interview.** Preference-coaching requests start a
   deterministic one-question-at-a-time scaffold in `ChatLive` (four focused
   questions, with cancel, early draft and long-answer shortcuts). Answers are
@@ -423,6 +423,14 @@ classify ─▶ validate ─▶ Handlers.commit/2 ─▶ context write ─▶ %R
   card; nothing is written until Approve. This avoids walls of questions and
   keeps free-form preference answers from being misclassified as recipe
   discovery.
+- **Broad food and health QA.** Anything food-related that is not an action is
+  answered by `qa.general`: cooking technique, meal ideas, ingredient swaps,
+  storage and food safety, equipment, practical kitchen questions, and basic
+  non-dangerous health/nutrition tips. The prompt draws clear boundaries around
+  medical advice (no diagnosis, medication changes, or dangerous advice; refer
+  personal medical concerns to a professional) and conservative food-safety
+  guidance. The hidden-nutrition constraint still overrides nutrition content
+  for opted-out users, while opted-in users can ask nutrition questions.
 - **Readable prose.** `qa.general` replies are rendered through the safe
   `MiseWeb.Markdown` renderer inside the assistant bubble, with short
   paragraphs and lists. A small deterministic formatter also splits inline

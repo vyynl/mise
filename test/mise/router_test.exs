@@ -162,6 +162,17 @@ defmodule Mise.RouterTest do
                )
     end
 
+    test "leaves general food, cooking and health questions to the model classifier" do
+      for text <- [
+            "give me basic cooking tips",
+            "I need some healthy meal prep tips",
+            "got any tips for storing rice?",
+            "is leftover rice safe to eat?"
+          ] do
+        assert :miss = Router.classify(text)
+      end
+    end
+
     test "uses conversation state for confirmation and pending clarifications" do
       assert {:ok, %{kind: "plan.approve"}} =
                Router.classify("yes", state: %{last_intent: "plan.propose"})

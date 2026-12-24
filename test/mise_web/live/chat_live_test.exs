@@ -508,6 +508,28 @@ defmodule MiseWeb.ChatLiveTest do
       assert Planning.current_statement(Planning.get_profile_by_user(user.id)) == nil
     end
 
+    test "answers general food safety and health tips through qa.general", %{conn: conn} do
+      Application.put_env(:mise, :llm_fixture, %{
+        "router.classify" => %{
+          "intent" => "qa.general",
+          "confidence" => 0.9,
+          "entities" => %{}
+        },
+        "qa.general" => %{
+          "answer" =>
+            "Cool it quickly, refrigerate within two hours, and reheat until piping hot.",
+          "confidence" => 0.9
+        }
+      })
+
+      user = user_fixture(%{show_nutrition: true})
+      {:ok, view, _html} = live(log_in(conn, user), ~p"/chat")
+
+      html = send_message(view, "is leftover rice safe to eat?")
+
+      assert html =~ "Cool it quickly, refrigerate within two hours"
+    end
+
     test "passes prior turns so repeated questions are contextualized", %{conn: conn} do
       Application.put_env(:mise, :llm_fixture, %{
         "router.classify" => %{

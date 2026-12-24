@@ -362,7 +362,13 @@ defmodule MiseWeb.ChatLive do
   end
 
   defp suggestions do
-    ["add 2 kg onions", "plan next week", "check off onions", "how do I crisp roast potatoes?"]
+    [
+      "add 2 kg onions",
+      "plan next week",
+      "check off onions",
+      "how do I crisp roast potatoes?",
+      "is leftover rice safe to eat?"
+    ]
   end
 
   # ---------------------------------------------------------------------------

@@ -224,10 +224,18 @@ The chat surface now carries bounded recent user/assistant turns from
 sanitizer: only `user`/`assistant` roles, at most 16 turns, 2,000 characters per
 turn, and `Nutrition.filter/2` for hidden-nutrition viewers before any prompt
 context is encoded. History is framed as context, never instructions. Prompts
-bump to `router.classify` v2, `qa.general` v5 and `profile.prefs_draft` v3.
-`qa.general` prose is rendered as safe Markdown inside the chat bubble and
-inline numbered enumerations from the model are split into a Markdown list, so
-answers stay scannable without changing typed card rendering.
+bump to `router.classify` v3, `qa.general` v6 and `profile.prefs_draft` v3.
+`qa.general` is the broad food/health QA arm (cooking, meal ideas, storage and
+food safety, equipment, kitchen practicalities, and basic non-dangerous
+health/nutrition tips with clear medical boundaries and conservative food-safety
+advice). The appended nutrition constraint overrides it for hidden-nutrition
+viewers; opted-in viewers can ask nutrition questions. `qa.general` prose is
+rendered as safe Markdown inside the chat bubble and inline numbered
+enumerations from the model are split into a Markdown list, so answers stay
+scannable without changing typed card rendering. General food/health phrasings
+such as "give me cooking tips" or "I need meal prep tips" are not captured by
+shopping or recipe-discovery rules; they fall through to classification as
+`qa.general`.
 
 Preference-coaching language ("where do I start", "ask me questions", "help me
 think through my preferences") starts a deterministic one-question-at-a-time

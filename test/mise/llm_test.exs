@@ -110,6 +110,35 @@ defmodule Mise.LlmTest do
       refute request.system =~ "500 calories"
     end
 
+    test "general QA covers food and health topics while keeping the hidden nutrition constraint" do
+      assert {:ok, visible} =
+               Llm.build_request("qa.general", %{
+                 show_nutrition: true,
+                 input: "Any basic tips for eating more vegetables?"
+               })
+
+      assert visible.system =~ "food, cooking and kitchen assistant"
+      assert visible.system =~ "basic health and nutrition questions"
+      assert visible.system =~ "not a doctor"
+      refute visible.system =~ "Nutrition constraint"
+
+      assert {:ok, hidden} =
+               Llm.build_request("qa.general", %{
+                 show_nutrition: false,
+                 input: "Any basic tips for eating more vegetables?"
+               })
+
+      assert hidden.system =~ "Nutrition constraint"
+
+      assert {:ok, classifier} =
+               Llm.build_request("router.classify", %{
+                 show_nutrition: false,
+                 input: "is leftover rice safe to eat?"
+               })
+
+      assert classifier.system =~ "basic health and nutrition questions"
+    end
+
     test "includes bounded recent conversation history in prompt context" do
       history = [
         %{role: :user, text: "Can you ask me questions about my preferences?"},

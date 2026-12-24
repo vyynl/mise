@@ -34,7 +34,7 @@ claim is enforced and how it is tested.
 | Live updates | A flag change broadcasts on `planning:user:<id>` so idle sockets drop goal content | `Planning` + `PlanningLive` |
 | Planner page | The candidate pool is never rendered; the week summary is rendered on demand with the fresh flag, and a flag broadcast clears it | `PlanLive` + `Planner.Narrative` |
 | Assumed meals | Fallback macros are planner input only. The settings section and dashboard overview render only when `show_nutrition` is true; shared plan, shopping, chat and public views never receive them | `PlanningLive`, `Dashboard`, `Planner.AssumedIntake` |
-| Chat prose | `qa.general` answers are prompt-constrained and output-filtered before safe Markdown rendering; card/clarify text is filtered again with the viewer's flag | `MiseWeb.ChatLive` + `Mise.Llm` |
+| Chat prose | `qa.general` covers broad food and health questions and follows the appended nutrition constraint for hidden viewers; answers are output-filtered before safe Markdown rendering; card/clarify text is filtered again with the viewer's flag | `MiseWeb.ChatLive` + `Mise.Llm` |
 | Chat history | Recent conversation turns are role-allowlisted, capped, truncated, and nutrition-filtered at the LLM boundary before entering a prompt for a hidden viewer | `Mise.Llm` |
 | Chat cards | Only typed results render: dish names, portions, waste counts, shopping rows. No planner pool, candidate tags or macro field | `Mise.Router.Handlers` + `ChatLive` |
 | Chat flag change | A `planning:user:<id>` broadcast clears model prose from the open conversation | `ChatLive` |

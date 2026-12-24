@@ -32,9 +32,11 @@ defmodule Mise.Router.Classifier do
      :move_category},
     {"shopping.remove", ~r/^(?:please\s+)?(?:remove|delete|take\s+off)\s+(?<item>.+)$/iu, :item},
     {"shopping.check",
-     ~r/^(?:please\s+)?(?:check(?:\s+off)?|mark(?:\s+as)?\s+(?:bought|done)|got|we\s+(?:already\s+)?have)\s+(?<item>.+)$/iu,
+     ~r/^(?:please\s+)?(?:check(?:\s+off)?|mark(?:\s+as)?\s+(?:bought|done)|got|we\s+(?:already\s+)?have)\b(?!.*\b(?:tips?|advice|ideas?|ways?|help|how|what|why|when|where|who)\b)\s+(?<item>.+)$/iu,
      :item},
-    {"shopping.add", ~r/^(?:please\s+)?(?:add|we\s+need|i\s+need)\s+(?<item>.+)$/iu, :add_item},
+    {"shopping.add",
+     ~r/^(?:please\s+)?(?:add|we\s+need|i\s+need)\b(?!.*\b(?:tips?|advice|ideas?|suggestions?|recommendations?|ways?|help|how|what|why|when|where|who)\b)\s+(?<item>.+)$/iu,
+     :add_item},
     {"plan.approve",
      ~r/\b(?:approve|accept|finali[sz]e|lock\s+in)\b.*\bplan\b|\bapprove\s+(?:it|this)\b/iu,
      :approve},
@@ -65,7 +67,7 @@ defmodule Mise.Router.Classifier do
     {"recipe.edit", ~r/^(?:please\s+)?(?:edit|change|update)\b.*\brecipe\b/iu, :empty},
     {"recipe.adapt", ~r/^(?:please\s+)?(?:scale|adapt|resize)\b|\bscale\b.*\brecipe\b/iu, :adapt},
     {"recipe.discover",
-     ~r/^(?:please\s+)?(?:find|suggest|recommend|give\s+me)\b|^something\s+(?:for|on)\b/iu,
+     ~r/^(?:please\s+)?(?:find|suggest|recommend|give\s+me)\b(?!\s+(?:\w+\s+){0,4}(?:tips?|advice|ways?|ideas?|help|guide|guidance|information)\b)|^something\s+(?:for|on)\b/iu,
      :query}
   ]
 
