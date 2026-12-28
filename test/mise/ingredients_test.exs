@@ -166,6 +166,25 @@ defmodule Mise.IngredientsTest do
       assert Recipes.recommendations(recipe) == []
       assert ShoppingList.get_item(item.id).ingredient_id == nil
     end
+
+    test "deletes several ingredients at once and reports missing ids" do
+      {:ok, first} =
+        Ingredients.create_ingredient(%{canonical_name: "Bulk First", category: :produce})
+
+      {:ok, second} =
+        Ingredients.create_ingredient(%{canonical_name: "Bulk Second", category: :misc})
+
+      {:ok, kept} =
+        Ingredients.create_ingredient(%{canonical_name: "Bulk Kept", category: :misc})
+
+      {deleted, failed} = Ingredients.delete_ingredients([first.id, second.id, 999_999])
+
+      assert Enum.map(deleted, & &1.id) |> Enum.sort() == Enum.sort([first.id, second.id])
+      assert failed == [999_999]
+      assert Ingredients.get_ingredient(first.id) == nil
+      assert Ingredients.get_ingredient(second.id) == nil
+      assert Ingredients.get_ingredient(kept.id) != nil
+    end
   end
 
   describe "changesets" do

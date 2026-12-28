@@ -297,6 +297,39 @@ defmodule Mise.Ingredients do
   def delete_ingredient(_ingredient), do: {:error, :not_found}
 
   @doc """
+  Deletes several ingredients by id through the same per-row delete action.
+  Returns `{deleted_ingredients, failed_ids}`; a missing or failing row does
+  not stop the rest of the selection.
+  """
+  def delete_ingredients(ids) when is_list(ids) do
+    ids
+    |> Enum.filter(&is_integer/1)
+    |> Enum.uniq()
+    |> Enum.reduce({[], []}, &delete_one_ingredient/2)
+    |> then(fn {deleted, failed} -> {Enum.reverse(deleted), Enum.reverse(failed)} end)
+  end
+
+  def delete_ingredients(_ids), do: {[], []}
+
+  defp delete_one_ingredient(id, {deleted, failed}) do
+    case get_ingredient(id) do
+      nil ->
+        {deleted, [id | failed]}
+
+      %Ingredient{} = ingredient ->
+        collect_deleted(delete_ingredient(ingredient), id, deleted, failed)
+    end
+  end
+
+  defp collect_deleted({:ok, deleted_ingredient}, _id, deleted, failed) do
+    {[deleted_ingredient | deleted], failed}
+  end
+
+  defp collect_deleted({:error, _reason}, id, deleted, failed) do
+    {deleted, [id | failed]}
+  end
+
+  @doc """
   Generic seed used by the recipe importer.
 
   Idempotent: returns the existing record when the name (or an alias) is known.

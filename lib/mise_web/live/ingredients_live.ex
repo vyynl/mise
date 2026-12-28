@@ -41,6 +41,9 @@ defmodule MiseWeb.IngredientsLive do
       |> assign(:show_nutrition, socket.assigns.current_user.show_nutrition)
       |> assign(:ingredients, [])
       |> assign(:pending_count, 0)
+      |> assign(:selected_ids, MapSet.new())
+      |> assign(:review_queue, [])
+      |> assign(:review_queue_index, 0)
 
     if connected?(socket) do
       Mise.Planning.subscribe(socket.assigns.current_user.id)
@@ -106,16 +109,101 @@ defmodule MiseWeb.IngredientsLive do
           [] ->
             {:noreply, put_flash(socket, :info, "No ingredients need review right now.")}
 
-          [first | _] ->
+          pending ->
+            ids = Enum.map(pending, & &1.id)
+
             {:noreply,
              socket
              |> assign(:filter_source, "pending")
-             |> assign(:editing, first)
-             |> assign(:form_unit, first.default_unit || "")
-             |> assign(:editor_open, true)
-             |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
-             |> assign(:form_errors, [])
-             |> load()}
+             |> load()
+             |> start_review_queue(ids)}
+        end
+
+      {:error, _reason} ->
+        unauthenticated(socket)
+    end
+  end
+
+  def handle_event("toggle_select", %{"id" => id}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} ->
+        id = parse_id(id)
+        selected = socket.assigns.selected_ids
+
+        selected =
+          if MapSet.member?(selected, id) do
+            MapSet.delete(selected, id)
+          else
+            MapSet.put(selected, id)
+          end
+
+        {:noreply, assign(socket, :selected_ids, selected)}
+
+      {:error, _reason} ->
+        unauthenticated(socket)
+    end
+  end
+
+  def handle_event("toggle_select_all", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} ->
+        visible_ids = MapSet.new(Enum.map(socket.assigns.ingredients, & &1.id))
+        selected = socket.assigns.selected_ids
+
+        selected =
+          if MapSet.size(visible_ids) > 0 and MapSet.subset?(visible_ids, selected) do
+            MapSet.difference(selected, visible_ids)
+          else
+            MapSet.union(selected, visible_ids)
+          end
+
+        {:noreply, assign(socket, :selected_ids, selected)}
+
+      {:error, _reason} ->
+        unauthenticated(socket)
+    end
+  end
+
+  def handle_event("clear_selection", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} -> {:noreply, assign(socket, :selected_ids, MapSet.new())}
+      {:error, _reason} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("review_selected", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} ->
+        ids =
+          socket.assigns.ingredients
+          |> Enum.filter(&MapSet.member?(socket.assigns.selected_ids, &1.id))
+          |> Enum.map(& &1.id)
+
+        if ids == [] do
+          {:noreply, put_flash(socket, :error, "Select at least one ingredient to review.")}
+        else
+          {:noreply, socket |> load() |> start_review_queue(ids)}
+        end
+
+      {:error, _reason} ->
+        unauthenticated(socket)
+    end
+  end
+
+  def handle_event("delete_selected", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} -> delete_selected_ingredients(socket)
+      {:error, _reason} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("skip_queue", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, _user} ->
+        if socket.assigns.review_queue == [] do
+          {:noreply, socket}
+        else
+          {:noreply, socket |> load() |> continue_or_finish_queue("Review queue complete.")}
         end
 
       {:error, _reason} ->
@@ -139,7 +227,9 @@ defmodule MiseWeb.IngredientsLive do
      |> assign(:form_category, "produce")
      |> assign(:form_unit, "")
      |> assign(:show_spice_nutrition, false)
-     |> assign(:form_errors, [])}
+     |> assign(:form_errors, [])
+     |> assign(:review_queue, [])
+     |> assign(:review_queue_index, 0)}
   end
 
   def handle_event("category_changed", %{"ingredient" => %{"category" => category}}, socket) do
@@ -162,12 +252,9 @@ defmodule MiseWeb.IngredientsLive do
       {{:ok, _user}, %Ingredient{} = ingredient} ->
         {:noreply,
          socket
-         |> assign(:editing, ingredient)
-         |> assign(:editor_open, true)
-         |> assign(:editor_nonce, socket.assigns.editor_nonce + 1)
-         |> assign(:form_category, Atom.to_string(ingredient.category))
-         |> assign(:form_unit, ingredient.default_unit || "")
-         |> assign(:show_spice_nutrition, false)}
+         |> assign(:review_queue, [])
+         |> assign(:review_queue_index, 0)
+         |> open_ingredient_editor(ingredient, true)}
 
       {{:ok, _user}, nil} ->
         {:noreply, put_flash(socket, :error, "Ingredient not found.")}
@@ -264,6 +351,8 @@ defmodule MiseWeb.IngredientsLive do
      socket
      |> assign(:editing, nil)
      |> assign(:editor_open, false)
+     |> assign(:review_queue, [])
+     |> assign(:review_queue_index, 0)
      |> push_event("slot-saved", %{})}
   end
 
@@ -303,14 +392,18 @@ defmodule MiseWeb.IngredientsLive do
   defp persist_ingredient(socket, ingredient, params) do
     case Ingredients.confirm_ingredient(ingredient, attrs(params, socket.assigns.show_nutrition)) do
       {:ok, updated} ->
+        had_queue = socket.assigns.review_queue != []
+
+        finish_flash =
+          if had_queue,
+            do: "Updated #{updated.canonical_name}. Review queue complete.",
+            else: "Updated #{updated.canonical_name}."
+
         {:noreply,
          socket
-         |> assign(:editing, nil)
-         |> assign(:editor_open, false)
          |> assign(:form_errors, [])
          |> load()
-         |> push_event("slot-saved", %{})
-         |> put_flash(:info, "Updated #{updated.canonical_name}.")}
+         |> continue_or_finish_queue(finish_flash)}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply,
@@ -319,6 +412,68 @@ defmodule MiseWeb.IngredientsLive do
          |> assign(:form_errors, error_messages(changeset))}
     end
   end
+
+  defp start_review_queue(socket, ids) do
+    case next_queue_entry(ids, 0) do
+      {ingredient, index} ->
+        socket
+        |> assign(:review_queue, ids)
+        |> assign(:review_queue_index, index)
+        |> open_ingredient_editor(ingredient, true)
+
+      nil ->
+        socket
+        |> assign(:review_queue, [])
+        |> assign(:review_queue_index, 0)
+        |> put_flash(:error, "Those ingredients no longer exist.")
+    end
+  end
+
+  defp open_ingredient_editor(socket, ingredient, reopen?) do
+    socket =
+      socket
+      |> assign(:editing, ingredient)
+      |> assign(:editor_open, true)
+      |> assign(:form_category, Atom.to_string(ingredient.category))
+      |> assign(:form_unit, ingredient.default_unit || "")
+      |> assign(:show_spice_nutrition, false)
+      |> assign(:form_errors, [])
+
+    if reopen? do
+      assign(socket, :editor_nonce, socket.assigns.editor_nonce + 1)
+    else
+      socket
+    end
+  end
+
+  defp continue_or_finish_queue(socket, finish_flash) do
+    next_index = socket.assigns.review_queue_index + 1
+
+    case next_queue_entry(socket.assigns.review_queue, next_index) do
+      {ingredient, index} ->
+        socket
+        |> assign(:review_queue_index, index)
+        |> open_ingredient_editor(ingredient, false)
+
+      nil ->
+        socket
+        |> assign(:editing, nil)
+        |> assign(:editor_open, false)
+        |> assign(:review_queue, [])
+        |> assign(:review_queue_index, 0)
+        |> push_event("slot-saved", %{})
+        |> put_flash(:info, finish_flash)
+    end
+  end
+
+  defp next_queue_entry(queue, index) when index < length(queue) do
+    case Ingredients.get_ingredient(Enum.at(queue, index)) do
+      %Ingredient{} = ingredient -> {ingredient, index}
+      nil -> next_queue_entry(queue, index + 1)
+    end
+  end
+
+  defp next_queue_entry(_queue, _index), do: nil
 
   defp merge_ingredient(socket, params) do
     source = Ingredients.get_ingredient(parse_id(params["source_id"]))
@@ -370,6 +525,39 @@ defmodule MiseWeb.IngredientsLive do
              |> put_flash(:error, "Could not delete that ingredient.")}
         end
     end
+  end
+
+  defp delete_selected_ingredients(socket) do
+    ids = MapSet.to_list(socket.assigns.selected_ids)
+    {deleted, failed} = Ingredients.delete_ingredients(ids)
+
+    socket =
+      socket
+      |> assign(:selected_ids, MapSet.new())
+      |> load()
+
+    socket =
+      cond do
+        deleted != [] and failed == [] ->
+          count = length(deleted)
+          noun = if count == 1, do: "ingredient", else: "ingredients"
+          put_flash(socket, :info, "Deleted #{count} #{noun}.")
+
+        deleted != [] ->
+          put_flash(
+            socket,
+            :error,
+            "Deleted #{length(deleted)}; could not delete #{length(failed)} ingredients."
+          )
+
+        failed != [] ->
+          put_flash(socket, :error, "Could not delete the selected ingredients.")
+
+        true ->
+          put_flash(socket, :info, "Nothing was selected.")
+      end
+
+    {:noreply, socket}
   end
 
   @impl true
@@ -437,6 +625,32 @@ defmodule MiseWeb.IngredientsLive do
       </.section_card>
 
       <.section_card class="mt-4">
+        <div
+          :if={MapSet.size(@selected_ids) > 0}
+          id="pantry-selection-bar"
+          class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-field border border-primary/30 bg-primary/5 p-2"
+        >
+          <p class="text-sm font-medium" aria-live="polite">
+            {MapSet.size(@selected_ids)} selected
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" class="btn btn-outline btn-sm" phx-click="review_selected">
+              <.icon name="hero-clipboard-document-check" class="size-4" /> Review selected
+            </button>
+            <button
+              type="button"
+              class="btn btn-error btn-outline btn-sm"
+              phx-click="delete_selected"
+              data-confirm={delete_selected_confirm(MapSet.size(@selected_ids))}
+            >
+              <.icon name="hero-trash" class="size-4" /> Delete selected
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" phx-click="clear_selection">
+              Clear
+            </button>
+          </div>
+        </div>
+
         <div class="table-wrap">
           <div
             :if={@category != "" || @filter_unit || @filter_perishable || @filter_source}
@@ -461,10 +675,21 @@ defmodule MiseWeb.IngredientsLive do
             <caption class="sr-only">Ingredient catalog</caption>
             <thead>
               <tr>
+                <th scope="col" class="pantry-select-cell align-middle text-center">
+                  <input
+                    type="checkbox"
+                    class="checkbox checkbox-sm"
+                    checked={all_shown_selected?(@ingredients, @selected_ids)}
+                    disabled={@ingredients == []}
+                    phx-click="toggle_select_all"
+                    aria-label="Select all shown ingredients"
+                    title="Select all shown ingredients"
+                  />
+                </th>
                 <th scope="col" class="align-top text-center">
                   <span class="block">Ingredient</span>
                 </th>
-                <th scope="col" class="min-w-36 align-top text-center">
+                <th scope="col" class="min-w-32 align-top text-center">
                   <span class="block">Category</span>
                   <select
                     name="filter[category]"
@@ -482,7 +707,7 @@ defmodule MiseWeb.IngredientsLive do
                     </option>
                   </select>
                 </th>
-                <th scope="col" class="min-w-40 align-top text-center">
+                <th scope="col" class="min-w-32 align-top text-center">
                   <span class="block">Purchase unit</span>
                   <select
                     name="filter[unit]"
@@ -523,7 +748,7 @@ defmodule MiseWeb.IngredientsLive do
                     <option value="no" selected={@filter_perishable == "no"}>Shelf-stable</option>
                   </select>
                 </th>
-                <th scope="col" class="min-w-36 align-top text-center">
+                <th scope="col" class="min-w-32 align-top text-center">
                   <span class="block">Source</span>
                   <select
                     name="filter[source]"
@@ -550,6 +775,16 @@ defmodule MiseWeb.IngredientsLive do
             </thead>
             <tbody>
               <tr :for={ingredient <- @ingredients}>
+                <td class="pantry-select-cell align-middle text-center">
+                  <input
+                    type="checkbox"
+                    class="checkbox checkbox-sm"
+                    checked={MapSet.member?(@selected_ids, ingredient.id)}
+                    phx-click="toggle_select"
+                    phx-value-id={ingredient.id}
+                    aria-label={"Select #{ingredient.canonical_name}"}
+                  />
+                </td>
                 <td
                   class="pantry-cell-link align-middle text-center"
                   phx-click={
@@ -698,6 +933,15 @@ defmodule MiseWeb.IngredientsLive do
         >
         </div>
 
+        <div
+          :if={@review_queue != []}
+          id="ingredient-review-queue-progress"
+          class="mb-3 flex items-center justify-between gap-2 rounded-field border border-base-300 bg-base-200/50 px-3 py-2 text-xs"
+        >
+          <span class="font-medium">Review queue</span>
+          <span>{@review_queue_index + 1} of {length(@review_queue)}</span>
+        </div>
+
         <p
           :for={message <- @form_errors}
           class="mb-3 rounded-field bg-error/10 p-2 text-sm text-error"
@@ -732,17 +976,25 @@ defmodule MiseWeb.IngredientsLive do
           />
         </form>
         <:footer>
-          <div class="flex justify-end gap-2">
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <button
+              :if={@review_queue != []}
+              type="button"
+              phx-click="skip_queue"
+              class="btn btn-ghost btn-sm"
+            >
+              Skip
+            </button>
             <button
               :if={@editing}
               type="button"
               phx-click="cancel_edit"
               class="btn btn-ghost btn-sm"
             >
-              Cancel
+              {if @review_queue != [], do: "Close queue", else: "Cancel"}
             </button>
             <button type="submit" form="ingredient-form" class="btn btn-primary btn-sm">
-              {if @editing, do: "Save changes", else: "Add ingredient"}
+              {editor_submit_label(@editing, @review_queue, @review_queue_index)}
             </button>
           </div>
         </:footer>
@@ -1033,10 +1285,33 @@ defmodule MiseWeb.IngredientsLive do
       |> Enum.uniq()
       |> Enum.sort()
 
+    visible_ids = MapSet.new(Enum.map(ingredients, & &1.id))
+
     socket
     |> assign(:ingredients, ingredients)
+    |> assign(:selected_ids, MapSet.intersection(socket.assigns.selected_ids, visible_ids))
     |> assign(:unit_options, unit_options)
     |> assign(:pending_count, length(Ingredients.list_pending_review()))
+  end
+
+  defp all_shown_selected?([], _selected_ids), do: false
+
+  defp all_shown_selected?(ingredients, selected_ids) do
+    Enum.all?(ingredients, &MapSet.member?(selected_ids, &1.id))
+  end
+
+  defp editor_submit_label(nil, _queue, _index), do: "Add ingredient"
+
+  defp editor_submit_label(_editing, queue, index) do
+    if queue != [] and index < length(queue) - 1, do: "Save & next", else: "Save changes"
+  end
+
+  defp delete_selected_confirm(1) do
+    "Delete the selected ingredient? Recipe lines keep their raw text but lose the catalog link."
+  end
+
+  defp delete_selected_confirm(count) do
+    "Delete #{count} selected ingredients? Recipe lines keep their raw text but lose the catalog link."
   end
 
   defp filter_rows(ingredients, unit, perishable, source) do

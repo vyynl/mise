@@ -1074,6 +1074,11 @@
     text-align: center;
   }
 
+  .pantry-table .pantry-select-cell {
+    width: 2.25rem;
+    padding-inline: 0.25rem;
+  }
+
   .pantry-table select {
     text-align: center;
     text-align-last: center;

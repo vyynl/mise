@@ -131,7 +131,9 @@ before confirmation. Edits to an OFF match are marked
 `:manual_over_off`; USDA edits become `:manual`. Recipe imports create
 `:generic_pending_review` stubs through `Ingredients.InternalApi`, so planning
 is never blocked on an unknown ingredient, and the stub is visibly flagged for
-review.
+review. The Pantry catalog has row checkboxes and a select-all control for bulk
+deletion and a step-through review queue (`Skip`, `Save & next`) across the
+selected ingredients.
 
 **Spice invariant.** `Ingredient.planner_macros/1` returns zeros for
 `category: :spices` regardless of stored values, and `:unknown` (not zero) when

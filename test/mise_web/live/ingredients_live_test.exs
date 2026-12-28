@@ -518,6 +518,113 @@ defmodule MiseWeb.IngredientsLiveTest do
     assert Ingredients.get_ingredient(ingredient.id) == nil
   end
 
+  test "multiselects ingredients and deletes them together", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, first} =
+      Ingredients.create_ingredient(%{canonical_name: "Bulk Delete One", category: :misc})
+
+    {:ok, second} =
+      Ingredients.create_ingredient(%{canonical_name: "Bulk Delete Two", category: :misc})
+
+    {:ok, kept} =
+      Ingredients.create_ingredient(%{canonical_name: "Keep Me", category: :misc})
+
+    {:ok, view, html} = live(conn, ~p"/ingredients")
+    assert html =~ ~s(aria-label="Select Bulk Delete One")
+    assert html =~ ~s(aria-label="Select all shown ingredients")
+    refute has_element?(view, "#pantry-selection-bar")
+
+    view |> render_click("toggle_select", %{"id" => first.id})
+    html = view |> render_click("toggle_select", %{"id" => second.id})
+    assert html =~ "2 selected"
+    assert has_element?(view, "#pantry-selection-bar")
+
+    html = view |> render_click("delete_selected", %{})
+    assert html =~ "Deleted 2 ingredients."
+    refute html =~ "Bulk Delete One"
+    refute html =~ "Bulk Delete Two"
+    assert html =~ "Keep Me"
+    refute has_element?(view, "#pantry-selection-bar")
+    assert Ingredients.get_ingredient(first.id) == nil
+    assert Ingredients.get_ingredient(second.id) == nil
+    assert Ingredients.get_ingredient(kept.id) != nil
+  end
+
+  test "select all toggles the shown rows only", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, _produce} =
+      Ingredients.create_ingredient(%{canonical_name: "Select Onion", category: :produce})
+
+    {:ok, _dry} =
+      Ingredients.create_ingredient(%{canonical_name: "Select Rice", category: :dry_goods})
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    view
+    |> element("select[name='filter[category]']")
+    |> render_change(%{"filter" => %{"category" => "dry_goods"}})
+
+    html = view |> render_click("toggle_select_all", %{})
+    assert html =~ "1 selected"
+
+    view |> render_click("toggle_select_all", %{})
+    refute has_element?(view, "#pantry-selection-bar")
+  end
+
+  test "queues selected ingredients through the review editor", %{conn: conn} do
+    conn = log_in(conn, user_fixture())
+
+    {:ok, first} =
+      Ingredients.create_ingredient(%{
+        canonical_name: "Queue One",
+        category: :produce,
+        default_unit: "each"
+      })
+
+    {:ok, second} =
+      Ingredients.create_ingredient(%{
+        canonical_name: "Queue Two",
+        category: :misc,
+        default_unit: "each"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/ingredients")
+
+    view |> render_click("toggle_select", %{"id" => first.id})
+    view |> render_click("toggle_select", %{"id" => second.id})
+    html = view |> render_click("review_selected", %{})
+
+    assert html =~ "Review queue"
+    assert html =~ "1 of 2"
+    assert html =~ "Save &amp; next"
+    assert html =~ "Queue One"
+    assert has_element?(view, ~s(input[name="ingredient[canonical_name]"][value="Queue One"]))
+
+    html =
+      view
+      |> form(
+        "form[phx-submit=update]",
+        %{
+          "ingredient[canonical_name]" => "Queue One Updated",
+          "ingredient[category]" => "produce",
+          "ingredient[default_unit]" => "head"
+        }
+      )
+      |> render_submit()
+
+    assert html =~ "2 of 2"
+    assert html =~ "Save changes"
+    assert has_element?(view, ~s(input[name="ingredient[canonical_name]"][value="Queue Two"]))
+    assert Ingredients.get_ingredient!(first.id).canonical_name == "Queue One Updated"
+
+    html = view |> render_click("skip_queue", %{})
+    assert html =~ "Review queue complete."
+    refute has_element?(view, "#ingredient-review-queue-progress")
+    assert Ingredients.get_ingredient!(second.id).canonical_name == "Queue Two"
+  end
+
   test "offers camera scanning with manual entry as the fallback", %{conn: conn} do
     conn = log_in(conn, user_fixture())
     {:ok, view, html} = live(conn, ~p"/ingredients/scan")
