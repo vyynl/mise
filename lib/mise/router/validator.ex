@@ -75,6 +75,11 @@ defmodule Mise.Router.Validator do
       required: [:query],
       extras: [:validate_meal_type, :validate_discovery_source]
     },
+    "recipe.create" => %{
+      types: %{description: :string},
+      required: [:description],
+      extras: [:validate_description]
+    },
     "recipe.adapt" => %{
       types: %{recipe_id: :integer, query: :string, servings: :integer},
       required: [:servings],
@@ -269,6 +274,10 @@ defmodule Mise.Router.Validator do
     else
       Ecto.Changeset.add_error(changeset, :target_query, "or target_id is required")
     end
+  end
+
+  defp apply_extra(changeset, :validate_description) do
+    Ecto.Changeset.validate_length(changeset, :description, min: 3, max: 2_000)
   end
 
   defp apply_extra(changeset, :validate_servings) do

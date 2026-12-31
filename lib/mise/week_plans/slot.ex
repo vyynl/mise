@@ -43,6 +43,10 @@ defmodule Mise.WeekPlans.Slot do
     field :override_notes, :string
     field :locked, :boolean, default: false
 
+    has_many :dishes, Mise.WeekPlans.SlotDish,
+      foreign_key: :slot_id,
+      preload_order: [asc: :display_order, asc: :id]
+
     belongs_to :week_plan, Mise.WeekPlans.WeekPlan
     belongs_to :eater, Mise.Accounts.User, foreign_key: :user_id
     belongs_to :cook, Mise.Accounts.User, foreign_key: :cook_user_id

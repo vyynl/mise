@@ -197,14 +197,15 @@ defmodule MiseWeb.IngredientsLive do
     end
   end
 
-  def handle_event("skip_queue", _params, socket) do
+  def handle_event("review_queue_closed", _params, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, _user} ->
-        if socket.assigns.review_queue == [] do
-          {:noreply, socket}
-        else
-          {:noreply, socket |> load() |> continue_or_finish_queue("Review queue complete.")}
-        end
+        {:noreply,
+         socket
+         |> assign(:editing, nil)
+         |> assign(:editor_open, false)
+         |> assign(:review_queue, [])
+         |> assign(:review_queue_index, 0)}
 
       {:error, _reason} ->
         unauthenticated(socket)
@@ -925,6 +926,7 @@ defmodule MiseWeb.IngredientsLive do
       <.drawer
         id="ingredient-editor"
         title={editor_title(@editing, @show_nutrition, @form_category, @show_spice_nutrition)}
+        close_event="review_queue_closed"
       >
         <div
           :if={@editor_open}
@@ -977,14 +979,6 @@ defmodule MiseWeb.IngredientsLive do
         </form>
         <:footer>
           <div class="flex flex-wrap items-center justify-end gap-2">
-            <button
-              :if={@review_queue != []}
-              type="button"
-              phx-click="skip_queue"
-              class="btn btn-ghost btn-sm"
-            >
-              Skip
-            </button>
             <button
               :if={@editing}
               type="button"
@@ -1301,10 +1295,7 @@ defmodule MiseWeb.IngredientsLive do
   end
 
   defp editor_submit_label(nil, _queue, _index), do: "Add ingredient"
-
-  defp editor_submit_label(_editing, queue, index) do
-    if queue != [] and index < length(queue) - 1, do: "Save & next", else: "Save changes"
-  end
+  defp editor_submit_label(_editing, _queue, _index), do: "Save changes"
 
   defp delete_selected_confirm(1) do
     "Delete the selected ingredient? Recipe lines keep their raw text but lose the catalog link."

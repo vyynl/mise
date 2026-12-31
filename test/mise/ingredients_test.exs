@@ -302,7 +302,7 @@ defmodule Mise.IngredientsTest do
       assert Ingredient.planner_macros(stub) == :unknown
     end
 
-    test "known macros are returned as decimals" do
+    test "partial macros keep missing nutrients unknown, not zero" do
       {:ok, ingredient} =
         Ingredients.create_ingredient(%{
           canonical_name: "Chicken Breast",
@@ -311,10 +311,29 @@ defmodule Mise.IngredientsTest do
           protein_g: 31
         })
 
+      assert {:partial, macros} = Ingredient.planner_macros(ingredient)
+      assert Decimal.equal?(macros.kcal, Decimal.new("165"))
+      assert Decimal.equal?(macros.protein_g, Decimal.new("31"))
+      assert macros.fat_g == :unknown
+      assert macros.carbs_g == :unknown
+    end
+
+    test "complete macros are returned as decimals" do
+      {:ok, ingredient} =
+        Ingredients.create_ingredient(%{
+          canonical_name: "Complete Chicken",
+          category: :meat,
+          kcal: 165,
+          protein_g: 31,
+          carbs_g: 0,
+          fat_g: 4,
+          fiber_g: 0
+        })
+
       assert {:ok, macros} = Ingredient.planner_macros(ingredient)
       assert Decimal.equal?(macros.kcal, Decimal.new("165"))
       assert Decimal.equal?(macros.protein_g, Decimal.new("31"))
-      assert Decimal.equal?(macros.fat_g, Decimal.new(0))
+      assert Decimal.equal?(macros.fat_g, Decimal.new(4))
     end
   end
 

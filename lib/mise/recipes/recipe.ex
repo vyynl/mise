@@ -25,7 +25,7 @@ defmodule Mise.Recipes.Recipe do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias Mise.Recipes.{Instructions, StringList}
+  alias Mise.Recipes.{Instructions, StringList, Text}
 
   @roles [:entree, :side, :snack, :breakfast, :dessert, :sauce, :bread, :drink, :component]
   @meal_tags [:breakfast, :lunch, :dinner, :snacks]
@@ -40,7 +40,11 @@ defmodule Mise.Recipes.Recipe do
     field :meal_snacks, :boolean, default: false
     field :source_url, :string
     field :cuisine, :string
+    field :main_protein, :string
+    field :skill_level, :integer
     field :chef_or_origin, :string
+    field :manual_tags, StringList, default: []
+    field :meal_tag_default_version, :integer, default: 1
     field :servings, :integer, default: 2
     field :prep_minutes, :integer
     field :cook_minutes, :integer
@@ -69,7 +73,9 @@ defmodule Mise.Recipes.Recipe do
   end
 
   def changeset(recipe, attrs) do
-    attrs = default_meal_tags_on_insert(recipe, normalize_text_fields(attrs))
+    attrs = normalize_text_fields(attrs)
+    attrs = default_meal_tags_on_insert(recipe, attrs)
+    attrs = default_meal_tag_version_on_insert(recipe, attrs)
 
     recipe
     |> cast(attrs, [
@@ -82,6 +88,10 @@ defmodule Mise.Recipes.Recipe do
       :meal_snacks,
       :source_url,
       :cuisine,
+      :main_protein,
+      :skill_level,
+      :manual_tags,
+      :meal_tag_default_version,
       :chef_or_origin,
       :servings,
       :prep_minutes,
@@ -109,6 +119,7 @@ defmodule Mise.Recipes.Recipe do
     |> validate_number(:cook_minutes, greater_than_or_equal_to: 0)
     |> validate_number(:active_minutes, greater_than_or_equal_to: 0)
     |> validate_number(:passive_minutes, greater_than_or_equal_to: 0)
+    |> validate_number(:skill_level, greater_than_or_equal_to: 1, less_than_or_equal_to: 5)
     |> validate_length(:passive_note, max: 200)
     |> validate_number(:yield_multiplier_cooked, greater_than: 0)
     |> validate_number(:cooked_weight_per_serving_g, greater_than: 0)
@@ -118,6 +129,9 @@ defmodule Mise.Recipes.Recipe do
 
   defp normalize_text_fields(attrs) do
     attrs
+    |> decode_text_field(:title)
+    |> decode_text_field(:cuisine)
+    |> decode_text_field(:chef_or_origin)
     |> normalize_text_field(:instructions)
     |> normalize_text_field(:notes)
   end
@@ -126,6 +140,17 @@ defmodule Mise.Recipes.Recipe do
     case Map.get(attrs, key) do
       value when is_binary(value) -> Map.put(attrs, key, Instructions.normalize_text(value))
       _other -> attrs
+    end
+  end
+
+  defp decode_text_field(attrs, key) do
+    attrs_atom = Map.put(attrs, key, Map.get(attrs, key) || Map.get(attrs, Atom.to_string(key)))
+    value = Map.get(attrs_atom, key)
+
+    if is_binary(value) do
+      Map.put(attrs_atom, key, Text.decode_entities(value))
+    else
+      attrs
     end
   end
 
@@ -139,8 +164,7 @@ defmodule Mise.Recipes.Recipe do
   def default_meal_tags(:breakfast), do: %{meal_breakfast: true}
   def default_meal_tags(:snack), do: %{meal_lunch: true, meal_snacks: true}
 
-  def default_meal_tags(role) when role in [:entree, :side, :sauce],
-    do: %{meal_lunch: true, meal_dinner: true}
+  def default_meal_tags(role) when role in [:entree, :side, :sauce], do: %{meal_dinner: true}
 
   def default_meal_tags(role) when role in [:bread, :drink],
     do: %{meal_breakfast: true, meal_lunch: true, meal_dinner: true}
@@ -205,6 +229,16 @@ defmodule Mise.Recipes.Recipe do
     end
   end
 
+  defp default_meal_tag_version_on_insert(recipe, attrs) do
+    if is_nil(recipe.id) and
+         not (Map.has_key?(attrs, :meal_tag_default_version) or
+                Map.has_key?(attrs, "meal_tag_default_version")) do
+      Map.put(attrs, :meal_tag_default_version, 2)
+    else
+      attrs
+    end
+  end
+
   defp meal_tag_attrs?(attrs) do
     Enum.any?(Map.keys(Map.new(attrs)), &(tag_field_for_key(&1) != nil))
   end
@@ -228,6 +262,34 @@ defmodule Mise.Recipes.Recipe do
       role when is_binary(role) -> Enum.find(@roles, :entree, &(Atom.to_string(&1) == role))
       _other -> :entree
     end
+  end
+
+  @tag_fields [
+    :cuisine,
+    :main_protein,
+    :skill_level,
+    :role,
+    :meal_breakfast,
+    :meal_lunch,
+    :meal_dinner,
+    :meal_snacks,
+    :prep_minutes,
+    :cook_minutes,
+    :active_minutes
+  ]
+  def tag_fields, do: @tag_fields
+
+  @doc "Tag fields locked by an explicit human edit."
+  def manual_tag?(%__MODULE__{manual_tags: tags}, field) do
+    to_string(field) in (tags || [])
+  end
+
+  def manual_tag?(_recipe, _field), do: false
+
+  @doc "Meal tags that still carry the old role-default version and need review."
+  def meal_tags_need_review?(%__MODULE__{} = recipe) do
+    (recipe.meal_tag_default_version || 1) < 2 and recipe.meal_lunch == true and
+      recipe.role in [:entree, :side, :sauce]
   end
 
   @doc """

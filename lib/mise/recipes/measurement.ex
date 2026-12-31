@@ -92,6 +92,7 @@ defmodule Mise.Recipes.Measurement do
     "liters" => "l",
     "litre" => "l",
     "litres" => "l",
+    "c" => "cup",
     "cup" => "cup",
     "cups" => "cup",
     "tbsp" => "tbsp",
@@ -261,7 +262,7 @@ defmodule Mise.Recipes.Measurement do
       # Numeric range: "1-2", "1 to 2", or an en-dash range.
       match =
           Regex.run(
-            ~r/^(\d+(?:[.,]\d+)?)\s*(?:-|\x{2013}|to)\s*(\d+(?:[.,]\d+)?)(?![0-9])\s*(.*)$/u,
+            ~r/^(\d+(?:[.,]\d+)?|[.,]\d+)\s*(?:-|\x{2013}|to)\s*(\d+(?:[.,]\d+)?|[.,]\d+)(?![0-9])\s*(.*)$/u,
             text
           ) ->
         [_, low, high, rest] = match
@@ -275,7 +276,7 @@ defmodule Mise.Recipes.Measurement do
         [_, _article, rest] = match
         {Decimal.new(1), rest, %{}}
 
-      match = Regex.run(~r/^(\d+(?:[.,]\d+)?)(.*)$/u, text) ->
+      match = Regex.run(~r/^(\d+(?:[.,]\d+)?|[.,]\d+)(.*)$/u, text) ->
         [_, value, rest] = match
         {decimal(value), rest, %{}}
 

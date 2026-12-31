@@ -31,6 +31,8 @@ defmodule Mise.Recipes.Importer do
     HtmlExtractor,
     IngredientParser,
     Instructions,
+    Tagging,
+    Text,
     UrlGuard
   }
 
@@ -61,7 +63,13 @@ defmodule Mise.Recipes.Importer do
   def parse_many(html, url \\ nil) when is_binary(html) do
     case Floki.parse_document(html) do
       {:ok, document} ->
-        {:ok, build_proposals(document, url)}
+        proposals =
+          document
+          |> build_proposals(url)
+          |> Enum.map(&Text.decode_value/1)
+          |> Enum.map(&tag_proposal/1)
+
+        {:ok, proposals}
 
       {:error, _reason} ->
         {:error, :invalid_html}
@@ -118,6 +126,8 @@ defmodule Mise.Recipes.Importer do
       },
       warnings: []
     }
+    |> Text.decode_value()
+    |> tag_proposal()
     |> annotate()
   end
 
@@ -137,6 +147,29 @@ defmodule Mise.Recipes.Importer do
 
   defp non_negative_count(value) when is_integer(value) and value >= 0, do: value
   defp non_negative_count(_value), do: nil
+
+  defp tag_proposal(proposal) do
+    tags = Tagging.infer(proposal)
+    role = proposal[:role] || :entree
+    meal = Tagging.meal_tags(role)
+
+    baseline =
+      %{
+        cuisine: proposal[:cuisine] || tags[:cuisine],
+        main_protein: tags[:main_protein],
+        skill_level: tags[:skill_level],
+        role: role
+      }
+      |> Map.merge(meal)
+
+    proposal
+    |> Map.put(:cuisine, proposal[:cuisine] || tags[:cuisine])
+    |> Map.put(:main_protein, tags[:main_protein])
+    |> Map.put(:skill_level, tags[:skill_level])
+    |> Map.merge(meal)
+    |> Map.put(:tag_baseline, baseline)
+    |> Map.put(:manual_tags, List.wrap(proposal[:manual_tags]))
+  end
 
   @doc """
   Adds ranked match candidates to a proposal's structured ingredient rows.

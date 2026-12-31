@@ -18,6 +18,16 @@ defmodule Mise.Ingredients.InternalApi do
   @doc "Finds or generic-seeds an ingredient referenced by a recipe."
   def find_or_create_stub(name, opts \\ []), do: Ingredients.find_or_create_stub(name, opts)
 
+  @doc "Purchase-unit defaults implied by an imported ingredient line."
+  def import_defaults(name, parsed), do: Ingredients.import_defaults(name, parsed)
+
+  @doc "Fills nil purchase defaults on a generic pending stub."
+  def enrich_stub_defaults(ingredient, opts),
+    do: Ingredients.enrich_stub_defaults(ingredient, opts)
+
+  @doc "Enqueues USDA name-prefill jobs for pending ingredient ids."
+  def enqueue_usda_prefill(ids), do: Ingredients.enqueue_usda_prefill(ids)
+
   @doc "Ranked match candidates for an imported name (max 3, best first)."
   def match_candidates(name, opts \\ []), do: Ingredients.match_candidates(name, opts)
 

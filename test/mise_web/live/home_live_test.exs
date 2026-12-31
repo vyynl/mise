@@ -59,6 +59,7 @@ defmodule MiseWeb.HomeLiveTest do
              "Cookbooks",
              "Shop",
              "Pantry",
+             "Freezer",
              "Chat",
              "Configure"
            ]
@@ -132,9 +133,9 @@ defmodule MiseWeb.HomeLiveTest do
     assert html =~ "Protein"
     assert html =~ "Carbs"
     assert html =~ "Fat"
-    assert html =~ "/ 120 g"
-    assert html =~ "/ 220 g"
-    assert html =~ "/ 60 g"
+    assert html =~ "108–132 g"
+    assert html =~ "198–242 g"
+    assert html =~ "54–66 g"
     assert html =~ "Update targets"
 
     assert has_element?(

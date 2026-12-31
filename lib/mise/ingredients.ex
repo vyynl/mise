@@ -28,11 +28,27 @@ defmodule Mise.Ingredients do
     IngredientUnitConversion,
     Matcher,
     Merge,
-    PurchaseUnits
+    PurchaseUnits,
+    Usda
   }
 
-  alias Mise.Recipes.Measurement
+  alias Mise.Ingredients.UsdaPrefillWorker
+  alias Mise.Recipes.{Measurement, Text}
   alias Mise.Repo
+
+  @prefill_fields [
+    :kcal,
+    :protein_g,
+    :carbs_g,
+    :fat_g,
+    :saturated_fat_g,
+    :trans_fat_g,
+    :cholesterol_mg,
+    :sodium_mg,
+    :fiber_g,
+    :sugars_g,
+    :added_sugars_g
+  ]
 
   # ---------------------------------------------------------------------------
   # Reads
@@ -330,6 +346,64 @@ defmodule Mise.Ingredients do
   end
 
   @doc """
+  Prefills a pending imported ingredient's macros from USDA FoodData Central by
+  name. Keeps `source: :generic_pending_review` so a human still reviews it;
+  never overwrites existing macro values or confirmed ingredients.
+  """
+  def prefill_from_usda(ingredient, opts \\ [])
+
+  def prefill_from_usda(%Ingredient{} = ingredient, opts) do
+    if prefillable?(ingredient) do
+      with {:ok, %{per_100g: per_100g}} <- Usda.lookup_name(ingredient.canonical_name, opts) do
+        update_ingredient(ingredient, prefill_attrs(per_100g))
+      end
+    else
+      {:ok, ingredient}
+    end
+  end
+
+  def prefill_from_usda(_ingredient, _opts), do: {:error, :not_found}
+
+  @doc "Enqueues idempotent USDA name-prefill jobs for pending ingredient ids."
+  def enqueue_usda_prefill(ingredient_ids) when is_list(ingredient_ids) do
+    jobs =
+      ingredient_ids
+      |> Enum.filter(&is_integer/1)
+      |> Enum.uniq()
+      |> Enum.map(fn id ->
+        UsdaPrefillWorker.new(%{"ingredient_id" => id})
+      end)
+
+    case jobs do
+      [] ->
+        :ok
+
+      jobs ->
+        case Oban.insert_all(jobs) do
+          {:error, _reason} -> :error
+          _inserted -> :ok
+        end
+    end
+  end
+
+  def enqueue_usda_prefill(_ids), do: :ok
+
+  defp prefill_attrs(per_100g) do
+    %{source: :generic_pending_review, prefill_source: "usda"}
+    |> Map.merge(Map.take(per_100g, @prefill_fields))
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
+  end
+
+  defp prefillable?(%Ingredient{source: :generic_pending_review} = ingredient) do
+    Enum.all?(
+      [ingredient.kcal, ingredient.protein_g, ingredient.carbs_g, ingredient.fat_g],
+      &is_nil/1
+    )
+  end
+
+  defp prefillable?(_ingredient), do: false
+
+  @doc """
   Generic seed used by the recipe importer.
 
   Idempotent: returns the existing record when the name (or an alias) is known.
@@ -344,25 +418,200 @@ defmodule Mise.Ingredients do
 
   defp do_find_or_create_stub(name, opts) do
     case get_by_name(name) do
-      %Ingredient{} = existing -> {:ok, existing}
+      %Ingredient{} = existing -> enrich_stub_defaults(existing, opts)
       nil -> insert_stub(name, opts)
+    end
+  end
+
+  @doc """
+  Fills missing purchase-unit defaults on a generic pending stub from an import
+  line: count units first, volume for spices, grams otherwise. Confirmed/manual
+  ingredients are never touched.
+  """
+  def enrich_stub_defaults(%Ingredient{} = ingredient, opts) when is_list(opts) do
+    if ingredient.source == :generic_pending_review do
+      updates = stub_default_updates(ingredient, opts)
+      if map_size(updates) == 0, do: {:ok, ingredient}, else: update_or_keep(ingredient, updates)
+    else
+      {:ok, ingredient}
+    end
+  end
+
+  def enrich_stub_defaults(%Ingredient{} = ingredient, _opts), do: {:ok, ingredient}
+
+  defp update_or_keep(ingredient, updates) do
+    case update_ingredient(ingredient, updates) do
+      {:ok, updated} -> {:ok, updated}
+      {:error, _changeset} -> {:ok, ingredient}
+    end
+  end
+
+  defp stub_default_updates(ingredient, opts) do
+    %{}
+    |> maybe_put_missing(:default_unit, ingredient.default_unit, Keyword.get(opts, :default_unit))
+    |> maybe_put_missing(
+      :default_grams_per_unit,
+      ingredient.default_grams_per_unit,
+      Keyword.get(opts, :default_grams_per_unit)
+    )
+  end
+
+  defp maybe_put_missing(acc, _key, existing, _value) when not is_nil(existing), do: acc
+  defp maybe_put_missing(acc, _key, _existing, nil), do: acc
+  defp maybe_put_missing(acc, key, _existing, value), do: Map.put(acc, key, value)
+
+  @doc """
+  Derives import purchase defaults for a parsed ingredient line.
+
+  Returns keyword options for `find_or_create_stub/2`: category, default_unit
+  and default_grams_per_unit. Count wins over a parenthetical mass equivalent,
+  spices default to a volume unit, everything else defaults to grams.
+  """
+  def import_defaults(name, parsed) when is_binary(name) and is_map(parsed) do
+    category = Categories.infer(name)
+    components = List.wrap(Map.get(parsed, :measurement_components) || [])
+    {unit, quantity} = import_unit(name, category, parsed, components)
+    grams = import_grams(unit, quantity, parsed, components)
+
+    [category: category, default_unit: unit] ++
+      if(grams, do: [default_grams_per_unit: grams], else: [])
+  end
+
+  def import_defaults(_name, _parsed), do: []
+
+  defp import_unit(name, category, parsed, components) do
+    primary = List.first(components)
+
+    count_component =
+      Enum.find(components, fn component ->
+        component_unit(component) |> count_unit_dimension?()
+      end)
+
+    cond do
+      count_component != nil ->
+        {component_unit(count_component), component_quantity(count_component)}
+
+      parsed_amount_dimension(parsed) == :count ->
+        {clean_unit(Map.get(parsed, :unit)) || "each",
+         component_quantity(primary) || Map.get(parsed, :quantity)}
+
+      category == :spices or Categories.spice?(name) ->
+        import_spice_unit(parsed, primary)
+
+      true ->
+        {"g", component_quantity(primary) || Map.get(parsed, :quantity)}
+    end
+  end
+
+  defp import_spice_unit(parsed, primary) do
+    quantity = component_quantity(primary) || Map.get(parsed, :quantity)
+    volume = Map.get(parsed, :unit)
+
+    if parsed_amount_dimension(parsed) == :volume and volume in ~w(ml l cup tbsp tsp) do
+      {volume, quantity}
+    else
+      {"tsp", quantity}
+    end
+  end
+
+  defp import_grams(unit, quantity, parsed, components) do
+    cond do
+      is_nil(quantity) or not match?(%Decimal{}, quantity) ->
+        nil
+
+      Decimal.compare(quantity, Decimal.new(0)) != :gt ->
+        nil
+
+      mass = Map.get(parsed, :grams) || mass_from_components(components) ->
+        Decimal.div(mass, quantity)
+
+      unit == "g" ->
+        Decimal.new(1)
+
+      true ->
+        nil
+    end
+  end
+
+  defp parsed_amount_dimension(parsed) do
+    case Map.get(parsed, :amount_dimension) do
+      nil ->
+        case Map.get(parsed, :dimension) do
+          :count -> :count
+          :volume -> :volume
+          :mass -> :mass
+          _ -> nil
+        end
+
+      dimension ->
+        dimension
+    end
+  end
+
+  defp component_unit(%{} = component),
+    do: Map.get(component, "unit") || Map.get(component, :unit)
+
+  defp component_unit(_), do: nil
+
+  defp component_quantity(%{} = component) do
+    value = Map.get(component, "value") || Map.get(component, :value)
+    if is_binary(value), do: decimal_or_nil(value), else: value
+  end
+
+  defp component_quantity(_), do: nil
+
+  defp count_unit_dimension?(unit) when is_binary(unit) do
+    case Measurement.unit(unit) do
+      {:ok, _unit, :count} -> true
+      _ -> false
+    end
+  end
+
+  defp count_unit_dimension?(_), do: false
+
+  defp clean_unit(unit) when unit in [nil, "", "each"], do: nil
+  defp clean_unit(unit) when is_binary(unit), do: unit
+  defp clean_unit(_), do: nil
+
+  defp mass_from_components(components) do
+    components
+    |> Enum.reverse()
+    |> Enum.find_value(fn component ->
+      unit = component_unit(component)
+
+      case Measurement.mass_in_grams(component_quantity(component), unit) do
+        %Decimal{} = grams -> grams
+        _ -> nil
+      end
+    end)
+  end
+
+  defp decimal_or_nil(value) do
+    case Decimal.parse(value) do
+      {decimal, _} -> decimal
+      :error -> nil
     end
   end
 
   defp insert_stub(name, opts) do
     attrs =
       %{
-        canonical_name: String.trim(name),
-        aliases: Keyword.get(opts, :aliases, []),
+        canonical_name: name |> Text.decode_entities() |> String.trim(),
+        aliases: Keyword.get(opts, :aliases, []) |> Enum.map(&Text.decode_entities/1),
         category: Keyword.get(opts, :category) || Categories.infer(name),
         source: :generic_pending_review
       }
+      |> put_import_defaults(opts)
       |> put_macros(opts)
 
     case create_ingredient(attrs) do
       {:ok, ingredient} -> {:ok, ingredient}
       {:error, %Ecto.Changeset{} = changeset} -> recover_stub_race(name, changeset)
     end
+  end
+
+  defp put_import_defaults(attrs, opts) do
+    Map.merge(attrs, Map.new(Keyword.take(opts, [:default_unit, :default_grams_per_unit])))
   end
 
   # Lost a race with another importer: return the winner.

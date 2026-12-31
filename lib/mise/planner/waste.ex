@@ -136,16 +136,17 @@ defmodule Mise.Planner.Waste do
     recipes = Keyword.get(opts, :recipes, %{})
     ingredients = Keyword.get(opts, :ingredients, %{})
     prep_sessions = Keyword.get(opts, :prep_sessions, [])
+    dishes = Keyword.get(opts, :dishes, %{})
 
     producers = producers(slots)
     leftovers = leftovers_by_producer(slots)
     prep_consumers = prep_consumers_by_key(slots)
 
     surplus_entries =
-      Enum.flat_map(producers, &surplus_entries(&1, leftovers, recipes)) ++
+      Enum.flat_map(producers, &surplus_entries(&1, leftovers, recipes, dishes)) ++
         Enum.flat_map(prep_sessions, &prep_surplus_entries(&1, prep_consumers, recipes))
 
-    ingredient_entries = perishable_entries(producers ++ prep_sessions, ingredients)
+    ingredient_entries = perishable_entries(producers ++ prep_sessions, ingredients, dishes)
 
     entries = surplus_entries ++ ingredient_entries
     blocking = Enum.filter(entries, & &1.blocking?)
@@ -213,49 +214,75 @@ defmodule Mise.Planner.Waste do
     |> Enum.group_by(& &1.leftover_of_slot_id)
   end
 
-  defp surplus_entries(slot, leftovers, recipes) do
-    recipe = Map.get(recipes, slot.recipe_id)
-    servings = if recipe, do: recipe.servings || 1, else: 1
-    batch_size = slot.batch_size || 1
+  defp surplus_entries(slot, leftovers, recipes, dishes) do
     eaters = 1 + length(Map.get(leftovers, slot.id, []))
-    surplus = batch_size * servings - eaters
-    capacity = batch_size * servings
+    slot_dishes = cooked_dishes(slot, dishes)
+    multi? = length(slot_dishes) > 1
 
-    cond do
-      surplus > 0 ->
-        [
-          %Entry{
-            kind: :batch_surplus,
-            fingerprint: "batch:#{slot.id}:#{surplus}",
-            blocking?: true,
-            producer_slot_id: slot.id,
-            batch_size: batch_size,
-            servings: servings,
-            eaters: eaters,
-            surplus: surplus,
-            message:
-              "the batch cooks #{capacity} portions but only #{eaters} are eaten; " <>
-                "#{surplus} would be wasted"
-          }
-        ]
+    Enum.flat_map(slot_dishes, fn dish ->
+      recipe = Map.get(recipes, dish.recipe_id)
+      servings = if recipe, do: recipe.servings || 1, else: 1
+      batch_size = dish.batch_size || 1
+      surplus = batch_size * servings - eaters
+      capacity = batch_size * servings
 
-      surplus < 0 ->
-        [
-          %Entry{
-            kind: :overbooked_leftovers,
-            fingerprint: "overbooked:#{slot.id}:#{eaters}",
-            blocking?: true,
-            producer_slot_id: slot.id,
-            batch_size: batch_size,
-            servings: servings,
-            eaters: eaters,
-            surplus: surplus,
-            message: "#{eaters} portions are claimed but the batch only cooks #{capacity}"
-          }
-        ]
+      dish_suffix =
+        if multi? or dish.recipe_id != slot.recipe_id, do: ":#{dish.recipe_id}", else: ""
 
-      true ->
+      cond do
+        surplus > 0 ->
+          [
+            %Entry{
+              kind: :batch_surplus,
+              fingerprint: "batch:#{slot.id}#{dish_suffix}:#{surplus}",
+              blocking?: true,
+              producer_slot_id: slot.id,
+              batch_size: batch_size,
+              servings: servings,
+              eaters: eaters,
+              surplus: surplus,
+              message:
+                "the batch cooks #{capacity} portions but only #{eaters} are eaten; " <>
+                  "#{surplus} would be wasted"
+            }
+          ]
+
+        surplus < 0 ->
+          [
+            %Entry{
+              kind: :overbooked_leftovers,
+              fingerprint: "overbooked:#{slot.id}#{dish_suffix}:#{eaters}",
+              blocking?: true,
+              producer_slot_id: slot.id,
+              batch_size: batch_size,
+              servings: servings,
+              eaters: eaters,
+              surplus: surplus,
+              message: "#{eaters} portions are claimed but the batch only cooks #{capacity}"
+            }
+          ]
+
+        true ->
+          []
+      end
+    end)
+  end
+
+  defp cooked_dishes(slot, dishes) do
+    rows = Map.get(dishes || %{}, slot.id, [])
+
+    if rows == [] do
+      if is_nil(slot.recipe_id) do
         []
+      else
+        [%{recipe_id: slot.recipe_id, batch_size: slot.batch_size || 1, source: :cooked}]
+      end
+    else
+      rows
+      |> Enum.filter(&(&1.source == :cooked and not is_nil(&1.recipe_id)))
+      |> Enum.map(fn dish ->
+        %{recipe_id: dish.recipe_id, batch_size: dish.batch_size || 1, source: :cooked}
+      end)
     end
   end
 
@@ -320,13 +347,13 @@ defmodule Mise.Planner.Waste do
     Map.get(prep, :id) || Map.get(prep, :ref) || Map.get(prep, "id") || Map.get(prep, "ref")
   end
 
-  defp perishable_entries(producers, ingredients) do
+  defp perishable_entries(producers, ingredients, dishes) do
     {requirements, unknown} =
       Enum.reduce(producers, {%{}, %{}}, fn slot, {requirements, unknown} ->
-        lines = Map.get(ingredients, slot.recipe_id, [])
-        batch_size = slot.batch_size || 1
+        lines_with_batch = slot_lines_with_batch(slot, ingredients, dishes)
 
-        Enum.reduce(lines, {requirements, unknown}, fn line, {reqs, unknown} ->
+        Enum.reduce(lines_with_batch, {requirements, unknown}, fn {line, batch_size},
+                                                                  {reqs, unknown} ->
           add_line(line, batch_size, reqs, unknown)
         end)
       end)
@@ -337,6 +364,22 @@ defmodule Mise.Planner.Waste do
       |> Enum.reject(&is_nil/1)
 
     partials ++ Map.values(unknown)
+  end
+
+  defp slot_lines_with_batch(slot, ingredients, dishes) do
+    if Map.has_key?(slot, :slot_type) do
+      slot
+      |> cooked_dishes(dishes)
+      |> Enum.flat_map(&dish_lines(&1, ingredients))
+    else
+      Map.get(ingredients, Map.get(slot, :recipe_id), [])
+      |> Enum.map(&{&1, Map.get(slot, :batch_size) || 1})
+    end
+  end
+
+  defp dish_lines(dish, ingredients) do
+    Map.get(ingredients, dish.recipe_id, [])
+    |> Enum.map(&{&1, dish.batch_size || 1})
   end
 
   defp add_line(%{ingredient: nil} = line, _batch_size, reqs, unknown) do

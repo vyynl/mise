@@ -3,16 +3,26 @@ defmodule Mise.Recipes.StringList do
 
   use Ecto.Type
 
+  alias Mise.Recipes.Text
+
   @impl true
   def type, do: :string
 
   @impl true
   def cast(list) when is_list(list) do
-    {:ok, list |> Enum.map(&to_string/1) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))}
+    {:ok,
+     list
+     |> Enum.map(&to_string/1)
+     |> Enum.map(&Text.decode_entities/1)
+     |> Enum.map(&String.trim/1)
+     |> Enum.reject(&(&1 == ""))}
   end
 
   def cast(nil), do: {:ok, []}
-  def cast(text) when is_binary(text), do: {:ok, String.split(text, "\n", trim: true)}
+
+  def cast(text) when is_binary(text),
+    do: {:ok, String.split(Text.decode_entities(text), "\n", trim: true)}
+
   def cast(_), do: :error
 
   @impl true

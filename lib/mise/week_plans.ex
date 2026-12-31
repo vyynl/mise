@@ -39,7 +39,7 @@ defmodule Mise.WeekPlans do
   alias Mise.Recipes.InternalApi, as: RecipesApi
   alias Mise.Repo
   alias Mise.Week
-  alias Mise.WeekPlans.{PrepSession, Slot, WeekPlan}
+  alias Mise.WeekPlans.{PrepSession, Slot, SlotDish, WeekPlan}
 
   # ---------------------------------------------------------------------------
   # Week plans
@@ -280,6 +280,177 @@ defmodule Mise.WeekPlans do
   def delete_week_plan(%WeekPlan{} = week_plan), do: Repo.delete(week_plan)
 
   # ---------------------------------------------------------------------------
+  # Multi-dish slots
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Dishes per slot id for a plan. Legacy single-recipe slots are returned as one
+  synthesized main dish so callers can use one representation everywhere.
+  """
+  def list_dishes(%WeekPlan{} = plan) do
+    plan
+    |> list_slots()
+    |> list_dishes_for_slots()
+  end
+
+  def list_dishes_for_slots(slots) when is_list(slots) do
+    slot_ids = Enum.map(slots, & &1.id)
+
+    dishes =
+      if slot_ids == [] do
+        []
+      else
+        Repo.all(
+          from d in SlotDish,
+            where: d.slot_id in ^slot_ids,
+            order_by: [asc: d.slot_id, asc: d.display_order, asc: d.id]
+        )
+      end
+      |> Enum.group_by(& &1.slot_id)
+
+    recipe_ids =
+      (Enum.flat_map(dishes, fn {_slot, rows} -> Enum.map(rows, & &1.recipe_id) end) ++
+         Enum.map(slots, & &1.recipe_id))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    recipes = RecipesApi.get_recipes(recipe_ids)
+
+    Map.new(slots, fn slot ->
+      rows = Map.get(dishes, slot.id, [])
+
+      entries =
+        cond do
+          rows != [] ->
+            Enum.map(rows, &Map.put(&1, :recipe, Map.get(recipes, &1.recipe_id)))
+
+          not is_nil(slot.recipe_id) ->
+            [
+              %SlotDish{
+                id: nil,
+                slot_id: slot.id,
+                recipe_id: slot.recipe_id,
+                part: part_for_recipe(Map.get(recipes, slot.recipe_id)),
+                batch_size: slot.batch_size || 1,
+                source: :cooked,
+                display_order: 0,
+                recipe: Map.get(recipes, slot.recipe_id)
+              }
+            ]
+
+          true ->
+            []
+        end
+
+      {slot.id, entries}
+    end)
+  end
+
+  @doc "Replaces all dishes on a planned slot with `attrs_list`."
+  def set_slot_dishes(%Slot{} = slot, attrs_list) when is_list(attrs_list) do
+    week_plan = Repo.get!(WeekPlan, slot.week_plan_id)
+
+    Repo.transaction(fn ->
+      slot = Repo.get!(Slot, slot.id)
+      revoke_approval(week_plan)
+      persist_slot_dishes(slot, attrs_list)
+    end)
+  end
+
+  def set_slot_dishes(%Slot{} = slot, attrs) when is_map(attrs),
+    do: set_slot_dishes(slot, [attrs])
+
+  defp persist_slot_dishes(slot, attrs_list) do
+    Repo.delete_all(from d in SlotDish, where: d.slot_id == ^slot.id)
+
+    rows =
+      attrs_list
+      |> Enum.with_index()
+      |> Enum.map(fn {attrs, index} -> normalize_dish_attrs(attrs, index) end)
+      |> Enum.reject(&is_nil/1)
+
+    inserted =
+      Enum.map(rows, fn attrs ->
+        %SlotDish{}
+        |> SlotDish.changeset(Map.put(attrs, :slot_id, slot.id))
+        |> Repo.insert()
+        |> case do
+          {:ok, dish} -> dish
+          {:error, changeset} -> Repo.rollback(changeset)
+        end
+      end)
+
+    main = Enum.find(inserted, &(&1.part == :main)) || List.first(inserted)
+
+    slot_changes =
+      %{
+        source: :planned,
+        recipe_id: main && main.recipe_id,
+        batch_size: (main && main.batch_size) || 1
+      }
+
+    case update_slot_internal(slot, slot_changes, clear_dishes: false) do
+      {:ok, updated_slot} -> updated_slot
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp normalize_dish_attrs(attrs, index) do
+    attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
+
+    recipe_id = int_or_nil(attrs["recipe_id"])
+    source = dish_source(attrs["source"])
+    freezer_batch_id = int_or_nil(attrs["freezer_batch_id"])
+
+    if recipe_id == nil and (source != :freezer or freezer_batch_id == nil) do
+      nil
+    else
+      %{
+        recipe_id: recipe_id,
+        part: dish_part(attrs["part"], recipe_id),
+        batch_size: int_or_nil(attrs["batch_size"]) || 1,
+        source: source,
+        freezer_batch_id: freezer_batch_id,
+        display_order: int_or_nil(attrs["display_order"]) || index
+      }
+    end
+  end
+
+  defp dish_source("freezer"), do: :freezer
+  defp dish_source(:freezer), do: :freezer
+  defp dish_source(_), do: :cooked
+
+  defp dish_part(nil, recipe_id),
+    do: part_for_recipe(recipe_id && RecipesApi.get_recipe(recipe_id))
+
+  defp dish_part("main", _), do: :main
+  defp dish_part("side", _), do: :side
+  defp dish_part("sauce", _), do: :sauce
+  defp dish_part("other", _), do: :other
+  defp dish_part(:main, _), do: :main
+  defp dish_part(:side, _), do: :side
+  defp dish_part(:sauce, _), do: :sauce
+  defp dish_part(:other, _), do: :other
+  defp dish_part(_, recipe_id), do: part_for_recipe(recipe_id && RecipesApi.get_recipe(recipe_id))
+
+  defp part_for_recipe(%{role: :entree}), do: :main
+  defp part_for_recipe(%{role: :breakfast}), do: :main
+  defp part_for_recipe(%{role: :side}), do: :side
+  defp part_for_recipe(%{role: :sauce}), do: :sauce
+  defp part_for_recipe(_), do: :other
+
+  defp int_or_nil(value) when is_integer(value), do: value
+
+  defp int_or_nil(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {n, _} -> n
+      :error -> nil
+    end
+  end
+
+  defp int_or_nil(_), do: nil
+
+  # ---------------------------------------------------------------------------
   # Approval
   # ---------------------------------------------------------------------------
 
@@ -320,6 +491,8 @@ defmodule Mise.WeekPlans do
   def mark_unapproved(week_plan_or_id) do
     case fetch_week_plan(week_plan_or_id) do
       %WeekPlan{} = week_plan ->
+        if approved?(week_plan), do: Mise.Freezer.InternalApi.release_for_plan(week_plan.id)
+
         week_plan
         |> Ecto.Changeset.change(approved_at: nil, approved_by_id: nil)
         |> Repo.update()
@@ -398,6 +571,35 @@ defmodule Mise.WeekPlans do
     Ecto.ConstraintError -> {:error, :stale_reference}
   end
 
+  defp update_slot_internal(slot, attrs, opts) do
+    week_plan = Repo.get!(WeekPlan, slot.week_plan_id)
+    changeset = Slot.changeset(slot, attrs, week_plan.week_start_date)
+
+    with {:ok, changeset} <- validate_leftover_link(changeset, slot),
+         {:ok, changeset} <- validate_prep_link(changeset, slot),
+         {:ok, changeset} <- validate_user_reference(changeset, :cook_user_id),
+         {:ok, changeset} <- validate_recipe_reference(changeset, :recipe_id) do
+      changeset =
+        if Keyword.get(opts, :clear_dishes, true) and
+             not is_nil(Ecto.Changeset.get_change(changeset, :recipe_id)) do
+          changeset
+        else
+          changeset
+        end
+
+      updated = do_persist_slot(changeset, week_plan)
+
+      if Keyword.get(opts, :clear_dishes, true) and
+           Ecto.Changeset.get_change(changeset, :recipe_id) not in [nil] do
+        Repo.delete_all(from d in SlotDish, where: d.slot_id == ^updated.id)
+      end
+
+      {:ok, updated}
+    end
+  rescue
+    Ecto.ConstraintError -> {:error, :stale_reference}
+  end
+
   def assign_cook(%Slot{} = slot, user_id), do: update_slot(slot, %{cook_user_id: user_id})
 
   def assign_recipe(%Slot{} = slot, recipe_id),
@@ -410,19 +612,35 @@ defmodule Mise.WeekPlans do
   deterministic planner run preserves it. An existing slot for the same date,
   meal and user is overwritten. Past dates are refused.
   """
-  def schedule_recipe(recipe_id, %Date{} = date, slot_type, %Accounts.User{} = user)
+  def schedule_recipe(recipe_id, date, slot_type, user, opts \\ [])
+
+  def schedule_recipe(recipe_id, %Date{} = date, slot_type, %Accounts.User{} = user, opts)
       when is_integer(recipe_id) do
     with :ok <- validate_schedule_date(date),
          {:ok, slot_type} <- normalize_slot_type(slot_type),
          :ok <- validate_schedule_user(user),
          {:ok, week_plan} <- ensure_week_plan(date) do
-      upsert_recipe_slot(week_plan, date, slot_type, recipe_id, user)
+      companions = Keyword.get(opts, :companions, []) |> Enum.filter(&is_integer/1) |> Enum.uniq()
+
+      case upsert_recipe_slot(week_plan, date, slot_type, recipe_id, user) do
+        {:ok, slot} when companions != [] -> apply_companion_dishes(slot, recipe_id, companions)
+        other -> other
+      end
     end
   rescue
     Ecto.ConstraintError -> {:error, :stale_reference}
   end
 
-  def schedule_recipe(_recipe_id, _date, _slot_type, _user), do: {:error, :invalid_schedule}
+  def schedule_recipe(_recipe_id, _date, _slot_type, _user, _opts),
+    do: {:error, :invalid_schedule}
+
+  defp apply_companion_dishes(slot, recipe_id, companions) do
+    dishes =
+      [%{recipe_id: recipe_id, part: :main, batch_size: 1, source: :cooked}] ++
+        Enum.map(companions, fn id -> %{recipe_id: id} end)
+
+    set_slot_dishes(slot, dishes)
+  end
 
   defp validate_schedule_date(%Date{} = date) do
     if Date.compare(date, Date.utc_today()) == :lt do
@@ -456,6 +674,8 @@ defmodule Mise.WeekPlans do
            user_id: user.id
          ) do
       %Slot{} = existing ->
+        Repo.delete_all(from d in SlotDish, where: d.slot_id == ^existing.id)
+
         update_slot(existing, %{
           recipe_id: recipe_id,
           source: :planned,
@@ -692,27 +912,37 @@ defmodule Mise.WeekPlans do
 
   defp apply_update(slot_id, attrs, refs) do
     slot = Repo.get(Slot, slot_id) || Repo.rollback({:missing_slot, slot_id})
+    {dishes, attrs_map} = attrs |> Map.new() |> Map.pop(:dishes)
+    attrs_map = resolve_prep_ref(attrs_map, refs)
+    persist_slot_update(slot, attrs_map, dishes)
+  end
 
-    attrs =
-      case Map.pop(Map.new(attrs), :prep_session_ref) do
-        {nil, attrs} ->
-          attrs
+  defp resolve_prep_ref(attrs_map, refs) do
+    case Map.pop(attrs_map, :prep_session_ref) do
+      {nil, attrs} ->
+        attrs
 
-        {ref, attrs} ->
-          case Map.fetch(refs, ref) do
-            {:ok, prep_session_id} ->
-              attrs
-              |> Map.put(:prep_session_id, prep_session_id)
-              |> Map.put(:leftover_of_slot_id, nil)
+      {ref, attrs} ->
+        case Map.fetch(refs, ref) do
+          {:ok, prep_session_id} ->
+            attrs
+            |> Map.put(:prep_session_id, prep_session_id)
+            |> Map.put(:leftover_of_slot_id, nil)
 
-            :error ->
-              Repo.rollback({:unknown_prep_session, ref})
-          end
-      end
+          :error ->
+            Repo.rollback({:unknown_prep_session, ref})
+        end
+    end
+  end
 
-    case update_slot(slot, attrs) do
-      {:ok, _slot} -> :ok
-      {:error, changeset} -> Repo.rollback(changeset)
+  defp persist_slot_update(slot, attrs_map, dishes) do
+    case update_slot_internal(slot, attrs_map, clear_dishes: not is_list(dishes)) do
+      {:ok, updated_slot} ->
+        if is_list(dishes), do: persist_slot_dishes(updated_slot, dishes)
+        :ok
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
     end
   end
 
@@ -753,8 +983,9 @@ defmodule Mise.WeekPlans do
   def readiness_blockers(slots, prep_sessions) when is_list(slots) and is_list(prep_sessions) do
     by_id = Map.new(slots, &{&1.id, &1})
     prep_by_id = Map.new(prep_sessions, &{&1.id, &1})
+    dishes = list_dishes_for_slots(slots)
 
-    Enum.flat_map(slots, &slot_blockers(&1, by_id, prep_by_id)) ++
+    Enum.flat_map(slots, &slot_blockers(&1, by_id, prep_by_id, dishes)) ++
       Enum.flat_map(prep_sessions, &prep_blockers/1)
   end
 
@@ -822,6 +1053,8 @@ defmodule Mise.WeekPlans do
   defp revoke_approval(%WeekPlan{approved_at: nil}), do: :ok
 
   defp revoke_approval(%WeekPlan{} = week_plan) do
+    Mise.Freezer.InternalApi.release_for_plan(week_plan.id)
+
     week_plan
     |> Ecto.Changeset.change(approved_at: nil, approved_by_id: nil)
     |> Repo.update()
@@ -842,18 +1075,23 @@ defmodule Mise.WeekPlans do
     end
   end
 
-  defp slot_blockers(%Slot{source: :skip}, _by_id, _prep_by_id), do: []
+  defp slot_blockers(%Slot{source: :skip}, _by_id, _prep_by_id, _dishes), do: []
 
-  defp slot_blockers(%Slot{source: :planned} = slot, _by_id, _prep_by_id) do
+  defp slot_blockers(%Slot{source: :planned} = slot, _by_id, _prep_by_id, dishes) do
+    slot_dishes = Map.get(dishes, slot.id, [])
+    has_dish? = slot_dishes != [] or not is_nil(slot.recipe_id)
+
     []
     |> add_blocker(slot, is_nil(slot.cook_user_id), :no_cook)
-    |> add_blocker(slot, is_nil(slot.recipe_id), :no_recipe)
+    |> add_blocker(slot, not has_dish?, :no_recipe)
+    |> add_blocker(slot, not main_ok?(slot, slot_dishes), :needs_main)
   end
 
   defp slot_blockers(
          %Slot{source: :leftover, prep_session_id: prep_session_id} = slot,
          _by_id,
-         prep_by_id
+         prep_by_id,
+         _dishes
        )
        when not is_nil(prep_session_id) do
     case Map.get(prep_by_id, prep_session_id) do
@@ -863,7 +1101,7 @@ defmodule Mise.WeekPlans do
     end
   end
 
-  defp slot_blockers(%Slot{source: :leftover} = slot, by_id, _prep_by_id) do
+  defp slot_blockers(%Slot{source: :leftover} = slot, by_id, _prep_by_id, _dishes) do
     producer = Map.get(by_id, slot.leftover_of_slot_id)
 
     cond do
@@ -877,6 +1115,17 @@ defmodule Mise.WeekPlans do
     []
     |> add_blocker(prep, is_nil(prep.cook_user_id), :no_prep_cook)
     |> add_blocker(prep, is_nil(prep.recipe_id), :no_prep_recipe)
+  end
+
+  defp main_ok?(%Slot{slot_type: slot_type}, _dishes) when slot_type not in [:lunch, :dinner],
+    do: true
+
+  defp main_ok?(%Slot{slot_type: slot_type}, dishes) when slot_type in [:lunch, :dinner] do
+    Enum.any?(dishes, fn
+      %SlotDish{part: :main} -> true
+      %SlotDish{recipe: %{role: :entree}} -> true
+      _ -> false
+    end)
   end
 
   defp add_blocker(blockers, _slot, false, _reason), do: blockers

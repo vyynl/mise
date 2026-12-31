@@ -1009,39 +1009,81 @@ defmodule Mise.ShoppingList do
   defp desired_items(plan) do
     slots = WeekPlansApi.slots(plan)
     prep_sessions = WeekPlansApi.prep_sessions(plan)
+    dishes = WeekPlansApi.dishes(plan)
 
-    producers =
-      Enum.filter(slots, &(&1.source == :planned and not is_nil(&1.recipe_id)))
+    cooked_dishes =
+      slots
+      |> Enum.filter(&(&1.source == :planned))
+      |> Enum.flat_map(fn slot ->
+        Map.get(dishes, slot.id, [])
+        |> Enum.filter(&(&1.source == :cooked and not is_nil(&1.recipe_id)))
+        |> Enum.map(&{slot, &1})
+      end)
 
-    producers_with_prep =
-      producers ++ Enum.filter(prep_sessions, &(not is_nil(&1.recipe_id)))
-
-    recipes =
-      producers_with_prep
+    prep_recipe_ids =
+      prep_sessions
+      |> Enum.filter(&(not is_nil(&1.recipe_id)))
       |> Enum.map(& &1.recipe_id)
-      |> Enum.uniq()
-      |> RecipesApi.get_recipes()
 
-    producers_with_prep
-    |> Enum.reduce(%{}, fn producer, acc -> collect_slot(producer, recipes, acc) end)
+    recipe_ids =
+      (Enum.map(cooked_dishes, fn {_slot, dish} -> dish.recipe_id end) ++ prep_recipe_ids)
+      |> Enum.uniq()
+
+    recipes = RecipesApi.get_recipes(recipe_ids)
+
+    acc =
+      slots
+      |> Enum.filter(&(&1.source == :planned))
+      |> Enum.reduce(%{}, fn slot, acc ->
+        collect_slot_dishes(slot, dishes, recipes, acc)
+      end)
+
+    prep_sessions
+    |> Enum.reduce(acc, fn prep, acc -> collect_prep(prep, recipes, acc) end)
     |> Enum.map(fn {key, entry} -> {key, finalize(entry)} end)
     |> Map.new()
   end
 
-  defp collect_slot(producer, recipes, acc) do
-    case Map.get(recipes, producer.recipe_id) do
+  defp collect_slot_dishes(slot, dishes, recipes, acc) do
+    slot_dishes = Map.get(dishes, slot.id, [])
+
+    selected_ids =
+      slot_dishes
+      |> Enum.map(& &1.recipe_id)
+      |> Enum.reject(&is_nil/1)
+
+    slot_dishes
+    |> Enum.filter(&(&1.source == :cooked))
+    |> Enum.reduce(acc, fn dish, acc ->
+      collect_dish_recipe(dish, recipes, selected_ids, acc)
+    end)
+  end
+
+  defp collect_dish_recipe(dish, recipes, selected_ids, acc) do
+    case Map.get(recipes, dish.recipe_id) do
       nil ->
         acc
 
       recipe ->
-        collect_recipe(recipe, max(producer.batch_size || 1, 1), acc)
+        exclude = selected_ids -- [dish.recipe_id]
+        collect_recipe(recipe, max(dish.batch_size || 1, 1), acc, exclude)
     end
   end
 
-  defp collect_recipe(recipe, batch, acc) do
+  defp collect_prep(prep, recipes, acc) do
+    case Map.get(recipes, prep.recipe_id) do
+      nil -> acc
+      recipe -> collect_recipe(recipe, max(prep.batch_size || 1, 1), acc, [])
+    end
+  end
+
+  defp collect_recipe(recipe, batch, acc, exclude_component_ids) do
     recipe
-    |> RecipesApi.core_ingredients()
-    |> Enum.reduce(acc, fn line, acc -> collect_line(line, batch, acc) end)
+    |> RecipesApi.expanded_ingredients(exclude_component_ids: exclude_component_ids)
+    |> Enum.reduce(acc, fn %{line: line, factor: factor}, acc ->
+      scaled_batch = Decimal.mult(Decimal.new(batch), factor)
+      collect_line(line, scaled_batch, acc)
+    end)
   end
 
   # Ingredient requirements convert to grams and accumulate before purchase
@@ -1287,9 +1329,8 @@ defmodule Mise.ShoppingList do
 
   defp multiplied(nil, _batch), do: nil
 
-  defp multiplied(decimal, batch) do
-    Decimal.mult(decimal, Decimal.new(batch))
-  end
+  defp multiplied(decimal, %Decimal{} = batch), do: Decimal.mult(decimal, batch)
+  defp multiplied(decimal, batch), do: Decimal.mult(decimal, Decimal.new(batch))
 
   defp merge_entry(existing, incoming) do
     %{

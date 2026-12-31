@@ -53,9 +53,14 @@ defmodule MiseWeb.RecipeLive do
       |> assign(:tags_source_role, :entree)
       |> assign(:tags_touched, false)
       |> assign(:plan_add_open, false)
-      |> assign(:plan_form, %{date: "", slot_type: "dinner"})
+      |> assign(:plan_form, %{date: "", slot_type: "dinner", companion_ids: []})
       |> assign(:plan_errors, [])
       |> assign(:plan_add_nonce, 0)
+      |> assign(:suggestions, [])
+      |> assign(:substitutes, [])
+      |> assign(:components, [])
+      |> assign(:parent, nil)
+      |> assign(:recipe_links, [])
       |> RatingState.default_assigns()
       |> assign(:last_cooked_on, nil)
       |> assign(:page_title, "New recipe")
@@ -358,6 +363,10 @@ defmodule MiseWeb.RecipeLive do
         <% @recipe -> %>
           <.recipe_preview
             recipe={@recipe}
+            suggestions={@suggestions}
+            substitutes={@substitutes}
+            components={@components}
+            parent={@parent}
             cookbooks={@cookbooks}
             ingredients={@ingredients}
             ingredient_summary={@ingredient_summary}
@@ -403,6 +412,10 @@ defmodule MiseWeb.RecipeLive do
   # ---------------------------------------------------------------------------
 
   attr :recipe, :any, required: true
+  attr :suggestions, :list, default: []
+  attr :substitutes, :list, default: []
+  attr :components, :list, default: []
+  attr :parent, :any, default: nil
   attr :cookbooks, :list, required: true
   attr :ingredients, :list, required: true
   attr :ingredient_summary, :list, required: true
@@ -492,6 +505,58 @@ defmodule MiseWeb.RecipeLive do
             </li>
           </ul>
         </details>
+
+        <p :if={@parent} class="text-sm muted">
+          Part of <.link navigate={~p"/recipes/#{@parent.id}"} class="link">{@parent.title}</.link>
+        </p>
+
+        <section :if={@components != []} class="index-card p-4 sm:p-5">
+          <h2 class="font-display text-lg font-semibold">Made of</h2>
+          <ul class="mt-2 list-disc space-y-1 pl-6 text-sm">
+            <li :for={component <- @components}>
+              <.link navigate={~p"/recipes/#{component.recipe.id}"} class="link">
+                {component.recipe.title}
+              </.link>
+              <span class="text-xs muted"> · {component.recipe.role}</span>
+            </li>
+          </ul>
+        </section>
+
+        <section :if={@suggestions != [] or @substitutes != []} class="index-card p-4 sm:p-5">
+          <h2 class="font-display text-lg font-semibold">Serve with</h2>
+          <ul :if={@suggestions != []} class="mt-2 list-disc space-y-1 pl-6 text-sm">
+            <li :for={recommendation <- @suggestions}>
+              <.link
+                :if={match?(%Recipe{}, recommendation.target)}
+                navigate={~p"/recipes/#{recommendation.target.id}"}
+                class="link"
+              >
+                {recommendation.target.title}
+              </.link>
+              <span :if={!match?(%Recipe{}, recommendation.target)}>
+                {recommendation.target.canonical_name}
+              </span>
+              <span class="text-xs muted"> · {recommendation.link.link_type}</span>
+            </li>
+          </ul>
+          <div :if={@substitutes != []} class="mt-3 border-t border-base-200 pt-2">
+            <p class="eyebrow mb-1">Swaps</p>
+            <ul class="list-disc space-y-1 pl-6 text-sm">
+              <li :for={substitute <- @substitutes}>
+                <.link
+                  :if={match?(%Recipe{}, substitute.target)}
+                  navigate={~p"/recipes/#{substitute.target.id}"}
+                  class="link"
+                >
+                  Swap for {substitute.target.title}
+                </.link>
+                <span :if={!match?(%Recipe{}, substitute.target)}>
+                  Swap for {substitute.target.canonical_name}
+                </span>
+              </li>
+            </ul>
+          </div>
+        </section>
 
         <div :if={@sections != []} class="space-y-4">
           <section
@@ -600,6 +665,14 @@ defmodule MiseWeb.RecipeLive do
               <dd class="capitalize">{label(@recipe.role)}</dd>
             </div>
             <div>
+              <dt class="eyebrow">Main protein</dt>
+              <dd>{@recipe.main_protein || "unknown"}</dd>
+            </div>
+            <div>
+              <dt class="eyebrow">Skill</dt>
+              <dd>{if @recipe.skill_level, do: "Level #{@recipe.skill_level}", else: "unknown"}</dd>
+            </div>
+            <div>
               <dt class="eyebrow">Chef / origin</dt>
               <dd>{@recipe.chef_or_origin || "-"}</dd>
             </div>
@@ -683,6 +756,7 @@ defmodule MiseWeb.RecipeLive do
       plan_form={@plan_form}
       plan_errors={@plan_errors}
       plan_add_nonce={@plan_add_nonce}
+      suggestions={@suggestions}
     />
 
     <.drawer id="recipe-ratings" title="Ratings and comments">
@@ -732,9 +806,17 @@ defmodule MiseWeb.RecipeLive do
         <.link navigate={~p"/recipes/#{@recipe.id}"} class="btn btn-ghost btn-sm">
           Back to recipe
         </.link>
-        <.link navigate={~p"/recipes/#{@recipe.id}/cook"} class="btn btn-primary btn-sm">
+        <.link navigate={~p"/recipes/#{@recipe.id}/cook"} class="btn btn-ghost btn-sm">
           <.icon name="hero-play" class="size-4" /> Cook
         </.link>
+        <button
+          type="submit"
+          form="recipe-form"
+          class="btn btn-primary btn-sm"
+          phx-disable-with="Saving…"
+        >
+          Save changes
+        </button>
       </:actions>
     </.page_header>
 
@@ -758,6 +840,7 @@ defmodule MiseWeb.RecipeLive do
   attr :plan_form, :map, required: true
   attr :plan_errors, :list, required: true
   attr :plan_add_nonce, :integer, required: true
+  attr :suggestions, :list, default: []
 
   defp plan_add_drawer(assigns) do
     ~H"""
@@ -804,6 +887,23 @@ defmodule MiseWeb.RecipeLive do
             class="input input-bordered w-full"
           />
         </.field>
+        <fieldset :if={@suggestions != []} class="space-y-1">
+          <legend class="eyebrow mb-1">Add suggested pairings</legend>
+          <label
+            :for={recommendation <- @suggestions}
+            :if={match?(%Recipe{}, recommendation.target)}
+            class="flex items-center gap-2 text-sm"
+          >
+            <input
+              type="checkbox"
+              class="checkbox checkbox-sm"
+              name="plan[companion_ids][]"
+              value={recommendation.target.id}
+              checked={recommendation.target.id in Map.get(@plan_form, :companion_ids, [])}
+            />
+            <span>{recommendation.target.title}</span>
+          </label>
+        </fieldset>
       </form>
       <:footer>
         <div class="flex justify-end gap-2">
@@ -942,6 +1042,17 @@ defmodule MiseWeb.RecipeLive do
             />
           </.field>
 
+          <.field for="recipe-main-protein" label="Main protein">
+            <input
+              id="recipe-main-protein"
+              type="text"
+              name="recipe[main_protein]"
+              value={field(@form, :main_protein)}
+              placeholder="chicken, tofu, legumes…"
+              class="input input-bordered w-full"
+            />
+          </.field>
+
           <.field for="recipe-chef" label="Chef / origin">
             <input
               id="recipe-chef"
@@ -961,6 +1072,19 @@ defmodule MiseWeb.RecipeLive do
               value={field(@form, :servings)}
               class="input input-bordered w-full"
             />
+          </.field>
+
+          <.field for="recipe-skill" label="Skill level (1 easiest – 5 hardest)">
+            <select id="recipe-skill" name="recipe[skill_level]" class="select select-bordered w-full">
+              <option value="" selected={field(@form, :skill_level) == ""}>Unknown</option>
+              <option
+                :for={level <- 1..5}
+                value={level}
+                selected={field(@form, :skill_level) == to_string(level)}
+              >
+                {level}
+              </option>
+            </select>
           </.field>
         </div>
 
@@ -1448,7 +1572,16 @@ defmodule MiseWeb.RecipeLive do
 
     with %Recipe{} = recipe <- socket.assigns.recipe,
          %Date{} = date <- date do
-      case WeekPlans.schedule_recipe(recipe.id, date, params["slot_type"], user) do
+      companion_ids =
+        params
+        |> Map.get("companion_ids", socket.assigns.plan_form[:companion_ids] || [])
+        |> List.wrap()
+        |> Enum.map(&parse_companion_id/1)
+        |> Enum.reject(&is_nil/1)
+
+      case WeekPlans.schedule_recipe(recipe.id, date, params["slot_type"], user,
+             companions: companion_ids
+           ) do
         {:ok, slot} ->
           _ = ShoppingList.sync_for_plan(slot.week_plan_id)
 
@@ -1517,15 +1650,38 @@ defmodule MiseWeb.RecipeLive do
         true -> :dinner
       end
 
-    %{date: Date.to_iso8601(Date.utc_today()), slot_type: Atom.to_string(slot_type)}
+    %{
+      date: Date.to_iso8601(Date.utc_today()),
+      slot_type: Atom.to_string(slot_type),
+      companion_ids: []
+    }
   end
 
   defp merge_plan_form(form, params) do
+    companion_ids =
+      params
+      |> Map.get("companion_ids", [])
+      |> List.wrap()
+      |> Enum.map(&parse_companion_id/1)
+      |> Enum.reject(&is_nil/1)
+
     %{
       date: params["date"] || form.date,
-      slot_type: params["slot_type"] || form.slot_type
+      slot_type: params["slot_type"] || form.slot_type,
+      companion_ids: companion_ids
     }
   end
+
+  defp parse_companion_id(value) when is_integer(value), do: value
+
+  defp parse_companion_id(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {n, _} -> n
+      :error -> nil
+    end
+  end
+
+  defp parse_companion_id(_), do: nil
 
   defp parse_iso_date(value) when is_binary(value) do
     case Date.from_iso8601(value) do
@@ -1541,6 +1697,8 @@ defmodule MiseWeb.RecipeLive do
       title: params["title"],
       role: params["role"],
       cuisine: blank_to_nil(params["cuisine"]),
+      main_protein: blank_to_nil(params["main_protein"]),
+      skill_level: integer(params["skill_level"]),
       chef_or_origin: blank_to_nil(params["chef_or_origin"]),
       servings: integer(params["servings"]) || 2,
       prep_minutes: integer(params["prep_minutes"]),
@@ -1613,9 +1771,9 @@ defmodule MiseWeb.RecipeLive do
   # known fields become atoms; unknown keys are dropped rather than risking
   # atom exhaustion or a KeyError on `String.to_existing_atom/1`.
   defp normalize_form(params) do
-    allowed = ~w(title role cuisine chef_or_origin servings prep_minutes cook_minutes
-                 active_minutes image_url public raw_ingredients instructions notes
-                 meal_breakfast meal_lunch meal_dinner meal_snacks)
+    allowed = ~w(title role cuisine main_protein skill_level chef_or_origin servings
+                 prep_minutes cook_minutes active_minutes image_url public raw_ingredients
+                 instructions notes meal_breakfast meal_lunch meal_dinner meal_snacks)
 
     Enum.reduce(params, %{}, fn {key, value}, acc ->
       if key in allowed do
@@ -1631,6 +1789,8 @@ defmodule MiseWeb.RecipeLive do
       title: "",
       role: "entree",
       cuisine: "",
+      main_protein: "",
+      skill_level: "",
       chef_or_origin: "",
       servings: "2",
       prep_minutes: "",
@@ -1649,6 +1809,8 @@ defmodule MiseWeb.RecipeLive do
       title: recipe.title,
       role: Atom.to_string(recipe.role),
       cuisine: recipe.cuisine || "",
+      main_protein: recipe.main_protein || "",
+      skill_level: if(recipe.skill_level, do: to_string(recipe.skill_level), else: ""),
       chef_or_origin: recipe.chef_or_origin || "",
       servings: to_string(recipe.servings),
       prep_minutes: blank_string(recipe.prep_minutes),
@@ -2192,7 +2354,7 @@ defmodule MiseWeb.RecipeLive do
 
   defp raw_unit(unit, %Decimal{} = quantity) do
     if Decimal.compare(quantity, Decimal.new(1)) in [:gt] and
-         unit not in ~w(g kg mg ml l oz lb tbsp tsp) and not String.ends_with?(unit, "s") do
+         unit not in ~w(g kg mg ml l oz lb tbsp tsp c) and not String.ends_with?(unit, "s") do
       unit <> "s"
     else
       unit

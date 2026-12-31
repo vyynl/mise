@@ -36,7 +36,7 @@ defmodule Mise.Llm do
 
   require Logger
 
-  alias Mise.Llm.{Cache, Prompts, PromptTemplate, Proposal, Request, Schema}
+  alias Mise.Llm.{Cache, Decider, Prompts, PromptTemplate, Proposal, Request, Schema}
   alias Mise.Nutrition
   alias Mise.Planning.InternalApi, as: PlanningApi
 
@@ -116,20 +116,57 @@ defmodule Mise.Llm do
   def build_request(action, ctx \\ %{}) when is_binary(action) and is_map(ctx) do
     with {:ok, template} <- Prompts.fetch(action),
          {:ok, user} <- render_user(template, ctx) do
-      {:ok,
-       %Request{
-         intent: action,
-         prompt_name: template.name,
-         prompt_version: template.version,
-         system: build_system(template, ctx, show_nutrition?(ctx)),
-         user: user,
-         model: Map.get(ctx, :model) || config(:model, @default_model),
-         temperature: config(:temperature, 0.2),
-         max_tokens: config(:max_tokens, 900),
-         response_format: :json_object,
-         req_options: Map.get(ctx, :req_options) || config(:req_options, [])
-       }}
+      connection = connection_for(action)
+
+      request = %Request{
+        intent: action,
+        prompt_name: template.name,
+        prompt_version: template.version,
+        system: build_system(template, ctx, show_nutrition?(ctx)),
+        user: user,
+        model: Map.get(ctx, :model) || config(connection, :model, @default_model),
+        temperature: config(connection, :temperature, 0.2),
+        max_tokens: config(connection, :max_tokens, 900),
+        response_format: :json_object,
+        req_options: Map.get(ctx, :req_options) || config(connection, :req_options, []),
+        connection: connection
+      }
+
+      request =
+        if connection == :decider do
+          Map.put(request, :decider, Decider.build(action, ctx, request))
+        else
+          request
+        end
+
+      {:ok, request}
     end
+  end
+
+  @doc "Connection selected for an action; the decider is scoped to intent and tagging."
+  def connection_for(action) do
+    routing =
+      Application.get_env(:mise, :llm_routing, %{
+        "router.classify" => :decider,
+        "recipe.tag" => :decider
+      })
+
+    desired = Map.get(routing, action, :llm)
+
+    if desired == :decider and connection_available?(:decider), do: :decider, else: :llm
+  end
+
+  @doc "Whether a separate decision-model connection is configured and usable."
+  def decider_available?, do: connection_available?(:decider)
+
+  defp connection_available?(scope) do
+    config = Application.get_env(:mise, scope, [])
+    adapter = Keyword.get(config, :adapter)
+    api_key = Keyword.get(config, :api_key)
+
+    (is_atom(adapter) and
+       adapter not in [nil, Mise.Llm.OpenAiCompatible, Mise.Llm.Decisions]) or
+      (is_binary(api_key) and api_key != "")
   end
 
   defp run(template, request, show_nutrition, audience, trace_id, started) do
@@ -142,7 +179,15 @@ defmodule Mise.Llm do
       audience: audience,
       trace_id: trace_id,
       prompt_hash: prompt_hash,
-      cache_key: cache_key(request.intent, prompt_hash, request.model, show_nutrition, audience),
+      cache_key:
+        cache_key(
+          request.intent,
+          prompt_hash,
+          request.model,
+          show_nutrition,
+          audience,
+          request.connection
+        ),
       started: started
     }
 
@@ -165,7 +210,7 @@ defmodule Mise.Llm do
   end
 
   defp from_adapter(state) do
-    case adapter().complete(state.request) do
+    case adapter(state.request.connection).complete(state.request) do
       {:ok, response} -> handle_response(response, state)
       {:error, reason} -> fail(state, reason)
     end
@@ -194,7 +239,9 @@ defmodule Mise.Llm do
     tokens_out = Keyword.get(options, :tokens_out, 0)
     cache_hit = Keyword.get(options, :cache_hit, false)
     model = Keyword.get(options, :model) || state.request.model
-    cost = cost_micro_usd(tokens_in, tokens_out, model, state.request.model)
+
+    cost =
+      cost_micro_usd(tokens_in, tokens_out, model, state.request.model, state.request.connection)
 
     proposal = %Proposal{
       intent: Map.get(payload, :intent, state.request.intent),
@@ -496,16 +543,25 @@ defmodule Mise.Llm do
 
   defp decode(_json), do: {:error, :invalid_json}
 
-  defp adapter, do: config(:adapter, Mise.Llm.OpenAiCompatible)
+  defp adapter(connection) do
+    scope = connection || :llm
 
-  defp cache_key(intent, prompt_hash, model, show_nutrition, audience) do
+    :mise
+    |> Application.get_env(scope, [])
+    |> Keyword.get(:adapter) ||
+      :mise
+      |> Application.get_env(:llm, [])
+      |> Keyword.get(:adapter, Mise.Llm.OpenAiCompatible)
+  end
+
+  defp cache_key(intent, prompt_hash, model, show_nutrition, audience, connection) do
     mode =
       case audience do
         :internal -> "internal"
         :render -> if show_nutrition, do: "visible", else: "hidden"
       end
 
-    hash(Enum.join([intent, prompt_hash, model || "", mode], "\n"))
+    hash(Enum.join([intent, prompt_hash, model || "", mode, to_string(connection || :llm)], "\n"))
   end
 
   defp hash(value) do
@@ -513,8 +569,8 @@ defmodule Mise.Llm do
     |> Base.encode16(case: :lower)
   end
 
-  defp cost_micro_usd(tokens_in, tokens_out, model, fallback_model) do
-    rates = pricing_for(model) || pricing_for(fallback_model)
+  defp cost_micro_usd(tokens_in, tokens_out, model, fallback_model, connection) do
+    rates = pricing_for(model, connection) || pricing_for(fallback_model, connection)
     warn_unpriced(rates, model, tokens_in, tokens_out)
     input = rate(rates, :input_per_million_micro_usd)
     output = rate(rates, :output_per_million_micro_usd)
@@ -533,8 +589,8 @@ defmodule Mise.Llm do
 
   defp warn_unpriced(_rates, _model, _tokens_in, _tokens_out), do: :ok
 
-  defp pricing_for(model) do
-    pricing = config(:pricing, %{})
+  defp pricing_for(model, connection) do
+    pricing = config(connection || :llm, :pricing, %{})
     Map.get(pricing, model) || Map.get(pricing, :default)
   end
 
@@ -551,9 +607,9 @@ defmodule Mise.Llm do
     )
   end
 
-  defp config(key, default) do
+  defp config(scope, key, default) do
     :mise
-    |> Application.get_env(:llm, [])
+    |> Application.get_env(scope, [])
     |> Keyword.get(key, default)
   end
 

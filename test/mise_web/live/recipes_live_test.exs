@@ -100,7 +100,7 @@ defmodule MiseWeb.RecipesLiveTest do
 
     {:ok, public} =
       Recipes.create_recipe(
-        %{title: "Public Dosa", public: true, raw_ingredients: "2 cups rice"},
+        %{title: "Public Dosa", public: true, meal_lunch: true, raw_ingredients: "2 cups rice"},
         user
       )
 
@@ -137,6 +137,7 @@ defmodule MiseWeb.RecipesLiveTest do
           role: :entree,
           cuisine: "Indian",
           public: true,
+          meal_lunch: true,
           raw_ingredients: "1 onion"
         },
         user
@@ -267,6 +268,7 @@ defmodule MiseWeb.RecipesLiveTest do
     assert html =~ "Old Name"
     assert html =~ "0 lines"
     refute html =~ "length(@ingredients)"
+    assert has_element?(view, ~s(button[form="recipe-form"][type="submit"]))
 
     view
     |> form(

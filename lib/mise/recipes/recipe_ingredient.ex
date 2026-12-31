@@ -19,7 +19,7 @@ defmodule Mise.Recipes.RecipeIngredient do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias Mise.Recipes.MeasurementComponents
+  alias Mise.Recipes.{MeasurementComponents, Text}
 
   @dimensions [:mass, :count, :volume]
   @kinds [:additive, :equivalent, :range, :unknown]
@@ -39,6 +39,7 @@ defmodule Mise.Recipes.RecipeIngredient do
     field :match_confidence, :float
     field :match_reason, :string
     field :display_order, :integer, default: 0
+    field :usage, Ecto.Enum, values: [:normal, :frying_oil], default: :normal
 
     belongs_to :recipe, Mise.Recipes.Recipe
     belongs_to :ingredient, Mise.Ingredients.Ingredient
@@ -63,7 +64,8 @@ defmodule Mise.Recipes.RecipeIngredient do
       :conversion_source,
       :match_confidence,
       :match_reason,
-      :display_order
+      :display_order,
+      :usage
     ])
     |> validate_required([:recipe_id, :raw_text])
     |> validate_number(:quantity, greater_than_or_equal_to: 0)
@@ -109,6 +111,7 @@ defmodule Mise.Recipes.RecipeIngredient do
   defp clean_raw_text(text) do
     text
     |> to_string()
+    |> Text.decode_entities()
     |> String.replace(~r/[\r\n\t]+/u, " ")
     |> String.replace(~r/\s+/u, " ")
     |> String.trim()

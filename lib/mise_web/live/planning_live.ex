@@ -402,10 +402,116 @@ defmodule MiseWeb.PlanningLive do
             </div>
 
             <div class="mt-6 space-y-2 border-t border-base-200 pt-4">
-              <h3 class="font-display text-base font-semibold">Or set daily targets</h3>
+              <h3 class="font-display text-base font-semibold">Daily target ranges</h3>
               <p class="text-xs muted">
-                Fill all four to use these instead of the body-metric estimate.
+                Set ranges or target centers; the planner aims inside each range.
+                Strictness widens or narrows the range when only centers are set.
               </p>
+              <.field for="profile-strictness" label="Adherence strictness">
+                <select
+                  id="profile-strictness"
+                  name="profile[strictness]"
+                  class="select select-bordered w-full"
+                >
+                  <option
+                    :for={value <- Profile.strictness_values()}
+                    value={value}
+                    selected={to_string(@form.strictness) == to_string(value)}
+                  >
+                    {value}
+                  </option>
+                </select>
+              </.field>
+              <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <.field for="profile-kcal-min" label="Calories min (kcal)">
+                  <input
+                    id="profile-kcal-min"
+                    type="number"
+                    min="0"
+                    step="1"
+                    class="input input-bordered w-full"
+                    name="profile[kcal_min]"
+                    value={@form.kcal_min}
+                  />
+                </.field>
+                <.field for="profile-kcal-max" label="Calories max (kcal)">
+                  <input
+                    id="profile-kcal-max"
+                    type="number"
+                    min="0"
+                    step="1"
+                    class="input input-bordered w-full"
+                    name="profile[kcal_max]"
+                    value={@form.kcal_max}
+                  />
+                </.field>
+                <.field for="profile-protein-min" label="Protein min (g)">
+                  <input
+                    id="profile-protein-min"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[protein_min_g]"
+                    value={@form.protein_min_g}
+                  />
+                </.field>
+                <.field for="profile-protein-max" label="Protein max (g)">
+                  <input
+                    id="profile-protein-max"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[protein_max_g]"
+                    value={@form.protein_max_g}
+                  />
+                </.field>
+                <.field for="profile-carbs-min" label="Carbs min (g)">
+                  <input
+                    id="profile-carbs-min"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[carbs_min_g]"
+                    value={@form.carbs_min_g}
+                  />
+                </.field>
+                <.field for="profile-carbs-max" label="Carbs max (g)">
+                  <input
+                    id="profile-carbs-max"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[carbs_max_g]"
+                    value={@form.carbs_max_g}
+                  />
+                </.field>
+                <.field for="profile-fat-min" label="Fat min (g)">
+                  <input
+                    id="profile-fat-min"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[fat_min_g]"
+                    value={@form.fat_min_g}
+                  />
+                </.field>
+                <.field for="profile-fat-max" label="Fat max (g)">
+                  <input
+                    id="profile-fat-max"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    class="input input-bordered w-full"
+                    name="profile[fat_max_g]"
+                    value={@form.fat_max_g}
+                  />
+                </.field>
+              </div>
               <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <.field for="profile-target-kcal" label="Daily calories (kcal)">
                   <input
@@ -945,6 +1051,15 @@ defmodule MiseWeb.PlanningLive do
       target_protein_g: nil,
       target_carbs_g: nil,
       target_fat_g: nil,
+      strictness: "balanced",
+      kcal_min: nil,
+      kcal_max: nil,
+      protein_min_g: nil,
+      protein_max_g: nil,
+      carbs_min_g: nil,
+      carbs_max_g: nil,
+      fat_min_g: nil,
+      fat_max_g: nil,
       tunables:
         Map.new(VarietyTunables.meal_types(), fn meal_type ->
           {meal_type, Profile.tunable_defaults(meal_type)}
@@ -975,7 +1090,16 @@ defmodule MiseWeb.PlanningLive do
         target_kcal: decimal_input(profile.target_kcal),
         target_protein_g: decimal_input(profile.target_protein_g),
         target_carbs_g: decimal_input(profile.target_carbs_g),
-        target_fat_g: decimal_input(profile.target_fat_g)
+        target_fat_g: decimal_input(profile.target_fat_g),
+        strictness: to_string(profile.strictness || :balanced),
+        kcal_min: decimal_input(profile.kcal_min),
+        kcal_max: decimal_input(profile.kcal_max),
+        protein_min_g: decimal_input(profile.protein_min_g),
+        protein_max_g: decimal_input(profile.protein_max_g),
+        carbs_min_g: decimal_input(profile.carbs_min_g),
+        carbs_max_g: decimal_input(profile.carbs_max_g),
+        fat_min_g: decimal_input(profile.fat_min_g),
+        fat_max_g: decimal_input(profile.fat_max_g)
       })
     else
       Map.merge(base, %{
@@ -988,7 +1112,16 @@ defmodule MiseWeb.PlanningLive do
         target_kcal: nil,
         target_protein_g: nil,
         target_carbs_g: nil,
-        target_fat_g: nil
+        target_fat_g: nil,
+        strictness: "balanced",
+        kcal_min: nil,
+        kcal_max: nil,
+        protein_min_g: nil,
+        protein_max_g: nil,
+        carbs_min_g: nil,
+        carbs_max_g: nil,
+        fat_min_g: nil,
+        fat_max_g: nil
       })
     end
   end
@@ -1018,7 +1151,16 @@ defmodule MiseWeb.PlanningLive do
         target_kcal: blank_to_nil(params["target_kcal"]),
         target_protein_g: blank_to_nil(params["target_protein_g"]),
         target_carbs_g: blank_to_nil(params["target_carbs_g"]),
-        target_fat_g: blank_to_nil(params["target_fat_g"])
+        target_fat_g: blank_to_nil(params["target_fat_g"]),
+        strictness: blank_to_nil(params["strictness"]) || "balanced",
+        kcal_min: blank_to_nil(params["kcal_min"]),
+        kcal_max: blank_to_nil(params["kcal_max"]),
+        protein_min_g: blank_to_nil(params["protein_min_g"]),
+        protein_max_g: blank_to_nil(params["protein_max_g"]),
+        carbs_min_g: blank_to_nil(params["carbs_min_g"]),
+        carbs_max_g: blank_to_nil(params["carbs_max_g"]),
+        fat_min_g: blank_to_nil(params["fat_min_g"]),
+        fat_max_g: blank_to_nil(params["fat_max_g"])
       })
     else
       base

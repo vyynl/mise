@@ -22,6 +22,7 @@ defmodule MiseWeb.Layouts do
     {:cookbooks, "/cookbooks", "Cookbooks", "hero-rectangle-stack"},
     {:shopping, "/shopping", "Shop", "hero-shopping-cart"},
     {:ingredients, "/pantry", "Pantry", "hero-archive-box"},
+    {:freezer, "/freezer", "Freezer", "hero-fridge"},
     {:chat, "/chat", "Chat", "hero-chat-bubble-left-right"},
     {:configure, "/settings/planning", "Configure", "hero-adjustments-horizontal"}
   ]
@@ -36,6 +37,7 @@ defmodule MiseWeb.Layouts do
   @secondary_nav [
     {:cookbooks, "/cookbooks", "Cookbooks", "hero-rectangle-stack"},
     {:ingredients, "/pantry", "Pantry", "hero-archive-box"},
+    {:freezer, "/freezer", "Freezer", "hero-fridge"},
     {:chat, "/chat", "Chat", "hero-chat-bubble-left-right"},
     {:configure, "/settings/planning", "Configure", "hero-adjustments-horizontal"}
   ]

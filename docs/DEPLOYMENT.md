@@ -179,3 +179,21 @@ Migrations run automatically when the container starts. Back up first; migration
 | LiveView keeps reconnecting behind a proxy | Allow WebSocket upgrades for `/live` and preserve the browser's `Host`/`Origin`. |
 | `/health` returns 503 | The database path and `/data` volume permissions; then `docker logs mise`. |
 | Backups are missing | `BACKUP_PATH` exists and is writable by the container user; check the `maintenance` queue in the logs. |
+
+### Decision model (`DECISION_MODEL_*`)
+
+Configured like the main LLM connection so any compatible Decisions API endpoint
+can be selected. Defaults are OpenRouter and the stable Perplexity Decider v1.2
+(v1.3 is currently on a short-term promo). For Flash use
+`~perplexity/pplx-decider-flash-latest` or pin a Flash version.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DECISION_MODEL_API_KEY` | unset | Enables the decision model for chat intent and recipe tagging. |
+| `DECISION_MODEL_BASE_URL` | `https://openrouter.ai/api/v1` | Base URL; `/decisions` is appended unless the URL already ends with it. |
+| `DECISION_MODEL_MODEL` | `perplexity/pplx-decider-v1.2` | Stable default. Use `~perplexity/pplx-decider-flash-latest` for Flash or `~perplexity/pplx-decider-latest` for the normal latest alias. |
+| `DECISION_MODEL_TIMEOUT_MS` | `30000` | Request timeout; a timeout falls back to the rule classifier. |
+
+Without a key, chat intent and recipe tagging use the deterministic rule and
+tagger fallbacks. Run `mix mise.decider.eval` against real chat messages and
+recipes before switching models.

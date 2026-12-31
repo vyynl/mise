@@ -46,6 +46,15 @@ defmodule Mise.Planning.Profile do
     field :target_protein_g, :decimal
     field :target_carbs_g, :decimal
     field :target_fat_g, :decimal
+    field :strictness, Ecto.Enum, values: [:relaxed, :balanced, :strict], default: :balanced
+    field :kcal_min, :decimal
+    field :kcal_max, :decimal
+    field :protein_min_g, :decimal
+    field :protein_max_g, :decimal
+    field :carbs_min_g, :decimal
+    field :carbs_max_g, :decimal
+    field :fat_min_g, :decimal
+    field :fat_max_g, :decimal
 
     belongs_to :user, Mise.Accounts.User
 
@@ -71,7 +80,16 @@ defmodule Mise.Planning.Profile do
       :target_kcal,
       :target_protein_g,
       :target_carbs_g,
-      :target_fat_g
+      :target_fat_g,
+      :strictness,
+      :kcal_min,
+      :kcal_max,
+      :protein_min_g,
+      :protein_max_g,
+      :carbs_min_g,
+      :carbs_max_g,
+      :fat_min_g,
+      :fat_max_g
     ])
     |> validate_required([
       :skill_level,
@@ -87,6 +105,15 @@ defmodule Mise.Planning.Profile do
     |> validate_number(:target_protein_g, greater_than_or_equal_to: 0)
     |> validate_number(:target_carbs_g, greater_than_or_equal_to: 0)
     |> validate_number(:target_fat_g, greater_than_or_equal_to: 0)
+    |> validate_number(:kcal_min, greater_than: 0)
+    |> validate_number(:kcal_max, greater_than: 0)
+    |> validate_number(:protein_min_g, greater_than_or_equal_to: 0)
+    |> validate_number(:protein_max_g, greater_than_or_equal_to: 0)
+    |> validate_number(:carbs_min_g, greater_than_or_equal_to: 0)
+    |> validate_number(:carbs_max_g, greater_than_or_equal_to: 0)
+    |> validate_number(:fat_min_g, greater_than_or_equal_to: 0)
+    |> validate_number(:fat_max_g, greater_than_or_equal_to: 0)
+    |> validate_range_order()
     |> validate_goal_block()
     |> unique_constraint(:user_id)
   end
@@ -119,6 +146,8 @@ defmodule Mise.Planning.Profile do
     end
   end
 
+  def strictness_values, do: [:relaxed, :balanced, :strict]
+
   @doc "Default profile attributes for a user who has not filled the form yet."
   def defaults do
     %{
@@ -126,7 +155,8 @@ defmodule Mise.Planning.Profile do
       availability: Availability.default(),
       time_budget_minutes: TimeBudgets.default(),
       leftover_preference: :eat_leftovers,
-      goals_opt_in: false
+      goals_opt_in: false,
+      strictness: :balanced
     }
   end
 
@@ -180,9 +210,50 @@ defmodule Mise.Planning.Profile do
     end
   end
 
+  defp validate_range_order(changeset) do
+    Enum.reduce(
+      [
+        {:kcal_min, :kcal_max},
+        {:protein_min_g, :protein_max_g},
+        {:carbs_min_g, :carbs_max_g},
+        {:fat_min_g, :fat_max_g}
+      ],
+      changeset,
+      fn {min_field, max_field}, acc ->
+        min = get_field(acc, min_field)
+        max = get_field(acc, max_field)
+
+        if min && max && Decimal.compare(min, max) == :gt do
+          add_error(acc, max_field, "must be greater than or equal to the minimum")
+        else
+          acc
+        end
+      end
+    )
+  end
+
   defp explicit_targets?(changeset) do
-    Enum.all?([:target_kcal, :target_protein_g, :target_carbs_g, :target_fat_g], fn field ->
-      not is_nil(get_field(changeset, field))
+    Enum.all?([:kcal, :protein_g, :carbs_g, :fat_g], fn metric ->
+      single = target_field(metric)
+      min_field = min_field(metric)
+      max_field = max_field(metric)
+
+      not is_nil(get_field(changeset, single)) or
+        (not is_nil(get_field(changeset, min_field)) and
+           not is_nil(get_field(changeset, max_field)))
     end)
   end
+
+  defp target_field(:kcal), do: :target_kcal
+  defp target_field(:protein_g), do: :target_protein_g
+  defp target_field(:carbs_g), do: :target_carbs_g
+  defp target_field(:fat_g), do: :target_fat_g
+  defp min_field(:kcal), do: :kcal_min
+  defp min_field(:protein_g), do: :protein_min_g
+  defp min_field(:carbs_g), do: :carbs_min_g
+  defp min_field(:fat_g), do: :fat_min_g
+  defp max_field(:kcal), do: :kcal_max
+  defp max_field(:protein_g), do: :protein_max_g
+  defp max_field(:carbs_g), do: :carbs_max_g
+  defp max_field(:fat_g), do: :fat_max_g
 end

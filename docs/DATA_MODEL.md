@@ -361,3 +361,19 @@ breakfast/lunch/dinner only, so snack planning is opt-in per weekday.
 6. Model cost is integer micro-USD in both the proposal and the turn log; no
    float money.
 
+## Food-first extensions
+
+- `recipes` adds `main_protein`, `skill_level`, `manual_tags` (locked human tag
+  fields), and `meal_tag_default_version` (2 for new recipes; older recipes with
+  lunch tags are listed in the bulk review at `/recipes/meal-tags`).
+- `recipe_ingredients.usage` marks `:frying_oil`; macros count an absorbed
+  fraction (default 10%) while shopping/waste stock the full amount.
+- `ingredients.prefill_source` records USDA name prefill while `source` remains
+  `:generic_pending_review` until reviewed.
+- `week_plan_slot_dishes` stores a slot's main/side/sauce dishes with per-dish
+  batch size, cooked/freezer source and optional `freezer_batch_id`.
+- `freezer_batches` stores cooked date and initial/remaining portions;
+  `freezer_deductions` is the unique approval ledger keyed by plan/slot/dish/
+  batch with `deducted|returned|consumed` status.
+- `planning_profiles` stores goal ranges (`*_min`/`*_max`) and `strictness`.
+- `cookbooks.auto_tags` stores the tag rule for auto-generated cookbooks.

@@ -72,7 +72,10 @@ does not attempt to isolate households from each other.
 - The database is unencrypted SQLite at rest. There is no application-level
   encryption for TOTP secrets or planning data.
 - LLM requests send the relevant prompt context to the configured provider
-  (DeepSeek by default). The app caches responses; it does not send nutrition
+  (DeepSeek by default for prose/planner; the configured `DECISION_MODEL_BASE_URL`
+  decision endpoint, OpenRouter/Perplexity Decider by default, for chat intent
+  and recipe tagging when `DECISION_MODEL_API_KEY` is set). The app caches
+  responses; it does not send nutrition
   data for a hidden-nutrition user (`Nutrition.filter/2` and the prompt
   constraint enforce that boundary).
 - There is no analytics or telemetry phone-home. Turn logs are content-free and

@@ -24,9 +24,11 @@ defmodule Mise.Llm.OpenAiCompatible do
 
   @impl true
   def complete(%Request{} = request) do
-    with {:ok, api_key} <- api_key(),
+    scope = request.connection || :llm
+
+    with {:ok, api_key} <- api_key(scope),
          {:ok, %Req.Response{status: 200, body: body}} <-
-           Req.post(url(), request_options(request, api_key)) do
+           Req.post(url(scope), request_options(request, api_key, scope)) do
       parse(body)
     else
       {:ok, %Req.Response{status: 429}} -> {:error, :rate_limited}
@@ -35,18 +37,18 @@ defmodule Mise.Llm.OpenAiCompatible do
     end
   end
 
-  defp request_options(request, api_key) do
+  defp request_options(request, api_key, scope) do
     [
-      json: request_body(request),
+      json: request_body(request, scope),
       headers: [{"authorization", "Bearer #{api_key}"}],
-      receive_timeout: config(:timeout_ms, @default_timeout),
+      receive_timeout: config(scope, :timeout_ms, @default_timeout),
       retry: false
-    ] ++ config(:req_options, [])
+    ] ++ config(scope, :req_options, [])
   end
 
-  defp request_body(request) do
+  defp request_body(request, scope) do
     %{
-      model: request.model || config(:model, @default_model),
+      model: request.model || config(scope, :model, @default_model),
       messages: [
         %{role: "system", content: request.system},
         %{role: "user", content: request.user}
@@ -80,22 +82,22 @@ defmodule Mise.Llm.OpenAiCompatible do
   defp token(value) when is_integer(value) and value >= 0, do: value
   defp token(_value), do: 0
 
-  defp api_key do
-    case config(:api_key) do
+  defp api_key(scope) do
+    case config(scope, :api_key) do
       key when is_binary(key) and key != "" -> {:ok, key}
       _ -> {:error, :missing_api_key}
     end
   end
 
-  defp url do
-    config(:base_url, @default_base_url)
+  defp url(scope) do
+    config(scope, :base_url, @default_base_url)
     |> String.trim_trailing("/")
     |> Kernel.<>("/chat/completions")
   end
 
-  defp config(key, default \\ nil) do
+  defp config(scope, key, default \\ nil) do
     :mise
-    |> Application.get_env(:llm, [])
+    |> Application.get_env(scope, [])
     |> Keyword.get(key, default)
   end
 end

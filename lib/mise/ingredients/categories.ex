@@ -38,6 +38,14 @@ defmodule Mise.Ingredients.Categories do
 
   @health_beauty ~w(shampoo soap lotion toothpaste deodorant)
 
+  @spice_words ~w(
+    salt pepper pepper_black black_pepper white_pepper paprika cumin coriander
+    coriander_seed cinnamon nutmeg clove cardamom saffron turmeric turmeric_powder
+    chilli_powder chili_powder cayenne curry_powder garam_masala oregano oregano_dried
+    thyme thyme_dried basil dill rosemary sage bay bay_leaf leaves allspice fennel_seed
+    mustard_seed star_anise sumac za_atar zaatar chili_flakes chilli_flakes
+  )
+
   @groups [
     {:spices, @spices},
     {:meat, @meat},
@@ -86,16 +94,29 @@ defmodule Mise.Ingredients.Categories do
     Enum.find(categories(), &(Atom.to_string(&1) == category))
   end
 
+  @doc "True when a free-text ingredient name looks like a spice or herb."
+  def spice?(name) when is_binary(name) do
+    key = name |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_")
+    Enum.any?(@spice_words, fn word -> key == word or String.contains?(key, word) end)
+  end
+
+  def spice?(_), do: false
+
   @doc "Best-effort category for a free-text ingredient name."
   def infer(name) when is_binary(name) do
     key = name |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_")
 
-    Enum.find_value(@groups, :misc, fn {category, words} ->
-      if matches?(key, words), do: category
-    end)
+    if spice_key?(key) do
+      :spices
+    else
+      Enum.find_value(@groups, :misc, &group_match(&1, key))
+    end
   end
 
   def infer(_), do: :misc
+
+  defp spice_key?(key), do: Enum.any?(@spice_words, &(key == &1 or String.contains?(key, &1)))
+  defp group_match({category, words}, key), do: if(matches?(key, words), do: category)
 
   @doc "Whether a category is assumed perishable when unknown."
   def perishable?(:produce), do: true

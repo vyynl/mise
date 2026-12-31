@@ -598,7 +598,8 @@ defmodule MiseWeb.IngredientsLiveTest do
 
     assert html =~ "Review queue"
     assert html =~ "1 of 2"
-    assert html =~ "Save &amp; next"
+    assert html =~ "Save changes"
+    refute has_element?(view, "button[phx-click=skip_queue]")
     assert html =~ "Queue One"
     assert has_element?(view, ~s(input[name="ingredient[canonical_name]"][value="Queue One"]))
 
@@ -619,10 +620,28 @@ defmodule MiseWeb.IngredientsLiveTest do
     assert has_element?(view, ~s(input[name="ingredient[canonical_name]"][value="Queue Two"]))
     assert Ingredients.get_ingredient!(first.id).canonical_name == "Queue One Updated"
 
-    html = view |> render_click("skip_queue", %{})
+    html =
+      view
+      |> form(
+        "form[phx-submit=update]",
+        %{
+          "ingredient[canonical_name]" => "Queue Two Updated",
+          "ingredient[category]" => "misc",
+          "ingredient[default_unit]" => "each"
+        }
+      )
+      |> render_submit()
+
     assert html =~ "Review queue complete."
     refute has_element?(view, "#ingredient-review-queue-progress")
-    assert Ingredients.get_ingredient!(second.id).canonical_name == "Queue Two"
+    assert Ingredients.get_ingredient!(second.id).canonical_name == "Queue Two Updated"
+
+    # Closing the dialog leaves the queue (simulated server close event).
+    {:ok, _stub} = Ingredients.find_or_create_stub("Close Queue Pending")
+    view |> render_click("review_pending", %{})
+    assert has_element?(view, "#ingredient-review-queue-progress")
+    _html = view |> render_click("review_queue_closed", %{"id" => "ingredient-editor"})
+    refute has_element?(view, "#ingredient-review-queue-progress")
   end
 
   test "offers camera scanning with manual entry as the fallback", %{conn: conn} do

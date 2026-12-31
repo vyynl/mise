@@ -717,6 +717,34 @@ defmodule MiseWeb.RecipeImportLive do
                       class="input input-bordered w-full"
                     />
                   </.field>
+                  <.field for="import-main-protein" label="Main protein">
+                    <input
+                      id="import-main-protein"
+                      type="text"
+                      name="import[main_protein]"
+                      value={Map.get(@proposal, :main_protein)}
+                      placeholder="chicken, tofu, legumes…"
+                      class="input input-bordered w-full"
+                    />
+                  </.field>
+                  <.field for="import-skill" label="Skill level (1 easiest – 5 hardest)">
+                    <select
+                      id="import-skill"
+                      name="import[skill_level]"
+                      class="select select-bordered w-full"
+                    >
+                      <option value="" selected={is_nil(Map.get(@proposal, :skill_level))}>
+                        Unknown
+                      </option>
+                      <option
+                        :for={level <- 1..5}
+                        value={level}
+                        selected={Map.get(@proposal, :skill_level) == level}
+                      >
+                        {level}
+                      </option>
+                    </select>
+                  </.field>
                   <.field for="import-servings" label="Servings">
                     <input
                       id="import-servings"
@@ -773,7 +801,10 @@ defmodule MiseWeb.RecipeImportLive do
                     id={"import-#{field}"}
                     name={"import[#{field}]"}
                     label={label}
-                    checked={Map.get(Recipe.default_meal_tags(@proposal.role), field, false)}
+                    checked={
+                      Map.get(@proposal, field) ||
+                        Map.get(Recipe.default_meal_tags(@proposal.role), field, false)
+                    }
                   />
                 </div>
               </fieldset>
@@ -1108,20 +1139,87 @@ defmodule MiseWeb.RecipeImportLive do
     notes =
       if Map.has_key?(params, "notes"), do: blank_to_nil(params["notes"]), else: proposal.notes
 
-    proposal
-    |> Map.put(:title, blank_to_nil(params["title"]) || proposal.title)
-    |> Map.put(:role, preview_role(params["role"], proposal.role))
-    |> Map.put(:cuisine, blank_to_nil(params["cuisine"]))
-    |> Map.put(:notes, notes)
-    |> Map.put(:servings, integer(params["servings"]) || proposal.servings)
-    |> Map.put(:prep_minutes, integer(params["prep_minutes"]))
-    |> Map.put(:cook_minutes, integer(params["cook_minutes"]))
-    |> Map.put(:active_minutes, integer(params["active_minutes"]))
-    |> Map.put(:instructions, instructions_from_params(proposal, params))
-    |> Map.put(
-      :ingredients,
-      merge_ingredient_rows(proposal.ingredients, params["ingredients"], section_titles)
-    )
+    role = preview_role(params["role"], proposal.role)
+    meal = preview_meal_tags(params, proposal, role)
+
+    updated =
+      proposal
+      |> Map.put(:title, blank_to_nil(params["title"]) || proposal.title)
+      |> Map.put(:role, role)
+      |> Map.put(:cuisine, preview_string(params, "cuisine", proposal.cuisine))
+      |> Map.put(
+        :main_protein,
+        preview_string(params, "main_protein", Map.get(proposal, :main_protein))
+      )
+      |> Map.put(:skill_level, preview_skill(params, proposal))
+      |> Map.put(:notes, notes)
+      |> Map.put(:servings, integer(params["servings"]) || proposal.servings)
+      |> Map.put(:prep_minutes, integer(params["prep_minutes"]))
+      |> Map.put(:cook_minutes, integer(params["cook_minutes"]))
+      |> Map.put(:active_minutes, integer(params["active_minutes"]))
+      |> Map.put(:instructions, instructions_from_params(proposal, params))
+      |> Map.put(
+        :ingredients,
+        merge_ingredient_rows(proposal.ingredients, params["ingredients"], section_titles)
+      )
+      |> Map.merge(meal)
+
+    lock_preview_tags(updated)
+  end
+
+  defp preview_string(params, key, current) do
+    if Map.has_key?(params, key), do: blank_to_nil(params[key]), else: current
+  end
+
+  defp preview_skill(params, proposal) do
+    if Map.has_key?(params, "skill_level") do
+      case integer(params["skill_level"]) do
+        level when level in 1..5 -> level
+        _ -> nil
+      end
+    else
+      Map.get(proposal, :skill_level)
+    end
+  end
+
+  defp preview_meal_tags(params, proposal, role) do
+    for field <- [:meal_breakfast, :meal_lunch, :meal_dinner, :meal_snacks], into: %{} do
+      key = Atom.to_string(field)
+
+      value =
+        if Map.has_key?(params, key) do
+          params[key] == "true"
+        else
+          Map.get(proposal, field) || Map.get(Recipe.default_meal_tags(role), field, false)
+        end
+
+      {field, value}
+    end
+  end
+
+  defp lock_preview_tags(proposal) do
+    baseline = Map.get(proposal, :tag_baseline, %{})
+    locked = Map.get(proposal, :manual_tags, [])
+
+    fields = [
+      {:cuisine, "cuisine"},
+      {:main_protein, "main_protein"},
+      {:skill_level, "skill_level"},
+      {:role, "role"},
+      {:meal_breakfast, "meal_breakfast"},
+      {:meal_lunch, "meal_lunch"},
+      {:meal_dinner, "meal_dinner"},
+      {:meal_snacks, "meal_snacks"}
+    ]
+
+    changed =
+      Enum.filter(fields, fn {field, _name} ->
+        Map.has_key?(baseline, field) and
+          to_string(Map.get(proposal, field)) != to_string(Map.get(baseline, field))
+      end)
+      |> Enum.map(&elem(&1, 1))
+
+    Map.put(proposal, :manual_tags, Enum.uniq(locked ++ changed))
   end
 
   defp preview_role(nil, current), do: current

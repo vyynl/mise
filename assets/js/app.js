@@ -209,6 +209,19 @@ const CopyLink = {
   },
 }
 
+const DialogClose = {
+  mounted() {
+    this.onClose = () => {
+      const event = this.el.dataset.closeEvent
+      if (event) this.pushEvent(event, {id: this.el.id})
+    }
+    this.el.addEventListener("close", this.onClose)
+  },
+  destroyed() {
+    if (this.onClose) this.el.removeEventListener("close", this.onClose)
+  },
+}
+
 const RatingPicker = {
   mounted() {
     this.fills = Array.from(this.el.querySelectorAll("[data-star-fill]"))
@@ -331,7 +344,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, MarkdownEditor, BarcodeScanner, ChatScroll, ChatComposer, CopyLink, ViewPreference, RatingPicker},
+  hooks: {...colocatedHooks, ShoppingOutbox, ConnectionStatus, IngredientReorder, MarkdownEditor, BarcodeScanner, ChatScroll, ChatComposer, CopyLink, ViewPreference, RatingPicker, DialogClose},
 })
 
 // Show progress bar on live navigation and form submits

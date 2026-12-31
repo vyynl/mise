@@ -877,3 +877,20 @@ the page is served over HTTPS or localhost; manual entry remains the fallback.
 Cookbook-photo import uses `LLM_API_KEY` and `deepseek-flash` by default, so
 one key covers text and images. `LLM_VISION_*` overrides remain available for
 another vision provider. Nothing in the MVP remains unimplemented.
+
+## Decision-model routing (Perplexity Decider)
+
+`Mise.Llm` keeps a separate `:decider` connection beside the text/vision
+`:llm` connection. `router.classify` and `recipe.tag` route there when
+`DECISION_MODEL_API_KEY` is configured; `Mise.Llm.Decisions` posts typed
+questions to `POST /decisions` on the configured `DECISION_MODEL_BASE_URL`
+(OpenRouter with stable Perplexity Decider v1.2 by default; Flash latest/v1.3
+opt-in) and converts answers back into the schema-validated JSON
+payloads. When configured, the decider classifies every chat turn first; the
+deterministic rule classifier takes over when no key is loaded or the decider
+times out/errors/returns unusable output. Recipe tags have a deterministic
+fallback. Classifier calls receive the recent conversation history and socket
+state (`last_intent`, `pending`, `proposal_pending`) so short follow-ups such as
+"yep, that works" resolve against the assistant's previous question; clarifying
+a classified action stores it as `pending` for the next turn. Ambiguous or
+low-confidence model results clarify rather than commit. See [ADR 0018](ADRs/0018-perplexity-decider-routing.md).

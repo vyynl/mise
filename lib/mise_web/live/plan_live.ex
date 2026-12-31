@@ -47,6 +47,9 @@ defmodule MiseWeb.PlanLive do
       |> assign(:week_plan, nil)
       |> assign(:week_start, nil)
       |> assign(:slots, [])
+      |> assign(:dishes, %{})
+      |> assign(:range_status, nil)
+      |> assign(:range_notice_dismissed, false)
       |> assign(:prep_sessions, [])
       |> assign(:prep_by_date, %{})
       |> assign(:prep_by_id, %{})
@@ -196,6 +199,65 @@ defmodule MiseWeb.PlanLive do
     end
   end
 
+  def handle_event("dismiss_range_notice", _params, socket) do
+    {:noreply, assign(socket, :range_notice_dismissed, true)}
+  end
+
+  def handle_event("loosen_range", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} ->
+        case Planner.propose(socket.assigns.week_plan,
+               show_nutrition: user.show_nutrition,
+               strictness_override: :relaxed
+             ) do
+          {:ok, proposal} ->
+            {:noreply,
+             socket
+             |> assign(:proposal, proposal)
+             |> assign(:proposal_recipes, load_proposal_recipes(proposal))
+             |> assign(:range_notice_dismissed, true)
+             |> put_flash(:info, "A looser-range proposal is ready to review.")}
+
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "Could not adjust the range for this week.")}
+        end
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  def handle_event(
+        "convert_freezer_to_cooked",
+        %{"slot_id" => slot_id, "dish_id" => dish_id},
+        socket
+      ) do
+    with {:ok, user} <- MiseWeb.LiveAuth.authorize(socket),
+         %Slot{} = slot <- WeekPlans.get_slot(parse_id_or_nil(slot_id)),
+         :ok <- WeekPlans.authorize_slot_edit(slot, user),
+         dishes <- Map.get(socket.assigns.dishes, slot.id, []),
+         %{} = target <- Enum.find(dishes, &(to_string(&1.id) == to_string(dish_id))) do
+      attrs = converted_dishes(dishes, target)
+
+      case WeekPlans.set_slot_dishes(slot, attrs) do
+        {:ok, _updated} ->
+          {:noreply,
+           socket
+           |> load_week()
+           |> sync_shopping()
+           |> put_flash(
+             :info,
+             "Converted to a new cooked batch. Its ingredients will be shopped."
+           )}
+
+        {:error, _} ->
+          {:noreply, put_flash(socket, :error, "Could not convert that freezer dish.")}
+      end
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Could not convert that freezer dish.")}
+    end
+  end
+
   def handle_event("save_slot", %{"slot" => params}, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, user} -> save_slot(socket, user, params)
@@ -313,6 +375,22 @@ defmodule MiseWeb.PlanLive do
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
+  defp converted_dishes(dishes, target) do
+    Enum.map(dishes, fn dish ->
+      if dish.id == target.id do
+        %{recipe_id: dish.recipe_id, part: dish.part, batch_size: 1, source: :cooked}
+      else
+        %{
+          recipe_id: dish.recipe_id,
+          part: dish.part,
+          batch_size: dish.batch_size,
+          source: dish.source,
+          freezer_batch_id: dish.freezer_batch_id
+        }
+      end
+    end)
+  end
+
   defp open_block_editor(socket, user, id) do
     case Schedule.get_block(parse_id_or_nil(id)) do
       nil ->
@@ -383,6 +461,26 @@ defmodule MiseWeb.PlanLive do
           <.badge :if={!@week_plan.approved_at} tone={:warning}>draft</.badge>
         </div>
       </div>
+
+      <section
+        :if={@range_status != nil and @range_status.outside? and not @range_notice_dismissed}
+        id="range-outside-notice"
+        class="mt-4 rounded-field border border-warning/50 bg-warning/10 p-3 text-sm"
+      >
+        <p class="font-medium">This week falls outside your goal range.</p>
+        <p class="mt-1 muted">
+          You can keep this plan, loosen this week's range for a new proposal, or swap a meal
+          in the plan below.
+        </p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <button type="button" class="btn btn-outline btn-sm" phx-click="loosen_range">
+            Loosen this week's range
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" phx-click="dismiss_range_notice">
+            Keep this plan
+          </button>
+        </div>
+      </section>
 
       <.calendar_preview
         :if={@week_plan}
@@ -476,6 +574,7 @@ defmodule MiseWeb.PlanLive do
                     prep_by_id={@prep_by_id}
                     users_by_id={@users_by_id}
                     recipes={@recipes}
+                    dishes={@dishes}
                   />
                 </div>
 
@@ -491,6 +590,7 @@ defmodule MiseWeb.PlanLive do
                       prep_by_id={@prep_by_id}
                       users_by_id={@users_by_id}
                       recipes={@recipes}
+                      dishes={@dishes}
                     />
                   </div>
                 </details>
@@ -544,6 +644,8 @@ defmodule MiseWeb.PlanLive do
               prep_sessions={@prep_sessions}
               users={@users}
               users_by_id={@users_by_id}
+              dishes={@dishes}
+              recipes={@recipes}
             />
           </div>
         <% else %>
@@ -851,12 +953,14 @@ defmodule MiseWeb.PlanLive do
   attr :prep_by_id, :map, required: true
   attr :users_by_id, :map, required: true
   attr :recipes, :map, required: true
+  attr :dishes, :map, default: %{}
 
   defp slot_row(assigns) do
     assigns =
       assign(assigns,
         recipe_id: display_recipe_id(assigns.slot, assigns.slots, assigns.prep_by_id),
-        active_text: slot_active_text(assigns.slot, assigns.slots, assigns.recipes)
+        active_text: slot_active_text(assigns.slot, assigns.slots, assigns.recipes),
+        dish_ids: Map.get(assigns.dishes, assigns.slot.id, [])
       )
 
     ~H"""
@@ -873,8 +977,16 @@ defmodule MiseWeb.PlanLive do
         "min-w-0 flex-1 truncate text-sm",
         is_nil(@slot.recipe_id) && "muted"
       ]}>
-        {recipe_title(@recipes, @recipe_id) ||
-          if(@slot.source == :leftover, do: "Leftovers", else: "No recipe yet")}
+        <%= cond do %>
+          <% @slot.source == :leftover -> %>
+            Leftovers
+          <% @dish_ids != [] -> %>
+            {Enum.map_join(@dish_ids, " + ", fn dish ->
+              dish_title(dish, @recipes)
+            end)}
+          <% true -> %>
+            {recipe_title(@recipes, @recipe_id) || "No recipe yet"}
+        <% end %>
       </span>
       <span :if={@slot.source == :leftover and @active_text} class="hidden text-xs muted sm:inline">
         {@active_text}
@@ -903,6 +1015,8 @@ defmodule MiseWeb.PlanLive do
   attr :prep_sessions, :list, required: true
   attr :users, :list, required: true
   attr :users_by_id, :map, required: true
+  attr :dishes, :map, default: %{}
+  attr :recipes, :map, default: %{}
 
   defp slot_editor(assigns) do
     ~H"""
@@ -994,6 +1108,25 @@ defmodule MiseWeb.PlanLive do
         A leftover points at either an earlier meal or a prep session. Skipping
         means “I'll have my usual”; assumed meals apply when configured.
       </p>
+      <div
+        :if={Enum.any?(Map.get(@dishes, @slot.id, []), &(&1.source == :freezer))}
+        class="rounded-field border border-warning/50 bg-warning/10 p-2 text-xs"
+      >
+        <p class="font-medium">This meal uses freezer portions.</p>
+        <p class="mt-1 muted">
+          If there aren't enough portions, approve will block and you can cook a new batch.
+        </p>
+        <button
+          :for={dish <- Enum.filter(Map.get(@dishes, @slot.id, []), &(&1.source == :freezer))}
+          type="button"
+          class="btn btn-outline btn-xs mt-2"
+          phx-click="convert_freezer_to_cooked"
+          phx-value-slot_id={@slot.id}
+          phx-value-dish_id={dish.id}
+        >
+          Cook a new batch: {dish_title(dish, @recipes)}
+        </button>
+      </div>
 
       <div class="flex justify-end gap-2">
         <button type="submit" class="btn btn-primary btn-sm" phx-disable-with="Saving…">
@@ -1829,9 +1962,18 @@ defmodule MiseWeb.PlanLive do
       week_plan ->
         slots = WeekPlans.list_slots(week_plan)
         prep_sessions = WeekPlans.list_prep_sessions(week_plan)
+        dishes = WeekPlans.list_dishes(week_plan)
+
+        dish_recipe_ids =
+          dishes
+          |> Map.values()
+          |> List.flatten()
+          |> Enum.map(& &1.recipe_id)
 
         recipe_ids =
-          (Enum.map(slots, & &1.recipe_id) ++ Enum.map(prep_sessions, & &1.recipe_id))
+          (Enum.map(slots, & &1.recipe_id) ++
+             Enum.map(prep_sessions, & &1.recipe_id) ++
+             dish_recipe_ids)
           |> Enum.reject(&is_nil/1)
           |> Enum.uniq()
 
@@ -1849,6 +1991,14 @@ defmodule MiseWeb.PlanLive do
         socket
         |> assign(:week_plan, week_plan)
         |> assign(:slots, slots)
+        |> assign(:dishes, dishes)
+        |> assign(
+          :range_status,
+          if(socket.assigns.current_user.show_nutrition,
+            do: Planner.range_status(week_plan),
+            else: nil
+          )
+        )
         |> assign(:blocks_by_date, Enum.group_by(occurrences, & &1.date))
         |> assign(
           :calendar_budgets,
@@ -2745,6 +2895,16 @@ defmodule MiseWeb.PlanLive do
     case Map.get(recipes, recipe_id) do
       nil -> nil
       recipe -> recipe.title
+    end
+  end
+
+  defp dish_title(dish, recipes) do
+    title = recipe_title(recipes, dish.recipe_id) || "Freezer item"
+
+    if dish.source == :freezer do
+      title <> " (freezer)"
+    else
+      title
     end
   end
 

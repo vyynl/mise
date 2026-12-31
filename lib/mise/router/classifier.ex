@@ -62,6 +62,11 @@ defmodule Mise.Router.Classifier do
     {"recipe.edit",
      ~r/^(?:please\s+)?(?:change|set)\s+(?<from>.+?)\s+(?:servings|portions)\s+to\s+(?<value>\d+)$/iu,
      :servings_edit},
+    {"recipe.create",
+     ~r/^(?:please\s+)?(?:create|make|write|draft|add)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?recipe\s+(?:for|of|using|with|from)\s+(?<description>.+)$/iu,
+     :description},
+    {"recipe.discover",
+     ~r/^(?:please\s+)?something\s+(?:different|quick|easy|new|for|that|to\b)/iu, :query},
     {"recipe.split", ~r/^(?:please\s+)?split\s+(?<from>.+?)\s+into\s+(?<parts>.+)$/iu, :split},
     {"recipe.pair", ~r/^(?:please\s+)?pair\s+(?<from>.+?)\s+with\s+(?<to>.+)$/iu, :pair},
     {"recipe.edit", ~r/^(?:please\s+)?(?:edit|change|update)\b.*\brecipe\b/iu, :empty},
@@ -172,6 +177,9 @@ defmodule Mise.Router.Classifier do
 
   defp entities(:item, captures, _text, _state), do: %{name: clean_item(captures["item"])}
   defp entities(:add_item, captures, _text, _state), do: parse_item(captures["item"])
+
+  defp entities(:description, captures, _text, _state),
+    do: %{description: String.trim(captures["description"])}
 
   defp entities(:query, _captures, text, _state) do
     %{query: text, source: discovery_source(text)}

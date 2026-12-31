@@ -35,6 +35,9 @@ defmodule Mise.Recipes.InternalApi do
   @doc "Core ingredient lines, preloaded with their catalog ingredient."
   def core_ingredients(recipe), do: Recipes.core_ingredients(recipe)
 
+  @doc "Core lines plus component sub-recipes scaled relative to one parent batch."
+  def expanded_ingredients(recipe, opts \\ []), do: Recipes.expanded_ingredients(recipe, opts)
+
   @doc "Cooked portion weight per serving, or `:unknown`."
   def portion_weight(recipe), do: Recipes.portion_weight(recipe)
 
@@ -44,6 +47,8 @@ defmodule Mise.Recipes.InternalApi do
   @doc "Component recipes (genuine parts) and recommendation links."
   def components(recipe), do: Recipes.components(recipe)
   def recommendations(recipe), do: Recipes.recommendations(recipe)
+  def suggested_companions(recipe), do: Recipes.suggested_companions(recipe)
+  def substitutes(recipe), do: Recipes.substitutes(recipe)
 
   @doc "Reassigns recipe lines and ingredient links during a catalog merge."
   def reassign_ingredient(from_id, to_id), do: Recipes.reassign_ingredient(from_id, to_id)

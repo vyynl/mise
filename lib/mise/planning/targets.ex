@@ -90,20 +90,110 @@ defmodule Mise.Planning.Targets do
   """
   def resolve(%Profile{} = profile) do
     explicit = %{
-      kcal: profile.target_kcal,
-      protein_g: profile.target_protein_g,
-      carbs_g: profile.target_carbs_g,
-      fat_g: profile.target_fat_g
+      kcal: explicit_value(profile, :kcal),
+      protein_g: explicit_value(profile, :protein_g),
+      carbs_g: explicit_value(profile, :carbs_g),
+      fat_g: explicit_value(profile, :fat_g)
     }
 
-    if complete?(explicit) do
-      {:ok, explicit}
-    else
-      case derive(profile) do
-        {:ok, derived} -> {:ok, Map.merge(derived, compact(explicit))}
-        :incomplete -> :incomplete
+    base_result =
+      if complete?(explicit) do
+        {:ok, explicit}
+      else
+        case derive(profile) do
+          {:ok, derived} -> {:ok, Map.merge(derived, compact(explicit))}
+          :incomplete -> :incomplete
+        end
       end
+
+    with {:ok, base} <- base_result do
+      {:ok, add_ranges(base, profile)}
     end
+  end
+
+  @doc "Tolerance applied to derived/single targets by strictness setting."
+  def strictness_tolerance(:relaxed), do: Decimal.new("0.15")
+  def strictness_tolerance(:strict), do: Decimal.new("0.05")
+  def strictness_tolerance(_balanced), do: Decimal.new("0.10")
+
+  defp explicit_value(profile, :kcal),
+    do: profile.target_kcal || range_midpoint(profile.kcal_min, profile.kcal_max)
+
+  defp explicit_value(profile, :protein_g),
+    do: profile.target_protein_g || range_midpoint(profile.protein_min_g, profile.protein_max_g)
+
+  defp explicit_value(profile, :carbs_g),
+    do: profile.target_carbs_g || range_midpoint(profile.carbs_min_g, profile.carbs_max_g)
+
+  defp explicit_value(profile, :fat_g),
+    do: profile.target_fat_g || range_midpoint(profile.fat_min_g, profile.fat_max_g)
+
+  defp range_midpoint(%Decimal{} = min, %Decimal{} = max) do
+    Decimal.div(Decimal.add(min, max), Decimal.new(2)) |> Decimal.round(1)
+  end
+
+  defp range_midpoint(_, _), do: nil
+
+  defp add_ranges(base, profile) do
+    tolerance = strictness_tolerance(profile.strictness || :balanced)
+
+    base
+    |> put_range(:kcal, :kcal_min, :kcal_max, profile.kcal_min, profile.kcal_max, tolerance)
+    |> put_range(
+      :protein_g,
+      :protein_min_g,
+      :protein_max_g,
+      profile.protein_min_g,
+      profile.protein_max_g,
+      tolerance
+    )
+    |> put_range(
+      :carbs_g,
+      :carbs_min_g,
+      :carbs_max_g,
+      profile.carbs_min_g,
+      profile.carbs_max_g,
+      tolerance
+    )
+    |> put_range(:fat_g, :fat_min_g, :fat_max_g, profile.fat_min_g, profile.fat_max_g, tolerance)
+    |> Map.put(:strictness, profile.strictness || :balanced)
+  end
+
+  defp put_range(map, value_key, min_key, max_key, explicit_min, explicit_max, tolerance) do
+    value = Map.fetch!(map, value_key)
+
+    {min, max} =
+      case {explicit_min, explicit_max} do
+        {%Decimal{} = min, %Decimal{} = max} ->
+          {min, max}
+
+        {%Decimal{} = min, _} ->
+          {min,
+           Decimal.max(
+             Decimal.mult(value, Decimal.add(Decimal.new(1), tolerance)) |> Decimal.round(1),
+             min
+           )}
+
+        {_, %Decimal{} = max} ->
+          {Decimal.max(
+             Decimal.sub(value, Decimal.mult(value, tolerance)) |> Decimal.round(1),
+             Decimal.new(0)
+           ), max}
+
+        _ ->
+          min =
+            value
+            |> Decimal.mult(Decimal.sub(Decimal.new(1), tolerance))
+            |> Decimal.round(1)
+            |> Decimal.max(Decimal.new(0))
+
+          max = value |> Decimal.mult(Decimal.add(Decimal.new(1), tolerance)) |> Decimal.round(1)
+          {min, max}
+      end
+
+    map
+    |> Map.put(min_key, min)
+    |> Map.put(max_key, max)
   end
 
   defp complete?(map), do: Enum.all?(Map.values(map), &match?(%Decimal{}, &1))

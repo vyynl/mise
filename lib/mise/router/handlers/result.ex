@@ -22,6 +22,9 @@ defmodule Mise.Router.Handlers.Result do
           | :shopping_removed
           | :shopping_moved
           | :profile_goals_set
+          | :recipe_draft
+          | :recipe_created
+          | :recipe_adapted
 
   @type t :: %__MODULE__{kind: kind(), data: map(), value: term()}
 

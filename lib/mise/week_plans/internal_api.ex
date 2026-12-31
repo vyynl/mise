@@ -16,6 +16,12 @@ defmodule Mise.WeekPlans.InternalApi do
   def get_slot(id), do: WeekPlans.get_slot(id)
   def last_cooked_on(recipe_id), do: WeekPlans.last_cooked_on(recipe_id)
 
+  @doc "Dishes per slot id, with legacy single-recipe slots synthesized."
+  def dishes(week_plan), do: WeekPlans.list_dishes(week_plan)
+
+  @doc "Replaces dishes on a slot."
+  def set_slot_dishes(slot, attrs_list), do: WeekPlans.set_slot_dishes(slot, attrs_list)
+
   @doc "Batch-prep producers for a plan."
   def prep_sessions(week_plan), do: WeekPlans.list_prep_sessions(week_plan)
 

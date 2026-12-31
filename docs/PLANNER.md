@@ -349,3 +349,34 @@ nutrition language.
   `Planner.approve/2` and `Planner.apply/3`; they must never set the approval
   columns directly. Chat cannot yet apply proposal slot overrides or resolve
   waste by adding/dropping a recipe, those clarify and point at this page.
+
+## Food-first planner extensions
+
+### Goal ranges and strictness
+
+Profiles store optional min/max ranges per macro and a `strictness`
+(`relaxed` ±15%, `balanced` ±10%, `strict` ±5%) used when only centers or
+body-metric estimates are available. The solver penalizes only distance outside
+the range. When a nutrition-visible week falls outside the range, the plan page
+offers a non-blocking choice: keep the plan or loosen this week's range.
+
+### Multi-dish slots and pairings
+
+`week_plan_slot_dishes` lets one slot hold a main plus sides/sauces with
+per-dish batch sizes. Lunch and dinner require an `:entree` main; sides and
+sauces can never fill them alone. `pairing` and `served_with` recipe links are
+offered as companion sides/sauces (checkbox in the add-to-plan drawer) and
+tried by the solver; `substitute` links are swaps only, never add-ons. Every
+dish contributes to nutrition, active/elapsed time, waste, leftovers and the
+shopping list. Component (`component_of`) recipe ingredients are expanded and
+scaled into shopping without double counting. Frying oil contributes an
+absorbed fraction to macros but remains fully stocked.
+
+### Scoring, fiber/vegetables and freezer
+
+Small waste differences (default 50 g mass / 0.25 count units) bucket into a
+tie so nutrition, overlap, variety and non-penalizing fiber/vegetable bonuses
+still matter; exact waste breaks the final tie. Freezer batches can fill meal
+slots up to their remaining portions; shopping skips freezer dish ingredients
+but keeps fresh sides. Approval deducts portions once; unapproval or any plan
+edit returns future unconsumed portions. See [ADR 0017](ADRs/0017-multi-dish-and-freezer-portions.md).

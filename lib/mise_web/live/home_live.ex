@@ -65,6 +65,39 @@ defmodule MiseWeb.HomeLive do
   def handle_info(_message, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_event("add_discover", %{"id" => id}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} ->
+        recipe_id =
+          case Integer.parse(to_string(id)) do
+            {n, _} -> n
+            :error -> nil
+          end
+
+        next_week = Date.add(Mise.Week.start(Date.utc_today()), 7)
+
+        case recipe_id && Mise.WeekPlans.schedule_recipe(recipe_id, next_week, :dinner, user) do
+          {:ok, slot} ->
+            _ = Mise.ShoppingList.sync_for_plan(slot.week_plan_id)
+
+            {:noreply,
+             socket
+             |> put_flash(
+               :info,
+               "Added to dinner on #{Calendar.strftime(slot.date, "%a %d %b")}."
+             )
+             |> assign_async(:summary, fn -> {:ok, %{summary: Dashboard.summary(user)}} end)}
+
+          _ ->
+            {:noreply, put_flash(socket, :error, "Could not add that recipe to next week.")}
+        end
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  @impl true
   def render(assigns) do
     ~H"""
     <%= if @current_user do %>
@@ -91,6 +124,7 @@ defmodule MiseWeb.HomeLive do
               nutrition={@summary.result.nutrition}
             />
             <.today_section summary={@summary.result} />
+            <.discover_section recipes={@summary.result.discover_weekly} />
             <.featured_section recipes={@summary.result.featured} />
             <.action_strip summary={@summary.result} />
           </div>
@@ -250,7 +284,7 @@ defmodule MiseWeb.HomeLive do
             {format_macro(@nutrition.daily.total.kcal)}
           </p>
           <p class="text-xs muted">
-            of {format_macro(@nutrition.target.kcal)} kcal today
+            target {range_text(@nutrition.target, :kcal, "kcal")} today
           </p>
         </div>
 
@@ -259,18 +293,24 @@ defmodule MiseWeb.HomeLive do
             label="Protein"
             value={@nutrition.daily.total.protein_g}
             target={@nutrition.target.protein_g}
+            target_min={@nutrition.target[:protein_min_g]}
+            target_max={@nutrition.target[:protein_max_g]}
             tone={:protein}
           />
           <.macro_row
             label="Carbs"
             value={@nutrition.daily.total.carbs_g}
             target={@nutrition.target.carbs_g}
+            target_min={@nutrition.target[:carbs_min_g]}
+            target_max={@nutrition.target[:carbs_max_g]}
             tone={:carbs}
           />
           <.macro_row
             label="Fat"
             value={@nutrition.daily.total.fat_g}
             target={@nutrition.target.fat_g}
+            target_min={@nutrition.target[:fat_min_g]}
+            target_max={@nutrition.target[:fat_max_g]}
             tone={:fat}
           />
         </div>
@@ -314,6 +354,8 @@ defmodule MiseWeb.HomeLive do
   attr :label, :string, required: true
   attr :value, :any, required: true
   attr :target, :any, required: true
+  attr :target_min, :any, default: nil
+  attr :target_max, :any, default: nil
   attr :unit, :string, default: "g"
   attr :tone, :atom, required: true, values: [:protein, :carbs, :fat]
 
@@ -339,7 +381,7 @@ defmodule MiseWeb.HomeLive do
         </div>
       </div>
       <span class="whitespace-nowrap text-right muted tabular-nums">
-        {format_macro(@value)} {@unit} / {format_macro(@target)} {@unit}
+        {format_macro(@value)} {@unit} / {format_range(@target_min, @target_max, @target, @unit)}
       </span>
     </div>
     """
@@ -348,6 +390,9 @@ defmodule MiseWeb.HomeLive do
   defp macro_bar_class(:protein), do: "bg-primary"
   defp macro_bar_class(:carbs), do: "bg-warning"
   defp macro_bar_class(:fat), do: "bg-accent"
+
+  defp macro_percent(:unknown, _target), do: 0
+  defp macro_percent(nil, _target), do: 0
 
   defp macro_percent(value, target) do
     with {:ok, value} <- macro_decimal(value),
@@ -495,6 +540,42 @@ defmodule MiseWeb.HomeLive do
 
   attr :recipes, :list, required: true
 
+  defp discover_section(assigns) do
+    ~H"""
+    <section :if={@recipes != []} class="space-y-3" aria-labelledby="discover-weekly-heading">
+      <div class="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 id="discover-weekly-heading" class="display-lg">Discover Weekly</h2>
+          <p class="text-sm muted">A fresh rotation of recipes ready to add to next week.</p>
+        </div>
+      </div>
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <article :for={recipe <- @recipes} class="index-card flex flex-col gap-2 p-4">
+          <.link navigate={~p"/recipes/#{recipe.id}"} class="font-display text-lg font-semibold link">
+            {recipe.title}
+          </.link>
+          <p class="text-xs muted">
+            {recipe.servings} servings · {recipe.cuisine || "cuisine unknown"}
+          </p>
+          <p :if={recipe.notes} class="line-clamp-2 text-sm opacity-75">
+            {MiseWeb.Markdown.plain_text(recipe.notes)}
+          </p>
+          <button
+            type="button"
+            class="btn btn-outline btn-sm mt-auto"
+            phx-click="add_discover"
+            phx-value-id={recipe.id}
+          >
+            Add to next week
+          </button>
+        </article>
+      </div>
+    </section>
+    """
+  end
+
+  attr :recipes, :list, required: true
+
   defp featured_section(assigns) do
     ~H"""
     <section :if={@recipes != []} class="space-y-3" aria-labelledby="featured-heading">
@@ -613,6 +694,21 @@ defmodule MiseWeb.HomeLive do
   end
 
   defp label(atom), do: atom |> to_string() |> String.replace("_", " ")
+
+  defp range_text(target, key, unit) do
+    min = target[:"#{key}_min"]
+    max = target[:"#{key}_max"]
+    format_range(min, max, target[key], unit)
+  end
+
+  defp format_range(%Decimal{} = min, %Decimal{} = max, _target, unit) do
+    "#{format_macro(min)}–#{format_macro(max)} #{unit}"
+  end
+
+  defp format_range(_min, _max, target, unit), do: "#{format_macro(target)} #{unit}"
+
+  defp format_macro(:unknown), do: "unknown"
+  defp format_macro(nil), do: "unknown"
 
   defp format_macro(%Decimal{} = value),
     do: value |> Decimal.round(0) |> Decimal.to_string(:normal)

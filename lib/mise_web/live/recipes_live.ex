@@ -126,6 +126,9 @@ defmodule MiseWeb.RecipesLive do
             <span>{if @recipes.ok?, do: length(@recipes.result), else: "…"} recipe(s)</span>
           </:meta>
           <:actions>
+            <.link navigate={~p"/recipes/meal-tags"} class="btn btn-ghost btn-sm">
+              Review meal tags
+            </.link>
             <.link navigate={~p"/cookbooks"} class="btn btn-ghost btn-sm">
               <.icon name="hero-rectangle-stack" class="size-4" /> Cookbooks
             </.link>

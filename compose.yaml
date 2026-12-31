@@ -17,6 +17,11 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       LLM_VISION_MODEL: ${LLM_VISION_MODEL:-deepseek-flash}
+      # Decision model (intent + recipe tagging), OpenRouter Flash default.
+      DECISION_MODEL_API_KEY: ${DECISION_MODEL_API_KEY:-}
+      DECISION_MODEL_BASE_URL: ${DECISION_MODEL_BASE_URL:-https://openrouter.ai/api/v1}
+      DECISION_MODEL_MODEL: ${DECISION_MODEL_MODEL:-perplexity/pplx-decider-v1.2}
+      DECISION_MODEL_TIMEOUT_MS: ${DECISION_MODEL_TIMEOUT_MS:-30000}
       # Optional USDA FDC fallback after Open Food Facts (which needs no key).
       # Get a USDA key at https://fdc.nal.usda.gov/api-key-signup
       USDA_FDC_API_KEY: ${USDA_FDC_API_KEY:-}

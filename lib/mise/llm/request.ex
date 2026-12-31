@@ -17,7 +17,9 @@ defmodule Mise.Llm.Request do
           temperature: float(),
           max_tokens: pos_integer(),
           response_format: :json_object | nil,
-          req_options: Keyword.t()
+          req_options: Keyword.t(),
+          connection: :llm | :decider,
+          decider: map() | nil
         }
 
   defstruct [
@@ -30,6 +32,8 @@ defmodule Mise.Llm.Request do
     :temperature,
     :max_tokens,
     :response_format,
-    :req_options
+    :req_options,
+    connection: :llm,
+    decider: nil
   ]
 end

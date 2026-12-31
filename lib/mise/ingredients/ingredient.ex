@@ -73,6 +73,7 @@ defmodule Mise.Ingredients.Ingredient do
     field :grams_per_count_unit, :decimal
     field :count_per_purchase_unit, :decimal
     field :barcode, :string
+    field :prefill_source, :string
 
     has_many :unit_conversions, IngredientUnitConversion
 
@@ -108,7 +109,8 @@ defmodule Mise.Ingredients.Ingredient do
       :display_unit,
       :grams_per_count_unit,
       :count_per_purchase_unit,
-      :barcode
+      :barcode,
+      :prefill_source
     ])
     |> put_name_key()
     |> trim_name()
@@ -149,24 +151,30 @@ defmodule Mise.Ingredients.Ingredient do
        kcal: Decimal.new(0),
        protein_g: Decimal.new(0),
        carbs_g: Decimal.new(0),
-       fat_g: Decimal.new(0)
+       fat_g: Decimal.new(0),
+       fiber_g: Decimal.new(0)
      }}
   end
 
   def planner_macros(%__MODULE__{} = ingredient) do
-    if Enum.all?(
-         [ingredient.kcal, ingredient.protein_g, ingredient.carbs_g, ingredient.fat_g],
-         &is_nil/1
-       ) do
+    core = %{
+      kcal: ingredient.kcal,
+      protein_g: ingredient.protein_g,
+      carbs_g: ingredient.carbs_g,
+      fat_g: ingredient.fat_g
+    }
+
+    if Enum.all?(Map.values(core), &is_nil/1) do
       :unknown
     else
-      {:ok,
-       %{
-         kcal: ingredient.kcal || Decimal.new(0),
-         protein_g: ingredient.protein_g || Decimal.new(0),
-         carbs_g: ingredient.carbs_g || Decimal.new(0),
-         fat_g: ingredient.fat_g || Decimal.new(0)
-       }}
+      values = Map.new(core, fn {key, value} -> {key, value || :unknown} end)
+      values = Map.put(values, :fiber_g, ingredient.fiber_g || :unknown)
+
+      if Enum.any?(Map.values(core), &is_nil/1) do
+        {:partial, values}
+      else
+        {:ok, values}
+      end
     end
   end
 

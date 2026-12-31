@@ -352,3 +352,12 @@ see [`NUTRITION_SAFETY.md`](NUTRITION_SAFETY.md).
   and replay through the typed context boundary on reconnect; the server socket
   is the only writer. Offline master-list moves stay disabled because the outbox
   has no master-move operation.
+
+## Food-first routes
+
+- `/freezer` — signed-in freezer portion inventory with manual items and +/-.
+- `/recipes/meal-tags` — signed-in bulk review of legacy lunch defaults.
+- `/cookbooks` — auto-generated tag cookbooks with the existing public share
+  link; public `/cookbooks/:slug`, `/r/:slug` and `/browse` remain read-only.
+- Chat intents add `recipe.create` (description → draft card → explicit save)
+  and open-ended discovery requests; no model writes directly.

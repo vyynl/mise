@@ -40,6 +40,21 @@ defmodule Mise.Cookbooks do
 
   def create_cookbook(_attrs, _user), do: {:error, :forbidden}
 
+  @doc "Creates a cookbook whose contents are generated from recipe tags."
+  def create_auto_cookbook(attrs, %Mise.Accounts.User{} = user) do
+    attrs = Map.new(attrs)
+
+    auto_tags =
+      attrs[:auto_tags]
+      |> Map.new()
+      |> Enum.reject(fn {_key, value} -> value in [nil, "", []] end)
+      |> Map.new(fn {key, value} -> {to_string(key), value} end)
+
+    create_cookbook(Map.merge(attrs, %{auto_tags: auto_tags}), user)
+  end
+
+  def create_auto_cookbook(_attrs, _user), do: {:error, :forbidden}
+
   @doc """
   Updates a cookbook. Publishing a cookbook cascades `public: true` down to
   every recipe it contains through `Mise.Recipes.InternalApi`; unpublishing
@@ -68,6 +83,17 @@ defmodule Mise.Cookbooks do
   Each chapter includes its ordered recipes; recipes default to newest-first
   until explicit positions exist.
   """
+  def contents(%Cookbook{auto_tags: auto_tags} = cookbook)
+      when is_map(auto_tags) and map_size(auto_tags) > 0 do
+    recipes = auto_tagged_recipes(auto_tags)
+
+    %{
+      cookbook: cookbook,
+      chapters: [],
+      unassigned: recipes
+    }
+  end
+
   def contents(%Cookbook{id: cookbook_id} = cookbook) do
     chapters =
       Repo.all(
@@ -112,6 +138,71 @@ defmodule Mise.Cookbooks do
       unassigned: recipes_for(unassigned_memberships, recipes)
     }
   end
+
+  defp auto_tagged_recipes(tags) do
+    tags = Map.new(tags, fn {key, value} -> {to_string(key), value} end)
+
+    RecipesApi.list_recipes()
+    |> Enum.filter(&auto_tag_match?(&1, tags))
+  end
+
+  defp auto_tag_match?(recipe, tags) do
+    auto_tag_identity_match?(recipe, tags) and auto_tag_fit_match?(recipe, tags)
+  end
+
+  defp auto_tag_identity_match?(recipe, tags) do
+    cuisine_ok?(recipe, tags["cuisine"]) and
+      protein_ok?(recipe, tags["main_protein"]) and
+      role_ok?(recipe, tags["role"] || tags["dish_type"])
+  end
+
+  defp auto_tag_fit_match?(recipe, tags) do
+    meal_ok?(recipe, tags["meal"] || tags["meal_tag"]) and
+      skill_ok?(recipe, tags["max_skill"] || tags["skill"]) and
+      time_ok?(recipe, tags["max_minutes"] || tags["time"])
+  end
+
+  defp cuisine_ok?(_recipe, value) when value in [nil, ""], do: true
+
+  defp cuisine_ok?(recipe, value),
+    do: String.downcase(to_string(recipe.cuisine)) == String.downcase(to_string(value))
+
+  defp protein_ok?(_recipe, value) when value in [nil, ""], do: true
+
+  defp protein_ok?(recipe, value),
+    do: String.downcase(to_string(recipe.main_protein)) == String.downcase(to_string(value))
+
+  defp role_ok?(_recipe, value) when value in [nil, ""], do: true
+  defp role_ok?(recipe, value), do: Atom.to_string(recipe.role) == to_string(value)
+
+  defp meal_ok?(_recipe, value) when value in [nil, ""], do: true
+  defp meal_ok?(recipe, "breakfast"), do: recipe.meal_breakfast
+  defp meal_ok?(recipe, "lunch"), do: recipe.meal_lunch
+  defp meal_ok?(recipe, "dinner"), do: recipe.meal_dinner
+  defp meal_ok?(recipe, "snacks"), do: recipe.meal_snacks
+  defp meal_ok?(_recipe, _value), do: true
+
+  defp skill_ok?(_recipe, value) when value in [nil, ""], do: true
+
+  defp skill_ok?(recipe, value),
+    do: is_integer(recipe.skill_level) and recipe.skill_level <= to_int(value)
+
+  defp time_ok?(_recipe, value) when value in [nil, ""], do: true
+
+  defp time_ok?(recipe, value) do
+    (recipe.prep_minutes || 0) + (recipe.cook_minutes || 0) <= to_int(value)
+  end
+
+  defp to_int(value) when is_integer(value), do: value
+
+  defp to_int(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {n, _} -> n
+      :error -> 0
+    end
+  end
+
+  defp to_int(_), do: 0
 
   defp recipes_for(ids, recipes_by_id) do
     ids

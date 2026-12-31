@@ -1123,6 +1123,7 @@ defmodule MiseWeb.CoreComponents do
   attr :id, :string, required: true
   attr :title, :string, required: true
   attr :class, :any, default: nil
+  attr :close_event, :string, default: nil
   slot :inner_block, required: true
   slot :footer
 
@@ -1133,6 +1134,8 @@ defmodule MiseWeb.CoreComponents do
       class="modal overscroll-contain"
       aria-labelledby={"#{@id}-title"}
       phx-mounted={JS.ignore_attributes("open")}
+      phx-hook={@close_event && "DialogClose"}
+      data-close-event={@close_event}
     >
       <div class={[
         "modal-box flex max-h-[min(85dvh,calc(100dvh_-_2rem))] w-[min(38rem,calc(100vw_-_2rem))] flex-col overflow-hidden p-0",

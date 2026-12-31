@@ -102,7 +102,9 @@ defmodule Mise.Planner.SolverTest do
       user: user,
       plan: plan
     } do
-      recipe = recipe_fixture(user, %{servings: 2}, ["100 g rice"])
+      recipe =
+        recipe_fixture(user, %{servings: 2, meal_lunch: true, meal_dinner: true}, ["100 g rice"])
+
       slot = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
 
       selection = Solver.solve([slot], [candidate_fixture(recipe)], preferred_limit: 1)
@@ -115,7 +117,8 @@ defmodule Mise.Planner.SolverTest do
       user: user,
       plan: plan
     } do
-      recipe = recipe_fixture(user, %{servings: 2}, ["100 g rice"])
+      recipe =
+        recipe_fixture(user, %{servings: 2, meal_lunch: true, meal_dinner: true}, ["100 g rice"])
 
       dinner = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
 
@@ -144,7 +147,8 @@ defmodule Mise.Planner.SolverTest do
       {:ok, profile} = Mise.Planning.update_profile(profile, %{leftover_preference: :cook_own})
       assert profile.leftover_preference == :cook_own
 
-      recipe = recipe_fixture(user, %{servings: 2}, ["100 g rice"])
+      recipe =
+        recipe_fixture(user, %{servings: 2, meal_lunch: true, meal_dinner: true}, ["100 g rice"])
 
       dinner = slot_fixture(plan, user, %{date: plan.week_start_date, slot_type: :dinner})
 
@@ -658,7 +662,8 @@ defmodule Mise.Planner.SolverTest do
             servings: 3,
             active_minutes: 20,
             prep_minutes: 10,
-            cook_minutes: 20
+            cook_minutes: 20,
+            meal_lunch: true
           },
           ["100 g rice"]
         )
@@ -722,9 +727,13 @@ defmodule Mise.Planner.SolverTest do
         slot_fixture(plan, user, %{date: Date.add(week_start, 3), slot_type: :lunch})
 
       other =
-        recipe_fixture(user, %{title: "Wednesday lunch", servings: 1, active_minutes: 10}, [
-          "100 g rice"
-        ])
+        recipe_fixture(
+          user,
+          %{title: "Wednesday lunch", servings: 1, active_minutes: 10, meal_lunch: true},
+          [
+            "100 g rice"
+          ]
+        )
 
       slots = WeekPlans.list_slots(plan)
 
@@ -802,7 +811,13 @@ defmodule Mise.Planner.SolverTest do
       recipe =
         recipe_fixture(
           user,
-          %{title: "Daily prep", role: :entree, servings: 1, active_minutes: 10},
+          %{
+            title: "Daily prep",
+            role: :entree,
+            servings: 1,
+            active_minutes: 10,
+            meal_lunch: true
+          },
           [
             "100 g rice"
           ]
@@ -922,7 +937,8 @@ defmodule Mise.Planner.SolverTest do
             servings: 1,
             active_minutes: 40,
             prep_minutes: 5,
-            cook_minutes: 35
+            cook_minutes: 35,
+            meal_lunch: true
           },
           ["100 g rice"]
         )
@@ -960,7 +976,8 @@ defmodule Mise.Planner.SolverTest do
             servings: 1,
             active_minutes: 15,
             prep_minutes: 10,
-            cook_minutes: 20
+            cook_minutes: 20,
+            meal_lunch: true
           },
           ["100 g rice"]
         )
@@ -1005,14 +1022,22 @@ defmodule Mise.Planner.SolverTest do
       })
 
       low =
-        recipe_fixture(user, %{title: "Low protein prep", servings: 1, active_minutes: 10}, [
-          "100 g goal oats"
-        ])
+        recipe_fixture(
+          user,
+          %{title: "Low protein prep", servings: 1, active_minutes: 10, meal_lunch: true},
+          [
+            "100 g goal oats"
+          ]
+        )
 
       high =
-        recipe_fixture(user, %{title: "High protein prep", servings: 1, active_minutes: 10}, [
-          "200 g goal oats"
-        ])
+        recipe_fixture(
+          user,
+          %{title: "High protein prep", servings: 1, active_minutes: 10, meal_lunch: true},
+          [
+            "200 g goal oats"
+          ]
+        )
 
       week_start = week_start_fixture(6)
       plan = week_plan_fixture(%{week_start_date: week_start})

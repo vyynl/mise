@@ -2,6 +2,13 @@ defmodule Mise.Router.Pipeline do
   @moduledoc """
   The routed-turn state machine: classify → propose → validate → commit.
 
+  Classification is a **branched path**: when the decider connection is
+  configured (Perplexity Decider via OpenRouter), every turn is classified by
+  that decision model first. The deterministic rule classifier is the fallback
+  when no decider key/adapter is loaded, or when the decider times out, errors,
+  refuses/blocks, or returns unusable output. Low-confidence decider answers
+  still clarify rather than being overridden by rules.
+
   A turn is one of four outcomes: `{:commit, action}`, `{:reply, text}`,
   `{:clarify, reason}` or `{:reject, reason}`. Every outcome is recorded in the
   bounded turn log.
@@ -24,6 +31,15 @@ defmodule Mise.Router.Pipeline do
   @spec handle(String.t(), map()) ::
           {:commit, Action.t()} | {:reply, String.t()} | {:clarify, term()} | {:reject, term()}
   def handle(text, ctx \\ %{}) when is_binary(text) and is_map(ctx) do
+    {result, _state_patch} = handle_with_state(text, ctx)
+    result
+  end
+
+  @doc """
+  Runs one turn and returns `{result, state_patch}` so the surface can carry
+  `last_intent`/`pending` context into the next turn.
+  """
+  def handle_with_state(text, ctx \\ %{}) when is_binary(text) and is_map(ctx) do
     started = System.monotonic_time()
     trace_id = Map.get(ctx, :trace_id) || Ecto.UUID.generate()
     state = Map.get(ctx, :state, %{}) || %{}
@@ -37,18 +53,60 @@ defmodule Mise.Router.Pipeline do
     }
 
     case classify(text, ctx, state, trace_id, meta) do
-      {:ok, intent, meta} -> proceed(intent, text, ctx, meta)
+      {:ok, intent, meta} ->
+        result = proceed(intent, text, ctx, meta)
+        {result, state_patch(intent, result)}
     end
+  end
+
+  defp state_patch(%Intent{}, {:commit, %Action{intent: action_kind}}) do
+    %{last_intent: action_kind, pending: nil}
+  end
+
+  defp state_patch(%Intent{kind: kind}, {:reply, _reply}) do
+    %{last_intent: kind, pending: nil}
+  end
+
+  defp state_patch(%Intent{kind: kind}, {:clarify, reason}) do
+    %{last_intent: kind, pending: pending_after_clarify(kind, reason)}
+  end
+
+  defp state_patch(%Intent{kind: kind}, {:reject, _reason}) do
+    %{last_intent: kind, pending: nil}
+  end
+
+  defp pending_after_clarify(kind, reason) do
+    follow_up? =
+      Taxonomy.action?(kind) and
+        reason not in [:handler_unavailable, :nutrition_hidden] and
+        not match?({:nutrition_blocked, _}, reason) and
+        not match?({:model_unavailable, _}, reason)
+
+    if follow_up?, do: kind, else: nil
   end
 
   defp classify(text, ctx, state, trace_id, meta) do
-    case Classifier.classify(text, state: state, trace_id: trace_id) do
-      {:ok, intent} -> {:ok, intent, %{meta | path: intent.source}}
-      :miss -> llm_classify(text, ctx, trace_id, meta)
+    if Llm.decider_available?() do
+      case decider_classify(text, ctx, trace_id, meta) do
+        {:ok, intent, meta} -> {:ok, intent, meta}
+        :fallback_to_rules -> rule_classify(text, state, trace_id, meta)
+      end
+    else
+      rule_classify(text, state, trace_id, meta)
     end
   end
 
-  defp llm_classify(text, ctx, trace_id, meta) do
+  defp rule_classify(text, state, trace_id, meta) do
+    case Classifier.classify(text, state: state, trace_id: trace_id) do
+      {:ok, intent} ->
+        {:ok, intent, %{meta | path: intent.source}}
+
+      :miss ->
+        {:ok, %{fallback_intent(text, trace_id) | source: :fallback}, %{meta | path: :fallback}}
+    end
+  end
+
+  defp decider_classify(text, ctx, trace_id, meta) do
     context =
       %{
         show_nutrition: show_nutrition?(ctx),
@@ -60,18 +118,29 @@ defmodule Mise.Router.Pipeline do
 
     case Llm.propose("router.classify", context) do
       {:ok, proposal} ->
-        meta = merge_proposal(meta, proposal, :llm)
-        {:ok, classified_intent(proposal, text, trace_id), meta}
+        if valid_model_intent?(proposal.intent) do
+          meta = merge_proposal(meta, proposal, :llm)
+          {:ok, classified_intent(proposal, text, trace_id), meta}
+        else
+          :fallback_to_rules
+        end
 
       {:blocked, _reason} ->
-        # The classifier payload was refused by the nutrition filter. That is a
-        # safety outcome, not an outage; keep the :llm path in the turn log and
-        # clarify rather than guessing.
+        # A nutrition-blocked classifier payload is a safety outcome, not an
+        # outage: keep the model path and clarify rather than bypassing it.
         {:ok, fallback_intent(text, trace_id), %{meta | path: :llm}}
 
-      _unavailable ->
-        {:ok, %{fallback_intent(text, trace_id) | source: :fallback}, %{meta | path: :fallback}}
+      {:clarify, _reason} ->
+        :fallback_to_rules
+
+      {:error, _reason} ->
+        # Missing key, timeout, rate limit or provider error: use the rules.
+        :fallback_to_rules
     end
+  end
+
+  defp valid_model_intent?(intent) do
+    Taxonomy.known?(intent) and not Taxonomy.admin_id?(intent)
   end
 
   defp classified_intent(proposal, text, trace_id) do

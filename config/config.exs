@@ -86,6 +86,48 @@ config :mise, :llm,
     }
   }
 
+# Decision-model connection using the Decisions API shape. Separately configured
+# from the text/vision LLM so chat intent classification and recipe tagging can
+# use any compatible endpoint via DECISION_MODEL_API_KEY,
+# DECISION_MODEL_BASE_URL, DECISION_MODEL_MODEL and DECISION_MODEL_TIMEOUT_MS.
+# Defaults are OpenRouter + Perplexity Decider v1.2 (stable, not the short-term
+# v1.3 promo). For Flash use ~perplexity/pplx-decider-flash-latest or pin
+# perplexity/pplx-decider-flash-v1.3 explicitly. Without an API key the
+# rule-based/deterministic fallback is used.
+config :mise, :decider,
+  adapter: Mise.Llm.Decisions,
+  api_key: nil,
+  base_url: "https://openrouter.ai/api/v1",
+  model: "perplexity/pplx-decider-v1.2",
+  timeout_ms: 30_000,
+  pricing: %{
+    "perplexity/pplx-decider-flash-v1.3" => %{
+      input_per_million_micro_usd: 10_000,
+      output_per_million_micro_usd: 0
+    },
+    "perplexity/pplx-decider-v1.3" => %{
+      input_per_million_micro_usd: 20_000,
+      output_per_million_micro_usd: 0
+    },
+    "perplexity/pplx-decider-v1.2" => %{
+      input_per_million_micro_usd: 20_000,
+      output_per_million_micro_usd: 0
+    },
+    "~perplexity/pplx-decider-latest" => %{
+      input_per_million_micro_usd: 20_000,
+      output_per_million_micro_usd: 0
+    },
+    "~perplexity/pplx-decider-flash-latest" => %{
+      input_per_million_micro_usd: 10_000,
+      output_per_million_micro_usd: 0
+    }
+  }
+
+config :mise, :llm_routing, %{
+  "router.classify" => :decider,
+  "recipe.tag" => :decider
+}
+
 # Cookbook-photo import. DeepSeek's `deepseek-flash` reads images with the same
 # key and base URL as the text LLM, so the defaults below are intentionally
 # empty. `LLM_VISION_*` are optional overrides for a different vision provider.
@@ -131,12 +173,14 @@ config :mise, :router,
   chat_turns_per_minute: 30,
   chat_turn_window_ms: 60_000
 
-# Meal planner bounds. The solver is deterministic; these only cap work.
-# `preferred_candidates` is the first-pass pool size; if that pass still wastes
-# perishables, the solver re-runs with the full eligible pool.
+# Meal planner bounds. The solver is deterministic. `preferred_candidates: 0`
+# means consider the full eligible catalog on the first pass (good for
+# variety); callers can still pass `preferred_limit` as a test/perf seam.
 config :mise, :planner,
-  preferred_candidates: 5,
-  max_local_search_passes: 3
+  preferred_candidates: 0,
+  max_local_search_passes: 3,
+  waste_tie_grams: 50,
+  frying_oil_fraction: 0.1
 
 # Configure Oban background jobs.
 #

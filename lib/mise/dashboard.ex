@@ -46,8 +46,15 @@ defmodule Mise.Dashboard do
       end)
 
     slots = if plan, do: WeekPlans.list_slots(plan), else: []
+    dishes = if plan, do: WeekPlans.list_dishes(plan), else: %{}
 
-    recipes = Recipes.list_recipes_by_ids(Enum.map(slots, & &1.recipe_id))
+    recipe_ids =
+      (Enum.map(slots, & &1.recipe_id) ++
+         Enum.flat_map(dishes, fn {_slot_id, rows} -> Enum.map(rows, & &1.recipe_id) end))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    recipes = Recipes.list_recipes_by_ids(recipe_ids)
     today_slots = Enum.filter(slots, &(&1.date == today))
 
     %{
@@ -56,23 +63,28 @@ defmodule Mise.Dashboard do
       week_plan: plan,
       approved?: WeekPlans.approved?(plan),
       today_slots: today_slots,
-      today_meals: today_meals(today_slots, slots, recipes, users_by_id),
+      today_meals: today_meals(today_slots, slots, recipes, users_by_id, dishes),
       missing_meals: missing_meals(slots, today_slots, user, today),
       shopping: shopping_counts(),
-      featured: featured_recipes(slots),
+      featured: featured_recipes(slots, dishes),
+      discover_weekly: discover_weekly(user, slots, dishes, week_start),
       users_by_id: users_by_id,
-      nutrition: nutrition(user, slots, recipes, today, week_start)
+      nutrition: nutrition(user, slots, recipes, today, week_start, dishes)
     }
   end
 
-  defp today_meals(today_slots, all_slots, recipes, users_by_id) do
+  defp today_meals(today_slots, all_slots, recipes, users_by_id, dishes) do
     today_slots
     |> Enum.reject(&(&1.source == :skip))
     |> Enum.sort_by(&{Week.meal_index(&1.slot_type), &1.user_id})
     |> Enum.map(fn slot ->
+      recipe_ids = eaten_recipe_ids(slot, all_slots, dishes)
+      slot_recipes = Enum.map(recipe_ids, &Map.get(recipes, &1)) |> Enum.reject(&is_nil/1)
+
       %{
         slot: slot,
-        recipe: Map.get(recipes, eaten_recipe(slot, all_slots)),
+        recipe: List.first(slot_recipes),
+        recipes: slot_recipes,
         eater: user_name(slot.user_id, users_by_id),
         cook: user_name(slot.cook_user_id, users_by_id)
       }
@@ -102,11 +114,54 @@ defmodule Mise.Dashboard do
     %{to_buy: Enum.count(items, &(not &1.checked)), bought: Enum.count(items, & &1.checked)}
   end
 
-  defp featured_recipes(slots) do
+  @doc "Deterministic weekly rotation of ready-to-add recipes."
+  def discover_weekly(%Accounts.User{} = user, opts \\ []) do
+    week_start = Keyword.get(opts, :week_start, Week.start(Date.utc_today()))
+
+    slots =
+      Keyword.get_lazy(opts, :slots, fn ->
+        case WeekPlans.get_week_plan_by_week_start(week_start) do
+          nil -> []
+          plan -> WeekPlans.list_slots(plan)
+        end
+      end)
+
+    dishes = Keyword.get(opts, :dishes, %{})
+    discover_weekly(user, slots, dishes, week_start)
+  end
+
+  defp discover_weekly(user, slots, dishes, week_start) do
+    slot_ids = slots |> Enum.flat_map(&eaten_recipe_ids(&1, slots, dishes))
+    dish_ids = Enum.flat_map(dishes, fn {_id, rows} -> Enum.map(rows, & &1.recipe_id) end)
+    planned_ids = MapSet.new(slot_ids ++ dish_ids)
+
+    cutoff = Date.add(week_start, -7)
+
+    candidates =
+      Recipes.list_recipes()
+      |> Enum.filter(fn recipe ->
+        not MapSet.member?(planned_ids, recipe.id) and
+          (is_nil(recipe.last_cooked_on) or Date.compare(recipe.last_cooked_on, cutoff) == :lt) and
+          (recipe.meal_dinner || recipe.role in [:entree, :side])
+      end)
+
+    start_index = :erlang.phash2({user.id, Date.to_iso8601(week_start)})
+
+    candidates =
+      if candidates == [] do
+        []
+      else
+        offset = rem(start_index, length(candidates))
+        Enum.drop(candidates, offset) ++ Enum.take(candidates, offset)
+      end
+
+    Enum.take(candidates, 3)
+  end
+
+  defp featured_recipes(slots, dishes) do
     planned_ids =
       slots
-      |> Enum.map(&eaten_recipe(&1, slots))
-      |> Enum.reject(&is_nil/1)
+      |> Enum.flat_map(&eaten_recipe_ids(&1, slots, dishes))
       |> MapSet.new()
 
     public = Recipes.list_public_recipes()
@@ -129,16 +184,16 @@ defmodule Mise.Dashboard do
   defp present?(value) when is_binary(value), do: String.trim(value) != ""
   defp present?(_value), do: false
 
-  defp nutrition(user, slots, recipes, today, week_start) do
+  defp nutrition(user, slots, recipes, today, week_start, dishes) do
     if user.show_nutrition do
       case Planning.get_profile_by_user(user) do
         nil -> %{state: :no_profile}
-        profile -> profile_nutrition(profile, slots, recipes, today, week_start)
+        profile -> profile_nutrition(profile, slots, recipes, today, week_start, dishes)
       end
     end
   end
 
-  defp profile_nutrition(profile, slots, recipes, today, week_start) do
+  defp profile_nutrition(profile, slots, recipes, today, week_start, dishes) do
     case PlanningApi.macro_targets(profile) do
       {:ok, target} ->
         macros = recipe_macros(recipes)
@@ -147,8 +202,8 @@ defmodule Mise.Dashboard do
         %{
           state: :ok,
           target: target,
-          daily: day_intake(user_id, today, slots, macros, profile),
-          weekly: week_intake(user_id, week_start, slots, macros, profile, target)
+          daily: day_intake(user_id, today, slots, macros, profile, dishes),
+          weekly: week_intake(user_id, week_start, slots, macros, profile, target, dishes)
         }
 
       :disabled ->
@@ -166,29 +221,28 @@ defmodule Mise.Dashboard do
     end)
   end
 
-  defp week_intake(user_id, week_start, slots, macros, profile, target) do
+  defp week_intake(user_id, week_start, slots, macros, profile, target, dishes) do
     total =
       Week.dates(week_start)
-      |> Enum.reduce(%{kcal: 0.0, protein_g: 0.0, carbs_g: 0.0, fat_g: 0.0}, fn date, acc ->
-        intake = day_intake(user_id, date, slots, macros, profile)
-        add_macros(acc, intake.total)
+      |> Enum.reduce(Macros.zero(), fn date, acc ->
+        intake = day_intake(user_id, date, slots, macros, profile, dishes)
+        Macros.add(acc, intake.total)
       end)
 
     %{target: multiply(target, 7), total: total}
   end
 
-  defp day_intake(user_id, date, slots, macros, profile) do
+  defp day_intake(user_id, date, slots, macros, profile, dishes) do
     day_slots = Enum.filter(slots, &(&1.user_id == user_id and &1.date == date))
 
     {planned, consumed} =
       Enum.reduce(day_slots, {Macros.zero(), MapSet.new()}, fn slot, {acc, eaten} ->
-        case eaten_recipe(slot, slots) do
-          nil ->
-            {acc, eaten}
+        recipe_ids = eaten_recipe_ids(slot, slots, dishes)
 
-          recipe_id ->
-            {add_macros(acc, Map.get(macros, recipe_id, Macros.zero())),
-             MapSet.put(eaten, slot.slot_type)}
+        if recipe_ids == [] do
+          {acc, eaten}
+        else
+          {add_recipe_macros(acc, recipe_ids, macros), MapSet.put(eaten, slot.slot_type)}
         end
       end)
 
@@ -198,35 +252,51 @@ defmodule Mise.Dashboard do
       planned: planned,
       assumed: assumed.macros,
       assumed_types: assumed.assumed,
-      total: add_macros(planned, assumed.macros)
+      total: Macros.add(planned, assumed.macros)
     }
   end
 
-  defp eaten_recipe(%{source: :planned, recipe_id: id}, _slots) when not is_nil(id), do: id
-  defp eaten_recipe(%{source: :skip}, _slots), do: nil
-
-  defp eaten_recipe(%{source: :leftover, leftover_of_slot_id: id}, slots) when not is_nil(id) do
-    case Enum.find(slots, &(&1.id == id)) do
-      nil -> nil
-      producer -> producer.recipe_id
-    end
-  end
-
-  defp eaten_recipe(_slot, _slots), do: nil
-
-  defp multiply(target, factor) do
-    Map.new([:kcal, :protein_g, :carbs_g, :fat_g], fn key ->
-      {key, Decimal.mult(Map.fetch!(target, key), Decimal.new(factor))}
+  defp add_recipe_macros(acc, recipe_ids, macros) do
+    Enum.reduce(recipe_ids, acc, fn recipe_id, acc ->
+      Macros.add(acc, Map.get(macros, recipe_id, Macros.zero()))
     end)
   end
 
-  defp add_macros(left, right) do
-    %{
-      kcal: left.kcal + right.kcal,
-      protein_g: left.protein_g + right.protein_g,
-      carbs_g: left.carbs_g + right.carbs_g,
-      fat_g: left.fat_g + right.fat_g
-    }
+  defp eaten_recipe_ids(%{source: :planned} = slot, _slots, dishes) do
+    rows = Map.get(dishes || %{}, slot.id, [])
+
+    ids =
+      rows
+      |> Enum.map(& &1.recipe_id)
+      |> Enum.reject(&is_nil/1)
+
+    cond do
+      ids != [] -> ids
+      not is_nil(slot.recipe_id) -> [slot.recipe_id]
+      true -> []
+    end
+  end
+
+  defp eaten_recipe_ids(%{source: :skip}, _slots, _dishes), do: []
+
+  defp eaten_recipe_ids(%{source: :leftover, leftover_of_slot_id: id}, slots, dishes)
+       when not is_nil(id) do
+    case Enum.find(slots, &(&1.id == id)) do
+      nil -> []
+      producer -> eaten_recipe_ids(%{producer | source: :planned}, slots, dishes)
+    end
+  end
+
+  defp eaten_recipe_ids(_slot, _slots, _dishes), do: []
+
+  defp multiply(target, factor) do
+    target
+    |> Map.drop([:strictness])
+    |> Map.new(fn {key, value} ->
+      if match?(%Decimal{}, value),
+        do: {key, Decimal.mult(value, Decimal.new(factor))},
+        else: {key, value}
+    end)
   end
 
   defp user_name(nil, _users_by_id), do: nil

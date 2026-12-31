@@ -23,6 +23,8 @@ defmodule Mise.Llm.Prompts do
   def fetch("profile.prefs_draft"), do: {:ok, profile_prefs_draft()}
   def fetch("plan.pool"), do: {:ok, plan_pool()}
   def fetch("plan.narrative"), do: {:ok, plan_narrative()}
+  def fetch("recipe.tag"), do: {:ok, recipe_tag()}
+  def fetch("recipe.draft"), do: {:ok, recipe_draft()}
   def fetch(_intent), do: {:error, :unknown_action}
 
   @doc "Every registered template."
@@ -33,7 +35,9 @@ defmodule Mise.Llm.Prompts do
       recipe_web_discover(),
       profile_prefs_draft(),
       plan_pool(),
-      plan_narrative()
+      plan_narrative(),
+      recipe_tag(),
+      recipe_draft()
     ]
 
   defp router_classify do
@@ -347,6 +351,83 @@ defmodule Mise.Llm.Prompts do
         confidence: [type: {:custom, Schema, :confidence, []}, required: true]
       ],
       required_assigns: [:context, :input]
+    }
+  end
+
+  defp recipe_tag do
+    %PromptTemplate{
+      name: :recipe_tag,
+      version: "1",
+      intent: "recipe.tag",
+      system: """
+      You tag a recipe for a household cooking app. Return only concise labels:
+      cuisine, main protein (chicken, beef, pork, lamb, fish, seafood, tofu,
+      legumes, eggs or vegetarian), skill level 1-5, and which meals it suits
+      (breakfast, lunch, dinner, snacks). Lunch means planned specifically for
+      lunch; dinner leftovers may fill lunch. Do not mention nutrition, calories,
+      macros, targets or health judgments.
+
+      Return JSON only with cuisine, main_protein, skill_level, meal_breakfast,
+      meal_lunch, meal_dinner, meal_snacks and confidence.
+      """,
+      template: """
+      Recipe:
+      {{input}}
+
+      Context:
+      {{context}}
+      """,
+      schema: [
+        cuisine: [type: :string],
+        main_protein: [type: :string],
+        skill_level: [type: {:in, [1, 2, 3, 4, 5]}],
+        meal_breakfast: [type: :boolean, default: false],
+        meal_lunch: [type: :boolean, default: false],
+        meal_dinner: [type: :boolean, default: false],
+        meal_snacks: [type: :boolean, default: false],
+        confidence: [type: {:custom, Schema, :confidence, []}, required: true]
+      ],
+      required_assigns: [:input, :context]
+    }
+  end
+
+  defp recipe_draft do
+    %PromptTemplate{
+      name: :recipe_draft,
+      version: "1",
+      intent: "recipe.draft",
+      system: """
+      You draft a practical home-cooking recipe from the user's description for
+      a small household. Return a complete, cookable recipe with clear raw
+      ingredient lines (including quantities and units where possible) and
+      numbered instruction steps. Use realistic times and servings. Do not
+      mention nutrition, calories, macros, targets or health judgments.
+
+      Return JSON only with title, role (entree, side, snack, breakfast, dessert,
+      sauce, bread, drink or component), cuisine, servings, prep_minutes,
+      cook_minutes, active_minutes, instructions, raw_ingredients (array of
+      strings) and confidence.
+      """,
+      template: """
+      Recipe request:
+      {{input}}
+      """,
+      schema: [
+        title: [type: :string, required: true],
+        role: [
+          type: {:in, ~w(entree side snack breakfast dessert sauce bread drink component)},
+          default: "entree"
+        ],
+        cuisine: [type: :string],
+        servings: [type: :pos_integer, default: 2],
+        prep_minutes: [type: :non_neg_integer],
+        cook_minutes: [type: :non_neg_integer],
+        active_minutes: [type: :non_neg_integer],
+        instructions: [type: :string, required: true],
+        raw_ingredients: [type: {:list, :string}, required: true],
+        confidence: [type: {:custom, Schema, :confidence, []}, required: true]
+      ],
+      required_assigns: [:input]
     }
   end
 end

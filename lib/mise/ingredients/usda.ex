@@ -14,6 +14,48 @@ defmodule Mise.Ingredients.Usda do
     end
   end
 
+  @doc """
+  Searches FoodData Central by ingredient name (generic foods first, branded as
+  fallback) and normalizes the best match to per-100g values.
+  """
+  def lookup_name(name, opts \\ []) when is_binary(name) do
+    case Keyword.get(opts, :api_key) || config(:usda_api_key) do
+      key when key not in [nil, ""] -> do_lookup_name(name, key, opts)
+      _ -> {:error, :not_configured}
+    end
+  end
+
+  defp do_lookup_name(name, key, opts) do
+    base =
+      Keyword.get(opts, :base_url) || config(:usda_base_url) || "https://api.nal.usda.gov"
+
+    url = String.trim_trailing(base, "/") <> "/fdc/v1/foods/search"
+
+    params = [
+      query: name,
+      dataType: Keyword.get(opts, :data_type) || "Foundation,SR Legacy,Survey (FNDDS),Branded",
+      pageSize: 1,
+      api_key: key
+    ]
+
+    case request(url, params, opts) do
+      {:ok, %{status: 200, body: %{"foods" => [food | _]}}} when is_map(food) ->
+        {:ok, normalize(food)}
+
+      {:ok, %{status: 200, body: %{"foods" => []}}} ->
+        {:error, :not_found}
+
+      {:ok, %{status: 200}} ->
+        {:error, :not_found}
+
+      {:ok, %{status: _status}} ->
+        {:error, :upstream_error}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
   defp do_lookup(barcode, key, opts) do
     base =
       Keyword.get(opts, :base_url) || config(:usda_base_url) || "https://api.nal.usda.gov"
@@ -71,7 +113,8 @@ defmodule Mise.Ingredients.Usda do
           ),
         added_sugars_g: nutrient(nutrients, ["sugars, added", "added sugars"], "G")
       },
-      source: :usda
+      source: :usda,
+      fdc_id: food["fdcId"]
     }
   end
 

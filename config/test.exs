@@ -80,6 +80,22 @@ config :mise, :llm,
     }
   }
 
+# The decider uses the offline fixture in tests, so classifier/tagging wiring is
+# exercised without network calls.
+config :mise, :decider,
+  adapter: Mise.Llm.Fixture,
+  api_key: "test-key",
+  base_url: "http://127.0.0.1:9",
+  model: "fixture",
+  timeout_ms: 1_000,
+  req_options: [plug: {Req.Test, :decider}],
+  pricing: %{
+    "fixture" => %{
+      input_per_million_micro_usd: 1_000_000,
+      output_per_million_micro_usd: 2_000_000
+    }
+  }
+
 # Initialize plugs at runtime for faster test compilation
 config :phoenix, :plug_init_mode, :runtime
 

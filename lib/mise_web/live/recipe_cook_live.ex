@@ -14,6 +14,7 @@ defmodule MiseWeb.RecipeCookLive do
   import MiseWeb.RecipeComponents
   import MiseWeb.RatingState, only: [format_date: 1, format_rating: 1, rating_count_text: 1]
 
+  alias Mise.Freezer
   alias Mise.Recipes
 
   alias Mise.Recipes.{
@@ -71,6 +72,9 @@ defmodule MiseWeb.RecipeCookLive do
      |> assign(:timer, nil)
      |> assign(:timer_error, nil)
      |> assign(:timer_form, %{label: "", amount: "", unit: "minutes"})
+     |> assign(:finish_open, false)
+     |> assign(:finish_form, %{portions: "", date: Date.to_iso8601(Date.utc_today())})
+     |> assign(:finish_suggestion, 0)
      |> RatingState.default_assigns()
      |> assign(:page_title, "Cook")
      |> assign(:active, :recipes)}
@@ -168,6 +172,39 @@ defmodule MiseWeb.RecipeCookLive do
         {:noreply, socket}
       end
     end)
+  end
+
+  def handle_event("open_finish", _params, socket) do
+    authorize_private_event(socket, fn _user ->
+      recipe = socket.assigns.recipe
+      suggestion = Freezer.suggest_remaining(recipe.servings || 1, batch_size: 1, eaters: 1)
+
+      {:noreply,
+       assign(socket,
+         finish_open: true,
+         finish_suggestion: suggestion,
+         finish_form: %{
+           portions: Integer.to_string(suggestion),
+           date: Date.to_iso8601(Date.utc_today())
+         }
+       )}
+    end)
+  end
+
+  def handle_event("cancel_finish", _params, socket) do
+    {:noreply, assign(socket, :finish_open, false)}
+  end
+
+  def handle_event("finish_form_changed", %{"finish" => params}, socket) do
+    {:noreply,
+     assign(socket, :finish_form, %{
+       portions: params["portions"] || "",
+       date: params["date"] || Date.to_iso8601(Date.utc_today())
+     })}
+  end
+
+  def handle_event("confirm_finish", %{"finish" => params}, socket) do
+    authorize_private_event(socket, fn user -> finish_cooking(socket, user, params) end)
   end
 
   def handle_event("toggle_timer", _params, socket) do
@@ -287,10 +324,57 @@ defmodule MiseWeb.RecipeCookLive do
     end)
   end
 
+  defp finish_cooking(socket, user, params) do
+    case parse_non_negative_integer(params["portions"]) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "Enter whole portions left over (0 or more).")}
+
+      portions ->
+        cooked_on = parse_date(params["date"]) || Date.utc_today()
+        persist_finish(socket, user, socket.assigns.recipe, portions, cooked_on)
+    end
+  end
+
+  defp persist_finish(socket, user, recipe, portions, cooked_on) do
+    with {:ok, _recipe} <- Recipes.mark_cooked(recipe, cooked_on),
+         {:ok, _batch} <- maybe_save_freezer_batch(recipe, portions, cooked_on, user) do
+      {:noreply,
+       socket
+       |> assign(:finish_open, false)
+       |> put_flash(:info, "Marked cooked. #{portions} portion(s) saved in the freezer.")}
+    else
+      {:error, :not_found} ->
+        {:noreply, put_flash(socket, :error, "Could not mark that recipe cooked.")}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Could not save freezer portions.")}
+    end
+  end
+
+  defp maybe_save_freezer_batch(_recipe, 0, _cooked_on, _user), do: {:ok, nil}
+
+  defp maybe_save_freezer_batch(recipe, portions, cooked_on, user) do
+    Freezer.create_batch(
+      %{recipe_id: recipe.id, name: recipe.title, cooked_on: cooked_on, portions: portions},
+      user
+    )
+  end
+
   defp authorize_event(socket, fun) do
     if socket.assigns.public do
       # Public cook events only change session-local checklist and timer state.
       fun.(socket.assigns.current_user)
+    else
+      case MiseWeb.LiveAuth.authorize(socket) do
+        {:ok, user} -> fun.(user)
+        {:error, _reason} -> {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+      end
+    end
+  end
+
+  defp authorize_private_event(socket, fun) do
+    if socket.assigns.public do
+      {:noreply, put_flash(socket, :error, "Sign in to continue.")}
     else
       case MiseWeb.LiveAuth.authorize(socket) do
         {:ok, user} -> fun.(user)
@@ -402,6 +486,27 @@ defmodule MiseWeb.RecipeCookLive do
     end
   end
 
+  defp parse_non_negative_integer(value) when is_integer(value) and value >= 0 and value <= 100,
+    do: value
+
+  defp parse_non_negative_integer(value) when is_binary(value) do
+    case Integer.parse(String.trim(value)) do
+      {number, ""} when number >= 0 and number <= 100 -> number
+      _ -> nil
+    end
+  end
+
+  defp parse_non_negative_integer(_), do: nil
+
+  defp parse_date(value) when is_binary(value) do
+    case Date.from_iso8601(value) do
+      {:ok, date} -> date
+      _ -> nil
+    end
+  end
+
+  defp parse_date(_), do: nil
+
   defp parse_positive_integer(value) when is_integer(value) and value > 0, do: value
 
   defp parse_positive_integer(value) when is_binary(value) do
@@ -464,6 +569,9 @@ defmodule MiseWeb.RecipeCookLive do
             rating_date={@rating_date}
             rating_errors={@rating_errors}
             can_delete_rating={@can_delete_rating}
+            finish_open={@finish_open}
+            finish_form={@finish_form}
+            finish_suggestion={@finish_suggestion}
           />
           {json_ld_script(@json_ld)}
         <% else %>
@@ -497,6 +605,9 @@ defmodule MiseWeb.RecipeCookLive do
             rating_date={@rating_date}
             rating_errors={@rating_errors}
             can_delete_rating={@can_delete_rating}
+            finish_open={@finish_open}
+            finish_form={@finish_form}
+            finish_suggestion={@finish_suggestion}
           />
         <% else %>
           <.cook_loading />
@@ -545,6 +656,9 @@ defmodule MiseWeb.RecipeCookLive do
   attr :rating_date, :string, required: true
   attr :rating_errors, :list, required: true
   attr :can_delete_rating, :boolean, required: true
+  attr :finish_open, :boolean, default: false
+  attr :finish_form, :map, default: %{portions: "", date: ""}
+  attr :finish_suggestion, :integer, default: 0
 
   defp cook_screen(assigns) do
     ~H"""
@@ -855,6 +969,57 @@ defmodule MiseWeb.RecipeCookLive do
             <.recommendation_target recommendation={recommendation} public={@public} />
           </li>
         </ul>
+      </section>
+
+      <section :if={not @public} id="cook-finish" class="index-card space-y-3 p-4 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="font-display text-lg font-semibold">Finished cooking?</h2>
+            <p class="text-sm muted">
+              Mark it cooked and save any leftover portions in the freezer.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            phx-click="open_finish"
+          >
+            Finish cooking
+          </button>
+        </div>
+        <form
+          :if={@finish_open}
+          id="finish-cooking-form"
+          phx-submit="confirm_finish"
+          phx-change="finish_form_changed"
+          class="mt-3 flex flex-wrap items-end gap-3"
+        >
+          <label class="form-control">
+            <span class="label-text">Cooked on</span>
+            <input
+              type="date"
+              name="finish[date]"
+              value={@finish_form.date}
+              class="input input-bordered input-sm"
+            />
+          </label>
+          <label class="form-control">
+            <span class="label-text">Portions left over for the freezer</span>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              name="finish[portions]"
+              value={@finish_form.portions}
+              class="input input-bordered input-sm w-28"
+            />
+            <span class="label-text-alt">Suggested: {@finish_suggestion}</span>
+          </label>
+          <button type="submit" class="btn btn-primary btn-sm">Save and finish</button>
+          <button type="button" class="btn btn-ghost btn-sm" phx-click="cancel_finish">
+            Cancel
+          </button>
+        </form>
       </section>
 
       <section

@@ -29,11 +29,15 @@ defmodule Mise.Planner do
   import Ecto.Query
 
   alias Mise.Accounts.User
-  alias Mise.Planner.{Pool, Proposal, Solver, Waste, WasteAcknowledgement}
+  alias Mise.Freezer.InternalApi, as: FreezerApi
+  alias Mise.Planner.{Macros, Pool, Proposal, Solver, Waste, WasteAcknowledgement}
+  alias Mise.Planning.InternalApi, as: PlanningApi
   alias Mise.Recipes.InternalApi, as: RecipesApi
   alias Mise.Repo
   alias Mise.Schedule.InternalApi, as: ScheduleApi
+  alias Mise.Week
   alias Mise.WeekPlans.InternalApi, as: WeekPlansApi
+  alias Mise.WeekPlans.{PrepSession, Slot, WeekPlan}
 
   @doc """
   Proposes a plan for `week_plan` (a struct or id).
@@ -61,12 +65,22 @@ defmodule Mise.Planner do
           ScheduleApi.blocked_minutes_for_week(week_plan.week_start_date)
         end)
 
+      dishes = Keyword.get_lazy(opts, :dishes, fn -> WeekPlansApi.dishes(week_plan) end)
+
+      freezer_batches =
+        Keyword.get_lazy(opts, :freezer_batches, fn -> FreezerApi.list_available() end)
+
       selection =
         Solver.solve(
           slots,
           candidates,
           solver_opts(opts) ++
-            [prep_sessions: prep_sessions, blocked_minutes: blocked_minutes]
+            [
+              prep_sessions: prep_sessions,
+              blocked_minutes: blocked_minutes,
+              dishes: dishes,
+              freezer_batches: freezer_batches
+            ]
         )
 
       {:ok,
@@ -125,13 +139,15 @@ defmodule Mise.Planner do
       prep_sessions =
         Keyword.get_lazy(opts, :prep_sessions, fn -> WeekPlansApi.prep_sessions(week_plan) end)
 
-      {recipes, ingredients} = audit_context(slots, prep_sessions, opts)
+      dishes = Keyword.get_lazy(opts, :dishes, fn -> WeekPlansApi.dishes(week_plan) end)
+      {recipes, ingredients} = audit_context(slots, prep_sessions, opts, dishes)
 
       audit =
         Waste.audit(slots,
           recipes: recipes,
           ingredients: ingredients,
-          prep_sessions: prep_sessions
+          prep_sessions: prep_sessions,
+          dishes: dishes
         )
         |> apply_acknowledgements(week_plan.id)
 
@@ -150,25 +166,44 @@ defmodule Mise.Planner do
       {:ok, week_plan} ->
         slots = WeekPlansApi.slots(week_plan)
 
-        readiness =
-          week_plan
-          |> WeekPlansApi.readiness_blockers()
-          |> Enum.map(fn
-            {%Mise.WeekPlans.Slot{} = slot, reason} -> {:slot, slot, reason}
-            {%Mise.WeekPlans.PrepSession{} = prep, reason} -> {:prep, prep, reason}
-          end)
-
-        waste =
-          case audit(week_plan, slots: slots) do
-            {:ok, audit} -> Enum.map(audit.blocking, &{:waste, &1})
-            {:error, reason} -> [{:audit, reason}]
-          end
-
         empty = if slots == [], do: [{:week_plan, :no_slots}], else: []
-        empty ++ readiness ++ waste
+
+        empty ++
+          readiness_blockers(week_plan) ++
+          waste_blockers(week_plan, slots) ++
+          freezer_blockers(week_plan, slots)
 
       {:error, reason} ->
         [{:week_plan, reason}]
+    end
+  end
+
+  defp readiness_blockers(week_plan) do
+    week_plan
+    |> WeekPlansApi.readiness_blockers()
+    |> Enum.map(fn
+      {%Slot{} = slot, reason} -> {:slot, slot, reason}
+      {%PrepSession{} = prep, reason} -> {:prep, prep, reason}
+    end)
+  end
+
+  defp waste_blockers(week_plan, slots) do
+    case audit(week_plan, slots: slots) do
+      {:ok, audit} -> Enum.map(audit.blocking, &{:waste, &1})
+      {:error, reason} -> [{:audit, reason}]
+    end
+  end
+
+  defp freezer_blockers(week_plan, slots) do
+    case freezer_entries(week_plan, slots) do
+      {:ok, entries} ->
+        case FreezerApi.validate_allocation(entries, week_plan.id) do
+          :ok -> []
+          {:error, reason} -> [{:freezer, reason}]
+        end
+
+      {:error, reason} ->
+        [{:freezer, reason}]
     end
   end
 
@@ -192,8 +227,9 @@ defmodule Mise.Planner do
     with {:ok, week_plan} <- load_plan(week_plan_or_id),
          {:ok, actor} <- authorize_user(actor),
          :ok <- readiness_gate(week_plan),
+         slots <- WeekPlansApi.slots(week_plan),
          [] <- approval_blockers(week_plan) do
-      WeekPlansApi.mark_approved(week_plan, actor)
+      mark_and_deduct(week_plan, slots, actor)
     else
       blockers when is_list(blockers) -> {:error, {:blocked, blockers}}
       {:error, _reason} = error -> error
@@ -201,6 +237,24 @@ defmodule Mise.Planner do
   end
 
   def approve(_week_plan, _actor), do: {:error, :forbidden}
+
+  defp mark_and_deduct(week_plan, slots, actor) do
+    case WeekPlansApi.mark_approved(week_plan, actor) do
+      {:ok, approved} -> deduct_approval(week_plan, slots, approved)
+      other -> other
+    end
+  end
+
+  defp deduct_approval(week_plan, slots, approved) do
+    with {:ok, entries} <- freezer_entries(week_plan, slots),
+         {:ok, _count} <- FreezerApi.deduct_for_plan(week_plan.id, entries) do
+      {:ok, approved}
+    else
+      {:error, reason} ->
+        _ = WeekPlansApi.mark_unapproved(week_plan)
+        {:error, {:blocked, [{:freezer, reason}]}}
+    end
+  end
 
   @doc """
   Clears a persisted approval, returning the plan to draft.
@@ -212,6 +266,7 @@ defmodule Mise.Planner do
   def unapprove(week_plan_or_id, %User{} = actor) do
     with {:ok, week_plan} <- load_plan(week_plan_or_id),
          {:ok, _actor} <- authorize_user(actor) do
+      _ = FreezerApi.release_for_plan(week_plan.id)
       WeekPlansApi.mark_unapproved(week_plan)
     end
   end
@@ -256,11 +311,161 @@ defmodule Mise.Planner do
     end
   end
 
+  @doc "Freezer portion entries for a plan's draft (used by approval)."
+  def freezer_entries(%WeekPlan{} = week_plan, slots \\ nil) do
+    slots = slots || WeekPlansApi.slots(week_plan)
+    dishes_map = WeekPlansApi.dishes(week_plan)
+
+    leftover_counts =
+      slots
+      |> Enum.filter(&(&1.source == :leftover and not is_nil(&1.leftover_of_slot_id)))
+      |> Enum.frequencies_by(& &1.leftover_of_slot_id)
+
+    entries =
+      slots
+      |> Enum.filter(&(&1.source == :planned))
+      |> Enum.flat_map(&slot_freezer_entries(&1, dishes_map, leftover_counts))
+
+    if Enum.any?(entries, &(is_nil(&1.batch_id) or is_nil(&1.dish_id))) do
+      {:error, :freezer_dish_not_saved}
+    else
+      {:ok, entries}
+    end
+  end
+
+  defp slot_freezer_entries(slot, dishes_map, leftover_counts) do
+    Map.get(dishes_map, slot.id, [])
+    |> Enum.filter(&(&1.source == :freezer))
+    |> Enum.map(&freezer_entry(slot, &1, leftover_counts))
+  end
+
+  defp freezer_entry(slot, dish, leftover_counts) do
+    %{
+      batch_id: dish.freezer_batch_id,
+      slot_id: slot.id,
+      dish_id: dish.id,
+      meal_date: slot.date,
+      portions: 1 + Map.get(leftover_counts, slot.id, 0)
+    }
+  end
+
+  @doc """
+  Compares a plan's average daily macros for each goals-opt-in profile against
+  the profile's target ranges. Used only for the non-blocking choice panel.
+  """
+  def range_status(%WeekPlan{} = week_plan) do
+    slots = WeekPlansApi.slots(week_plan)
+    dishes = WeekPlansApi.dishes(week_plan)
+    prep_sessions = WeekPlansApi.prep_sessions(week_plan)
+    {recipes, ingredients} = audit_context(slots, prep_sessions, [], dishes)
+    macros = recipe_macros(recipes, ingredients)
+
+    statuses =
+      PlanningApi.list_profiles()
+      |> Enum.flat_map(&profile_range_status(&1, week_plan, slots, dishes, prep_sessions, macros))
+
+    %{outside?: Enum.any?(statuses, & &1.outside), profiles: statuses}
+  end
+
+  defp recipe_macros(recipes, ingredients) do
+    Map.new(recipes, fn {id, recipe} ->
+      {id, Macros.for_recipe(recipe, Map.get(ingredients, id, []))}
+    end)
+  end
+
+  defp profile_range_status(profile, week_plan, slots, dishes, prep_sessions, macros) do
+    case PlanningApi.macro_targets(profile) do
+      {:ok, target} ->
+        [range_status_for(profile, target, week_plan, slots, dishes, prep_sessions, macros)]
+
+      _disabled ->
+        []
+    end
+  end
+
+  defp range_status_for(profile, target, week_plan, slots, dishes, prep_sessions, macros) do
+    totals = week_macros(profile.user_id, week_plan, slots, dishes, prep_sessions, macros)
+    avg = average_daily(totals)
+    out = outside_metrics(avg, target)
+
+    %{user_id: profile.user_id, outside: out != [], outside_metrics: out}
+  end
+
+  defp week_macros(user_id, week_plan, slots, dishes, prep_sessions, macros) do
+    week_plan.week_start_date
+    |> Week.dates()
+    |> Enum.reduce(Macros.zero(), fn date, acc ->
+      Macros.add(acc, day_macros(user_id, date, slots, dishes, prep_sessions, macros))
+    end)
+  end
+
+  defp day_macros(user_id, date, slots, dishes, prep_sessions, macros) do
+    slots
+    |> Enum.filter(&(&1.user_id == user_id and &1.date == date))
+    |> Enum.reduce(Macros.zero(), fn slot, acc ->
+      slot
+      |> slot_recipe_ids(slots, dishes, prep_sessions)
+      |> Enum.reduce(acc, &Macros.add(&2, Map.get(macros, &1, Macros.zero())))
+    end)
+  end
+
+  defp average_daily(totals) do
+    totals
+    |> Map.put_new(:fiber_g, 0.0)
+    |> Map.new(fn {key, value} ->
+      if is_number(value), do: {key, value / 7}, else: {key, value}
+    end)
+  end
+
+  defp outside_metrics(avg, target) do
+    Enum.filter([:kcal, :protein_g, :carbs_g, :fat_g], fn key ->
+      value = Map.get(avg, key)
+      min = Map.get(target, :"#{key}_min") || Map.get(target, key)
+      max = Map.get(target, :"#{key}_max") || Map.get(target, key)
+
+      is_number(value) and match?(%Decimal{}, min) and match?(%Decimal{}, max) and
+        (value < Decimal.to_float(min) or value > Decimal.to_float(max))
+    end)
+  end
+
+  defp slot_recipe_ids(%{source: :planned} = slot, _slots, dishes, _prep_sessions) do
+    ids =
+      dishes
+      |> Map.get(slot.id, [])
+      |> Enum.map(& &1.recipe_id)
+      |> Enum.reject(&is_nil/1)
+
+    if ids == [], do: List.wrap(slot.recipe_id), else: ids
+  end
+
+  defp slot_recipe_ids(%{source: :leftover, prep_session_id: id}, _slots, _dishes, prep_sessions)
+       when not is_nil(id) do
+    case Enum.find(prep_sessions, &(&1.id == id)) do
+      %{recipe_id: recipe_id} when not is_nil(recipe_id) -> [recipe_id]
+      _other -> []
+    end
+  end
+
+  defp slot_recipe_ids(
+         %{source: :leftover, leftover_of_slot_id: id},
+         slots,
+         dishes,
+         prep_sessions
+       )
+       when not is_nil(id) do
+    case Enum.find(slots, &(&1.id == id)) do
+      nil -> []
+      producer -> slot_recipe_ids(%{producer | source: :planned}, slots, dishes, prep_sessions)
+    end
+  end
+
+  defp slot_recipe_ids(_slot, _slots, _dishes, _prep_sessions), do: []
+
   # ---------------------------------------------------------------------------
   # Internals
   # ---------------------------------------------------------------------------
 
-  defp load_plan(%Mise.WeekPlans.WeekPlan{id: id}) do
+  defp load_plan(%WeekPlan{id: id}) do
     case WeekPlansApi.get_week_plan(id) do
       nil -> {:error, :not_found}
       week_plan -> {:ok, week_plan}
@@ -297,7 +502,10 @@ defmodule Mise.Planner do
       :prep_sessions,
       :max_minutes,
       :non_repeat_days,
-      :rating_summaries
+      :rating_summaries,
+      :dishes,
+      :freezer_batches,
+      :strictness_override
     ]
     |> Enum.reduce([], fn key, acc ->
       case Keyword.fetch(opts, key) do
@@ -307,9 +515,18 @@ defmodule Mise.Planner do
     end)
   end
 
-  defp audit_context(slots, prep_sessions, opts) do
+  defp audit_context(slots, prep_sessions, opts, dishes) do
+    dish_recipe_ids =
+      dishes
+      |> Map.values()
+      |> List.flatten()
+      |> Enum.map(& &1.recipe_id)
+      |> Enum.reject(&is_nil/1)
+
     recipe_ids =
-      (Enum.map(slots, & &1.recipe_id) ++ Enum.map(prep_sessions, & &1.recipe_id))
+      (Enum.map(slots, & &1.recipe_id) ++
+         Enum.map(prep_sessions, & &1.recipe_id) ++
+         dish_recipe_ids)
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
 

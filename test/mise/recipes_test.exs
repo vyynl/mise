@@ -194,7 +194,7 @@ defmodule Mise.RecipesTest do
 
     test "new recipes default their tags from the culinary role" do
       entree = recipe_fixture_role(:entree)
-      assert entree.meal_lunch
+      refute entree.meal_lunch
       assert entree.meal_dinner
       refute entree.meal_breakfast
       refute entree.meal_snacks

@@ -12,32 +12,86 @@ defmodule Mise.Planner.Macros do
   alias Mise.Ingredients.Ingredient
   alias Mise.Ingredients.InternalApi, as: IngredientsApi
 
-  @zero %{kcal: 0.0, protein_g: 0.0, carbs_g: 0.0, fat_g: 0.0}
+  @keys [:kcal, :protein_g, :carbs_g, :fat_g, :fiber_g]
+  @zero %{kcal: 0.0, protein_g: 0.0, carbs_g: 0.0, fat_g: 0.0, fiber_g: 0.0}
 
+  def keys, do: @keys
   def zero, do: @zero
 
+  @doc """
+  Per-serving macros. Missing quantities/nutrition propagate `:unknown` per
+  nutrient instead of silently contributing zero.
+  """
   def for_recipe(recipe, lines) do
     total = Enum.reduce(lines, @zero, &add_line/2)
     servings = max(recipe.servings || 1, 1)
-    Map.new(total, fn {key, value} -> {key, value / servings} end)
+
+    Map.new(@keys, fn key ->
+      value = Map.get(total, key, 0.0)
+
+      if value == :unknown do
+        {key, :unknown}
+      else
+        {key, value / servings}
+      end
+    end)
   end
 
-  defp add_line(%{ingredient: %Ingredient{} = ingredient, grams: grams}, acc)
+  @doc "Adds two macro maps; unknown in either side stays unknown for that nutrient."
+  def add(left, right) do
+    Map.new(@keys, fn key ->
+      {key, combine(Map.get(left, key, 0.0), Map.get(right, key, 0.0))}
+    end)
+  end
+
+  def known?(value) when is_number(value), do: true
+  def known?(_value), do: false
+
+  defp combine(:unknown, _right), do: :unknown
+  defp combine(_left, :unknown), do: :unknown
+  defp combine(nil, right), do: right || 0.0
+  defp combine(left, nil), do: left
+  defp combine(left, right) when is_number(left) and is_number(right), do: left + right
+  defp combine(_left, _right), do: :unknown
+
+  defp add_line(%{ingredient: %Ingredient{} = ingredient, grams: grams} = line, acc)
        when not is_nil(grams) do
+    factor = Decimal.to_float(grams) / 100 * consumption_factor(line)
+
     case IngredientsApi.planner_macros(ingredient) do
-      {:ok, macros} -> accumulate(acc, macros, Decimal.to_float(grams) / 100)
-      :unknown -> acc
+      {tag, macros} when tag in [:ok, :partial] ->
+        accumulate(acc, macros, factor)
+
+      :unknown ->
+        unknown_all(acc)
     end
   end
 
-  defp add_line(_line, acc), do: acc
+  defp add_line(%{ingredient: %Ingredient{category: :spices}}, acc), do: acc
+  defp add_line(_line, acc), do: unknown_all(acc)
 
   defp accumulate(acc, macros, factor) do
-    %{
-      kcal: acc.kcal + Decimal.to_float(macros.kcal) * factor,
-      protein_g: acc.protein_g + Decimal.to_float(macros.protein_g) * factor,
-      carbs_g: acc.carbs_g + Decimal.to_float(macros.carbs_g) * factor,
-      fat_g: acc.fat_g + Decimal.to_float(macros.fat_g) * factor
-    }
+    Map.new(@keys, fn key ->
+      current = Map.get(acc, key, 0.0)
+      value = Map.get(macros, key, :unknown)
+
+      if current == :unknown or value == :unknown or is_nil(value) do
+        {key, :unknown}
+      else
+        {key, current + Decimal.to_float(value) * factor}
+      end
+    end)
+  end
+
+  defp unknown_all(_acc), do: Map.new(@keys, fn key -> {key, :unknown} end)
+
+  defp consumption_factor(line) do
+    if Map.get(line, :usage) == :frying_oil do
+      :mise
+      |> Application.get_env(:planner, [])
+      |> Keyword.get(:frying_oil_fraction, 0.1)
+    else
+      1.0
+    end
   end
 end

@@ -70,6 +70,7 @@ defmodule MiseWeb.ChatLive do
       |> assign(:messages, [])
       |> assign(:state, %{})
       |> assign(:pending_proposal, nil)
+      |> assign(:pending_recipe, nil)
       |> assign(:preference_draft, nil)
       |> assign(:preference_interview, nil)
       |> assign(:pending_turn, nil)
@@ -130,6 +131,21 @@ defmodule MiseWeb.ChatLive do
     end
   end
 
+  def handle_event("save_recipe_draft", _params, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} -> save_recipe_draft(socket, user)
+      {:error, _reason} -> unauthenticated(socket)
+    end
+  end
+
+  def handle_event("discard_recipe_draft", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:pending_recipe, nil)
+     |> mark_recipe_draft_stale()
+     |> append(%{role: :system, text: "Recipe draft discarded. Nothing was written."})}
+  end
+
   def handle_event("approve_preference", _params, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, user} -> approve_preference_draft(socket, user)
@@ -140,10 +156,13 @@ defmodule MiseWeb.ChatLive do
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   @impl true
-  def handle_async(:chat_turn, {:ok, result}, socket) do
+  def handle_async(:chat_turn, {:ok, {result, state_patch}}, socket) do
     case MiseWeb.LiveAuth.authorize(socket) do
       {:ok, user} ->
-        socket = assign(socket, :pending_turn, nil)
+        socket =
+          socket
+          |> assign(:pending_turn, nil)
+          |> merge_state_patch(state_patch)
 
         case result do
           {:commit, %Action{} = action} -> committed(socket, user, action)
@@ -297,6 +316,18 @@ defmodule MiseWeb.ChatLive do
             </p>
 
             <div
+              :if={message.card_kind == :recipe_draft and message[:recipe_live]}
+              class="flex flex-wrap gap-2"
+            >
+              <button type="button" phx-click="save_recipe_draft" class="btn btn-primary btn-sm">
+                Save recipe
+              </button>
+              <button type="button" phx-click="discard_recipe_draft" class="btn btn-ghost btn-sm">
+                Discard
+              </button>
+            </div>
+
+            <div
               :if={message.card_kind == :plan_proposal and message.proposal_live}
               class="flex flex-wrap gap-2"
             >
@@ -426,7 +457,7 @@ defmodule MiseWeb.ChatLive do
     {:noreply,
      socket
      |> assign(:pending_turn, text)
-     |> start_async(:chat_turn, fn -> Router.handle(text, ctx) end)}
+     |> start_async(:chat_turn, fn -> Router.handle_with_state(text, ctx) end)}
   end
 
   # A small deterministic scaffold keeps preference capture conversational:
@@ -500,7 +531,7 @@ defmodule MiseWeb.ChatLive do
       })
       |> assign(:pending_turn, "drafting preference statement")
       |> start_async(:chat_turn, fn ->
-        Router.handle("set my preferences from this conversation", ctx)
+        Router.handle_with_state("set my preferences from this conversation", ctx)
       end)
 
     {:noreply, socket}
@@ -596,6 +627,12 @@ defmodule MiseWeb.ChatLive do
 
   defp text_paragraphs(_text), do: []
 
+  defp merge_state_patch(socket, patch) when is_map(patch) do
+    assign(socket, :state, Map.merge(socket.assigns.state, patch))
+  end
+
+  defp merge_state_patch(socket, _patch), do: socket
+
   defp context(socket, user, history) do
     ctx = %{
       actor: user,
@@ -620,6 +657,7 @@ defmodule MiseWeb.ChatLive do
       |> append(card_message(result, user.show_nutrition))
       |> hold_proposal(intent, result)
       |> hold_preference(result)
+      |> hold_recipe_draft(result)
 
     {:noreply, socket}
   end
@@ -684,6 +722,55 @@ defmodule MiseWeb.ChatLive do
   end
 
   defp hold_preference(socket, _result), do: socket
+
+  defp hold_recipe_draft(socket, %Result{kind: :recipe_draft, value: draft}) when is_map(draft) do
+    socket
+    |> assign(:pending_recipe, draft)
+    |> mark_recipe_draft_live()
+  end
+
+  defp hold_recipe_draft(socket, _result), do: socket
+
+  defp mark_recipe_draft_live(socket) do
+    case socket.assigns.messages do
+      [message | rest] -> assign(socket, :messages, [Map.put(message, :recipe_live, true) | rest])
+      [] -> socket
+    end
+  end
+
+  defp mark_recipe_draft_stale(socket) do
+    assign(
+      socket,
+      :messages,
+      Enum.map(socket.assigns.messages, &Map.put(&1, :recipe_live, false))
+    )
+  end
+
+  defp save_recipe_draft(socket, user) do
+    case socket.assigns.pending_recipe do
+      %{} = draft ->
+        case Handlers.save_recipe_draft(draft, user) do
+          {:ok, %Result{} = result} ->
+            {:noreply,
+             socket
+             |> assign(:pending_recipe, nil)
+             |> mark_recipe_draft_stale()
+             |> append(card_message(result, user.show_nutrition))}
+
+          {:clarify, reason} ->
+            clarified(socket, reason, user.show_nutrition)
+
+          {:error, :forbidden} ->
+            unauthenticated(socket)
+
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "Could not save that recipe.")}
+        end
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "There is no recipe draft waiting.")}
+    end
+  end
 
   defp mark_preference_stale(socket) do
     assign(
@@ -1013,6 +1100,31 @@ defmodule MiseWeb.ChatLive do
     |> Map.put(:recipes, [recipe_link(data.recipe_id, data.parent_title)])
   end
 
+  defp card_message(%Result{kind: :recipe_draft, data: data} = result, show_nutrition) do
+    draft = data.draft
+
+    lines =
+      [
+        "Recipe draft: #{draft[:title]}",
+        draft[:raw_ingredients] && Enum.map_join(draft[:raw_ingredients], "\n", &("• " <> &1)),
+        draft[:instructions]
+      ]
+      |> Enum.reject(&(&1 in [nil, ""]))
+
+    result
+    |> message(
+      Enum.join(lines, "\n\n") <> "\n\nNothing is saved until you press Save recipe.",
+      show_nutrition,
+      nil
+    )
+  end
+
+  defp card_message(%Result{kind: :recipe_created, data: data} = result, show_nutrition) do
+    result
+    |> message("Saved recipe #{data.title}.", show_nutrition, nil)
+    |> Map.put(:recipes, [recipe_link(data.recipe_id, data.title)])
+  end
+
   defp card_message(%Result{kind: :plan_proposal, data: data} = result, show_nutrition) do
     lines =
       Enum.map(data.meals, fn meal ->
@@ -1274,6 +1386,17 @@ defmodule MiseWeb.ChatLive do
         "Edit the plan on the planner page instead.",
       show_nutrition
     )
+  end
+
+  defp clarify_text({:recipe_draft_unavailable, _reason}, show_nutrition) do
+    safe(
+      "I couldn't draft that recipe right now. You can paste a recipe URL or add it by hand.",
+      show_nutrition
+    )
+  end
+
+  defp clarify_text(:recipe_draft_invalid, show_nutrition) do
+    safe("I couldn't save that recipe draft. Try describing it again.", show_nutrition)
   end
 
   defp clarify_text(:handler_unavailable, show_nutrition) do

@@ -71,6 +71,50 @@ defmodule MiseWeb.CookbooksLive do
     {:noreply, put_flash(socket, :error, "Sign in to continue.")}
   end
 
+  def handle_event("create_auto", %{"auto" => params}, socket) do
+    case MiseWeb.LiveAuth.authorize(socket) do
+      {:ok, user} ->
+        tags = %{
+          cuisine: blank_to_nil(params["cuisine"]),
+          main_protein: blank_to_nil(params["main_protein"]),
+          role: blank_to_nil(params["role"]),
+          meal: blank_to_nil(params["meal"]),
+          skill: blank_to_nil(params["max_skill"]),
+          time: blank_to_nil(params["max_minutes"])
+        }
+
+        title = blank_to_nil(params["title"]) || "Tag cookbook"
+
+        attrs = %{
+          title: title,
+          description: "Generated automatically from recipe tags.",
+          public: params["public"] == "true",
+          auto_tags: tags
+        }
+
+        case Cookbooks.create_auto_cookbook(attrs, user) do
+          {:ok, cookbook} ->
+            {:noreply,
+             socket
+             |> put_flash(:info, "Created #{cookbook.title} from tags.")
+             |> push_navigate(to: ~p"/cookbooks/#{cookbook.slug}/edit")}
+
+          {:error, %Ecto.Changeset{} = changeset} ->
+            {:noreply,
+             socket
+             |> put_flash(:error, error_text(changeset))
+             |> push_navigate(to: ~p"/cookbooks")}
+        end
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Sign in to continue.")}
+    end
+  end
+
+  defp error_text(%Ecto.Changeset{}) do
+    "Enter a title for the cookbook."
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -162,6 +206,77 @@ defmodule MiseWeb.CookbooksLive do
               <div class="form-actions">
                 <button type="submit" class="btn btn-primary btn-sm">Create cookbook</button>
               </div>
+            </form>
+          </.section_card>
+
+          <.section_card
+            title="Auto cookbook from tags"
+            subtitle="Generate a cookbook from cuisine, protein, role, meal, skill or time tags."
+          >
+            <form id="auto-cookbook-form" phx-submit="create_auto" class="space-y-3">
+              <.field for="auto-title" label="Title">
+                <input
+                  id="auto-title"
+                  type="text"
+                  name="auto[title]"
+                  placeholder="Quick chicken dinners"
+                  class="input input-bordered w-full"
+                />
+              </.field>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <.field for="auto-cuisine" label="Cuisine">
+                  <input
+                    id="auto-cuisine"
+                    type="text"
+                    name="auto[cuisine]"
+                    class="input input-bordered w-full"
+                  />
+                </.field>
+                <.field for="auto-protein" label="Main protein">
+                  <input
+                    id="auto-protein"
+                    type="text"
+                    name="auto[main_protein]"
+                    class="input input-bordered w-full"
+                  />
+                </.field>
+                <.field for="auto-role" label="Dish type">
+                  <select id="auto-role" name="auto[role]" class="select select-bordered w-full">
+                    <option value="">Any</option>
+                    <option :for={role <- Mise.Recipes.Recipe.roles()} value={role}>{role}</option>
+                  </select>
+                </.field>
+                <.field for="auto-meal" label="Meal">
+                  <select id="auto-meal" name="auto[meal]" class="select select-bordered w-full">
+                    <option value="">Any</option>
+                    <option value="breakfast">Breakfast</option>
+                    <option value="lunch">Lunch</option>
+                    <option value="dinner">Dinner</option>
+                    <option value="snacks">Snacks</option>
+                  </select>
+                </.field>
+                <.field for="auto-skill" label="Max skill (1-5)">
+                  <input
+                    id="auto-skill"
+                    type="number"
+                    min="1"
+                    max="5"
+                    name="auto[max_skill]"
+                    class="input input-bordered w-full"
+                  />
+                </.field>
+                <.field for="auto-time" label="Max total minutes">
+                  <input
+                    id="auto-time"
+                    type="number"
+                    min="0"
+                    name="auto[max_minutes]"
+                    class="input input-bordered w-full"
+                  />
+                </.field>
+              </div>
+              <.checkbox_field id="auto-public" name="auto[public]" label="Publish cookbook" />
+              <button type="submit" class="btn btn-outline btn-sm">Create tag cookbook</button>
             </form>
           </.section_card>
 

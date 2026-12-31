@@ -59,7 +59,7 @@ defmodule Mise.Router.Handlers do
   alias Mise.WeekPlans.Slot
 
   @handled ~w(
-    recipe.discover recipe.adapt recipe.import_url recipe.import_photo
+    recipe.discover recipe.create recipe.adapt recipe.import_url recipe.import_photo
     recipe.edit recipe.split recipe.pair
     plan.propose plan.approve plan.edit_slot plan.waste_resolve
     availability.set availability.override_week
@@ -77,6 +77,7 @@ defmodule Mise.Router.Handlers do
 
   @doc "Dispatches one validated action. Unknown intents clarify."
   def commit(%Action{intent: "recipe.discover"} = action, ctx), do: recipe_discover(action, ctx)
+  def commit(%Action{intent: "recipe.create"} = action, ctx), do: recipe_create(action, ctx)
   def commit(%Action{intent: "recipe.adapt"} = action, ctx), do: recipe_adapt(action, ctx)
 
   def commit(%Action{intent: "recipe.import_url"} = action, _ctx),
@@ -156,13 +157,87 @@ defmodule Mise.Router.Handlers do
   def apply_proposal(_proposal, _actor), do: {:clarify, :stale_proposal}
 
   # ---------------------------------------------------------------------------
+  # recipe.create
+  # ---------------------------------------------------------------------------
+
+  defp recipe_create(%Action{payload: %{description: description}} = action, ctx) do
+    with {:ok, actor} <- authorize(ctx) do
+      context = %{
+        show_nutrition: actor.show_nutrition,
+        input: description,
+        trace_id: action.trace_id
+      }
+
+      case Llm.propose("recipe.draft", context) do
+        {:ok, proposal} ->
+          draft = Map.drop(proposal.payload, [:confidence])
+
+          {:ok,
+           %Result{
+             kind: :recipe_draft,
+             value: draft,
+             data: %{draft: draft, title: draft[:title]}
+           }}
+
+        {:blocked, _reason} ->
+          {:clarify, :nutrition_blocked}
+
+        {:clarify, reason} ->
+          {:clarify, {:recipe_draft_unavailable, reason}}
+
+        {:error, reason} ->
+          {:clarify, {:recipe_draft_unavailable, reason}}
+      end
+    end
+  end
+
+  @doc "Commits a reviewed chat recipe draft through the typed recipe boundary."
+  def save_recipe_draft(%{} = draft, %User{} = actor) do
+    with {:ok, actor} <- reauthorize(actor) do
+      attrs =
+        draft
+        |> Map.take([
+          :title,
+          :role,
+          :cuisine,
+          :main_protein,
+          :servings,
+          :prep_minutes,
+          :cook_minutes,
+          :active_minutes,
+          :instructions,
+          :raw_ingredients
+        ])
+        |> Map.new(fn {key, value} -> {key, value} end)
+
+      case Mise.Recipes.create_recipe(attrs, actor) do
+        {:ok, recipe} ->
+          {:ok,
+           %Result{
+             kind: :recipe_created,
+             data: %{recipe_id: recipe.id, title: recipe.title}
+           }}
+
+        {:error, %Ecto.Changeset{} = changeset} ->
+          {:clarify, {:invalid_action, changeset}}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  def save_recipe_draft(_draft, _actor), do: {:clarify, :recipe_draft_invalid}
+
+  # ---------------------------------------------------------------------------
   # recipe.discover
   # ---------------------------------------------------------------------------
 
   @recipe_stopwords ~w(
     a an the me my i we want need find suggest recommend give show something some
     for with using recipe recipes please can could make cook dinner lunch breakfast
-    quick fast easy
+    quick fast easy different new variety change that won t wont take too long
+    should what eat
   )
 
   defp recipe_discover(%Action{payload: payload} = action, ctx) do
@@ -173,8 +248,11 @@ defmodule Mise.Router.Handlers do
   end
 
   defp local_recipe_discover(payload, ctx) do
-    query = recipe_query(payload.query)
-    recipes = discover_recipes(query)
+    raw_query = payload.query || ""
+    query = recipe_query(raw_query)
+    max_minutes = quick_request_max_minutes(raw_query)
+    different? = Regex.match?(~r/\b(?:different|new|variety|change)\b/iu, raw_query)
+    recipes = discover_recipes(query, max_minutes, different?)
 
     if recipes == [] do
       {:clarify, :no_recipe_matches}
@@ -274,8 +352,45 @@ defmodule Mise.Router.Handlers do
 
   defp valid_web_candidate?(_candidate), do: false
 
-  defp discover_recipes(""), do: RecipesApi.list_recipes() |> Enum.take(5)
-  defp discover_recipes(query), do: RecipesApi.search_recipes(query, limit: 5)
+  defp discover_recipes("", max_minutes, different?) do
+    RecipesApi.list_recipes()
+    |> filter_discovery(max_minutes, different?)
+    |> Enum.take(5)
+  end
+
+  defp discover_recipes(query, max_minutes, different?) do
+    RecipesApi.search_recipes(query, limit: 25)
+    |> filter_discovery(max_minutes, different?)
+    |> Enum.take(5)
+  end
+
+  defp filter_discovery(recipes, max_minutes, different?) do
+    recent_cutoff = Date.add(Date.utc_today(), -7)
+
+    recipes
+    |> Enum.filter(fn recipe ->
+      (is_nil(max_minutes) or Recipe.elapsed_minutes(recipe) <= max_minutes) and
+        (not different? or is_nil(recipe.last_cooked_on) or
+           Date.compare(recipe.last_cooked_on, recent_cutoff) == :lt)
+    end)
+  end
+
+  defp quick_request_max_minutes(text) do
+    cond do
+      match = Regex.run(~r/under\s+(\d+)\s*(?:min|minutes)?/iu, text) ->
+        [_, n] = match
+        String.to_integer(n)
+
+      Regex.match?(
+        ~r/\b(?:quick|fast|won'?t\s+take\s+(?:too\s+)?long|not\s+too\s+long|speedy|easy)\b/iu,
+        text
+      ) ->
+        30
+
+      true ->
+        nil
+    end
+  end
 
   defp recipe_query(text) when is_binary(text) do
     terms =

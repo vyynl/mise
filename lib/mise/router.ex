@@ -9,8 +9,11 @@ defmodule Mise.Router do
     * `{:clarify, reason}`: the turn is ambiguous or the surface is unavailable;
     * `{:reject, reason}`: the action is not allowed.
 
-  Classification is rules first. The model is consulted only when no rule
-  matches. A low-confidence action never commits; it clarifies. No LLM path
+  Classification branches on availability: when the decider connection is
+  configured it classifies every turn first, and the deterministic rule
+  classifier is the fallback on missing key, timeout, provider error or invalid
+  output. Without a decider key, rules run first and only a rule miss consults
+  the text-model classifier. A low-confidence action never commits; it clarifies. No LLM path
   writes: commits go through a typed handler injected in `ctx[:handlers]`.
   `Mise.Router.Handlers` supplies the production handlers for the planner and
   shopping intents; every other intent resolves to no handler and clarifies
@@ -46,5 +49,13 @@ defmodule Mise.Router do
           | {:reject, term()}
   def handle(text, ctx \\ %{}) when is_binary(text) and is_map(ctx) do
     Pipeline.handle(text, ctx)
+  end
+
+  @doc """
+  Runs one chat turn and also returns the state patch (`:last_intent`,
+  `:pending`) the surface should merge for the next turn's context.
+  """
+  def handle_with_state(text, ctx \\ %{}) when is_binary(text) and is_map(ctx) do
+    Pipeline.handle_with_state(text, ctx)
   end
 end

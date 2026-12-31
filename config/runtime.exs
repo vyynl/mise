@@ -96,6 +96,19 @@ if config_env() != :test do
          )
 
   config :mise,
+         :decider,
+         Keyword.merge(Application.get_env(:mise, :decider, []),
+           api_key: non_empty_env.("DECISION_MODEL_API_KEY"),
+           base_url:
+             non_empty_env.("DECISION_MODEL_BASE_URL") ||
+               "https://openrouter.ai/api/v1",
+           model:
+             non_empty_env.("DECISION_MODEL_MODEL") ||
+               "perplexity/pplx-decider-v1.2",
+           timeout_ms: integer_env.("DECISION_MODEL_TIMEOUT_MS", 30_000)
+         )
+
+  config :mise,
          :photo_import,
          Keyword.merge(Application.get_env(:mise, :photo_import, []),
            api_key: non_empty_env.("LLM_VISION_API_KEY"),

@@ -26,7 +26,10 @@ defmodule Mise.Recipes do
     RecipeIngredient,
     RecipeLink,
     RecipeRating,
-    Slug
+    Slug,
+    Tagging,
+    TagWorker,
+    Text
   }
 
   alias Mise.Repo
@@ -149,20 +152,89 @@ defmodule Mise.Recipes do
     )
   end
 
+  @doc """
+  Ingredient lines for a recipe plus its `component_of` children, scaled
+  relative to one batch of the parent. Each entry is `%{line: line, factor:
+  Decimal}` so callers multiply their own batch scale by `factor`.
+
+  Components are not double counted: a component already selected elsewhere in
+  the same meal can be passed in `:exclude_component_ids`, recursive cycles are
+  ignored, and parent placeholder lines naming a component are skipped.
+  """
+  def expanded_ingredients(%Recipe{} = recipe, opts \\ []) do
+    exclude = MapSet.new(Keyword.get(opts, :exclude_component_ids, []))
+    expand_recipe(recipe, Decimal.new(1), MapSet.new([recipe.id]), exclude)
+  end
+
+  defp expand_recipe(recipe, factor, visited, exclude) do
+    children =
+      recipe
+      |> components()
+      |> Enum.map(& &1.recipe)
+      |> Enum.reject(fn child ->
+        MapSet.member?(exclude, child.id) or MapSet.member?(visited, child.id)
+      end)
+
+    component_titles =
+      children
+      |> Enum.map(&String.downcase(&1.title || ""))
+      |> Enum.reject(&(&1 == ""))
+
+    own =
+      recipe
+      |> core_ingredients()
+      |> Enum.reject(fn line -> component_placeholder?(line, component_titles) end)
+      |> Enum.map(fn line -> %{line: line, factor: factor} end)
+
+    nested =
+      Enum.flat_map(children, fn child ->
+        child_factor =
+          Decimal.mult(
+            factor,
+            Decimal.div(
+              Decimal.new(recipe.servings || 1),
+              Decimal.new(max(child.servings || 1, 1))
+            )
+          )
+
+        expand_recipe(child, child_factor, MapSet.put(visited, child.id), exclude)
+      end)
+
+    own ++ nested
+  end
+
+  defp component_placeholder?(line, titles) do
+    raw = String.downcase(to_string(line.raw_text || ""))
+    titles != [] and Enum.any?(titles, fn title -> String.contains?(raw, title) end)
+  end
+
   # ---------------------------------------------------------------------------
   # Writes
   # ---------------------------------------------------------------------------
 
   def create_recipe(attrs, %Mise.Accounts.User{} = user) do
-    Repo.transaction(fn ->
-      case do_create_recipe(attrs, user) do
-        {:ok, recipe} -> recipe
-        {:error, reason} -> Repo.rollback(reason)
-      end
-    end)
+    attrs = populate_manual_tags_on_create(attrs)
+
+    result =
+      Repo.transaction(fn ->
+        case do_create_recipe(attrs, user) do
+          {:ok, recipe} -> recipe
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+
+    case result do
+      {:ok, recipe} ->
+        enqueue_tag_worker([recipe])
+        {:ok, recipe}
+
+      other ->
+        other
+    end
   end
 
   def update_recipe(%Recipe{} = recipe, attrs) do
+    attrs = lock_changed_tags(recipe, attrs)
     {raw_ingredients, attrs} = Map.pop(attrs, :raw_ingredients)
     {structured, attrs} = Map.pop(attrs, :ingredients)
 
@@ -595,6 +667,23 @@ defmodule Mise.Recipes do
     |> Enum.reject(&is_nil(&1.target))
   end
 
+  @doc "Pairing and served_with recommendations that can accompany this recipe."
+  def suggested_companions(%Recipe{} = recipe) do
+    recipe
+    |> recommendations()
+    |> Enum.filter(fn
+      %{link: %{link_type: link_type}} when link_type in [:pairing, :served_with] -> true
+      _ -> false
+    end)
+  end
+
+  @doc "Substitute links; these are swaps, never add-on dishes."
+  def substitutes(%Recipe{} = recipe) do
+    recipe
+    |> recommendations()
+    |> Enum.filter(fn %{link: %{link_type: :substitute}} -> true end)
+  end
+
   @doc "Component recipes that are genuine parts of this recipe."
   def components(%Recipe{id: id}) do
     Repo.all(
@@ -630,12 +719,23 @@ defmodule Mise.Recipes do
   proposal's proposed split; pass `[]` to reject the split.
   """
   def commit_import(%{} = proposal, %Mise.Accounts.User{} = user, opts \\ []) do
-    Repo.transaction(fn ->
-      case do_commit_import(proposal, user, opts) do
-        {:ok, recipe} -> recipe
-        {:error, reason} -> Repo.rollback(reason)
-      end
-    end)
+    result =
+      Repo.transaction(fn ->
+        case do_commit_import(proposal, user, opts) do
+          {:ok, recipe} -> recipe
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+
+    case result do
+      {:ok, recipe} ->
+        enqueue_prefill_for([recipe])
+        enqueue_tag_worker([recipe])
+        {:ok, recipe}
+
+      other ->
+        other
+    end
   end
 
   @doc """
@@ -651,7 +751,17 @@ defmodule Mise.Recipes do
 
   def commit_import_many(proposals, %Mise.Accounts.User{} = user, opts)
       when is_list(proposals) do
-    Repo.transaction(fn -> insert_proposals(proposals, user, opts, []) end)
+    result = Repo.transaction(fn -> insert_proposals(proposals, user, opts, []) end)
+
+    case result do
+      {:ok, recipes} ->
+        enqueue_prefill_for(recipes)
+        enqueue_tag_worker(recipes)
+        {:ok, recipes}
+
+      other ->
+        other
+    end
   end
 
   defp insert_proposals([], _user, _opts, recipes), do: Enum.reverse(recipes)
@@ -660,6 +770,38 @@ defmodule Mise.Recipes do
     case do_commit_import(proposal, user, opts) do
       {:ok, recipe} -> insert_proposals(rest, user, opts, [recipe | recipes])
       {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp enqueue_prefill_for(recipes) do
+    ids =
+      recipes
+      |> Enum.filter(&match?(%Recipe{}, &1))
+      |> Enum.flat_map(fn recipe ->
+        Repo.all(
+          from ri in RecipeIngredient,
+            where: ri.recipe_id == ^recipe.id and not is_nil(ri.ingredient_id),
+            select: ri.ingredient_id
+        )
+      end)
+      |> Enum.uniq()
+
+    IngredientsApi.enqueue_usda_prefill(ids)
+  end
+
+  defp enqueue_tag_worker(recipes) do
+    jobs =
+      recipes
+      |> Enum.filter(&match?(%Recipe{}, &1))
+      |> Enum.map(&TagWorker.new(%{"recipe_id" => &1.id}))
+
+    case jobs do
+      [] ->
+        :ok
+
+      jobs ->
+        _ = Oban.insert_all(jobs)
+        :ok
     end
   end
 
@@ -675,6 +817,9 @@ defmodule Mise.Recipes do
         title: proposal[:title],
         role: proposal[:role] || :entree,
         cuisine: proposal[:cuisine],
+        main_protein: proposal[:main_protein],
+        skill_level: proposal[:skill_level],
+        manual_tags: proposal[:manual_tags] || [],
         chef_or_origin: proposal[:chef_or_origin],
         servings: proposal[:servings] || 2,
         prep_minutes: proposal[:prep_minutes],
@@ -697,6 +842,117 @@ defmodule Mise.Recipes do
     end
   end
 
+  @doc """
+  Applies auto-generated tags without overwriting fields a human locked.
+
+  `attrs` may be string or atom keyed. Returns `{:ok, recipe}`.
+  """
+  def apply_auto_tags(%Recipe{} = recipe, attrs) when is_map(attrs) do
+    locked = MapSet.new(recipe.manual_tags || [])
+
+    allowed = [
+      "cuisine",
+      "main_protein",
+      "skill_level",
+      "meal_breakfast",
+      "meal_lunch",
+      "meal_dinner",
+      "meal_snacks"
+    ]
+
+    attrs =
+      attrs
+      |> Map.new(fn {key, value} -> {to_string(key), value} end)
+      |> Enum.reduce(%{}, fn {key, value}, acc ->
+        if key in allowed and not MapSet.member?(locked, key) do
+          Map.put(acc, String.to_existing_atom(key), value)
+        else
+          acc
+        end
+      end)
+
+    if map_size(attrs) == 0 do
+      {:ok, recipe}
+    else
+      recipe |> Recipe.changeset(attrs) |> Repo.update()
+    end
+  end
+
+  @doc "Applies deterministic tags to a recipe struct or attrs map, never overwriting manual tags."
+  def apply_deterministic_tags(%Recipe{} = recipe) do
+    inferred =
+      recipe
+      |> Map.from_struct()
+      |> Map.put(:raw_ingredients, recipe.raw_ingredients || [])
+      |> Tagging.infer()
+
+    has_meal_tags? =
+      Enum.any?([:meal_breakfast, :meal_lunch, :meal_dinner, :meal_snacks], &Map.get(recipe, &1))
+
+    inferred =
+      if has_meal_tags? do
+        Map.drop(inferred, [:meal_breakfast, :meal_lunch, :meal_dinner, :meal_snacks])
+      else
+        inferred
+      end
+
+    inferred =
+      Enum.reduce([:cuisine, :main_protein, :skill_level], inferred, fn field, acc ->
+        if Map.get(recipe, field) in [nil, ""], do: acc, else: Map.delete(acc, field)
+      end)
+
+    apply_auto_tags(recipe, inferred)
+  end
+
+  @doc "Recipes still carrying the old lunch default that need a bulk review."
+  def list_meal_tag_review do
+    Repo.all(
+      from r in Recipe,
+        where:
+          r.meal_tag_default_version < 2 and r.meal_lunch == true and
+            r.role in [:entree, :side, :sauce],
+        order_by: [asc: r.title, asc: r.id]
+    )
+  end
+
+  @doc """
+  Resolves the bulk meal-tag review for `ids` using `:keep` (keep lunch) or
+  `:remove_lunch` (remove lunch), marking the new default version so rows leave
+  the review list.
+  """
+  def resolve_meal_tag_review(ids, action) when action in [:keep, :remove_lunch] do
+    ids = ids |> Enum.filter(&is_integer/1) |> Enum.uniq()
+
+    if ids == [] do
+      {:ok, 0}
+    else
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      updates =
+        if action == :remove_lunch,
+          do: [meal_tag_default_version: 2, meal_lunch: false, updated_at: now],
+          else: [meal_tag_default_version: 2, updated_at: now]
+
+      {count, _} =
+        Repo.update_all(from(r in Recipe, where: r.id in ^ids), set: updates)
+
+      {:ok, count}
+    end
+  end
+
+  @doc "Records that a recipe was cooked on `date` (defaults to today)."
+  def mark_cooked(%Recipe{} = recipe), do: mark_cooked(recipe, Date.utc_today())
+
+  def mark_cooked(%Recipe{id: id} = recipe, %Date{} = date) do
+    with %Recipe{} <- get_recipe(id) do
+      recipe
+      |> Ecto.Changeset.change(last_cooked_on: date)
+      |> Repo.update()
+    end
+  end
+
+  def mark_cooked(_recipe, _date), do: {:error, :not_found}
+
   # ---------------------------------------------------------------------------
   # Weight model (planner input)
   # ---------------------------------------------------------------------------
@@ -710,6 +966,51 @@ defmodule Mise.Recipes do
   # ---------------------------------------------------------------------------
   # Internals
   # ---------------------------------------------------------------------------
+
+  defp populate_manual_tags_on_create(attrs) when is_map(attrs) do
+    present =
+      Recipe.tag_fields()
+      |> Enum.filter(fn field ->
+        Map.has_key?(attrs, field) or Map.has_key?(attrs, Atom.to_string(field))
+      end)
+
+    existing =
+      case Map.get(attrs, :manual_tags) || Map.get(attrs, "manual_tags") do
+        list when is_list(list) -> Enum.map(list, &to_string/1)
+        _ -> []
+      end
+
+    Map.put(attrs, :manual_tags, Enum.uniq(existing ++ present))
+  end
+
+  defp lock_changed_tags(%Recipe{} = recipe, attrs) when is_map(attrs) do
+    changed =
+      Recipe.tag_fields()
+      |> Enum.filter(fn field ->
+        key = if Map.has_key?(attrs, field), do: field, else: Atom.to_string(field)
+
+        Map.has_key?(attrs, key) and
+          not same_tag_value?(Map.get(recipe, field), Map.get(attrs, key))
+      end)
+
+    existing = recipe.manual_tags || []
+    provided = Map.get(attrs, :manual_tags) || Map.get(attrs, "manual_tags")
+    provided = if is_list(provided), do: Enum.map(provided, &to_string/1), else: []
+
+    Map.put(attrs, :manual_tags, Enum.uniq(existing ++ changed ++ provided))
+  end
+
+  defp same_tag_value?(left, right) when is_boolean(left) or left == nil do
+    normalize_bool(left) == normalize_bool(right)
+  end
+
+  defp same_tag_value?(left, right), do: to_string(left) == to_string(right)
+
+  defp normalize_bool(true), do: true
+  defp normalize_bool("true"), do: true
+  defp normalize_bool(1), do: true
+  defp normalize_bool("1"), do: true
+  defp normalize_bool(_), do: false
 
   defp do_create_recipe(attrs, user) do
     {structured, attrs} = Map.pop(attrs, :ingredients)
@@ -725,7 +1026,8 @@ defmodule Mise.Recipes do
       |> Map.put(:raw_ingredients, raw_ingredients)
       |> Map.put(:created_by, user.id)
 
-    with {:ok, recipe} <- insert_with_unique_slug(attrs) do
+    with {:ok, recipe} <- insert_with_unique_slug(attrs),
+         {:ok, recipe} <- apply_deterministic_tags(recipe) do
       replace_ingredients(recipe, raw_ingredients, structured)
     end
   end
@@ -766,12 +1068,17 @@ defmodule Mise.Recipes do
   defp normalize_raw_ingredients(nil), do: []
 
   defp normalize_raw_ingredients(text) when is_binary(text) do
-    text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+    text
+    |> Text.decode_entities()
+    |> String.split("\n", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
   end
 
   defp normalize_raw_ingredients(list) when is_list(list) do
     list
     |> Enum.map(&to_string/1)
+    |> Enum.map(&Text.decode_entities/1)
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
   end
@@ -857,9 +1164,9 @@ defmodule Mise.Recipes do
     raw = row_raw_text(row)
 
     %{
-      raw: raw,
-      name: to_string(row[:name] || ""),
-      notes: text_or_nil(row[:notes]),
+      raw: Text.decode_entities(raw || ""),
+      name: to_string(row[:name] || "") |> Text.decode_entities(),
+      notes: text_or_nil(row[:notes]) |> Text.decode_optional(),
       group_name: text_or_nil(row[:group_name] || row[:group]),
       group?: false,
       quantity: decimal_or_nil(row[:quantity]),
@@ -892,6 +1199,7 @@ defmodule Mise.Recipes do
       amount_dimension: parsed.amount_dimension,
       measurement_components: parsed.measurement_components,
       measurement_kind: parsed.measurement_kind || :unknown,
+      usage: usage_for(parsed),
       conversion_source: conversion_source,
       match_confidence: resolved.confidence,
       match_reason: resolved.reason && to_string(resolved.reason),
@@ -903,33 +1211,67 @@ defmodule Mise.Recipes do
     |> Repo.insert()
   end
 
+  defp usage_for(parsed) do
+    text =
+      [Map.get(parsed, :raw), Map.get(parsed, :name), Map.get(parsed, :notes)]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join(" ")
+      |> String.downcase()
+
+    if String.contains?(text, "oil") and
+         (String.contains?(text, "frying") or String.contains?(text, "deep fry") or
+            String.contains?(text, "deep-fry")) do
+      :frying_oil
+    else
+      :normal
+    end
+  end
+
   defp resolve_ingredient(%{name: name}, _catalog) when name in [nil, ""] do
     %{ingredient: nil, confidence: nil, reason: nil}
   end
 
   defp resolve_ingredient(parsed, catalog) do
     name = String.trim(parsed.name)
+    defaults = IngredientsApi.import_defaults(name, parsed)
 
-    cond do
-      parsed.create_new ->
-        case IngredientsApi.find_or_create_stub(name) do
-          {:ok, ingredient} -> %{ingredient: ingredient, confidence: nil, reason: :created}
-          {:error, _changeset} -> %{ingredient: nil, confidence: nil, reason: :unresolved}
-        end
+    resolved =
+      cond do
+        parsed.create_new ->
+          stub(parsed, name, defaults, :created)
 
-      ingredient = selected_ingredient(parsed) ->
-        learn_alias(ingredient, name)
-        matched(ingredient, parsed, nil, :selected)
+        ingredient = selected_ingredient(parsed) ->
+          learn_alias(ingredient, name)
+          matched(ingredient, parsed, nil, :selected)
 
-      match = IngredientsApi.auto_match(name, ingredients: catalog) ->
-        learn_alias(match.ingredient, name)
-        %{ingredient: match.ingredient, confidence: match.score, reason: match.reason}
+        match = IngredientsApi.auto_match(name, ingredients: catalog) ->
+          learn_alias(match.ingredient, name)
+          %{ingredient: match.ingredient, confidence: match.score, reason: match.reason}
 
-      true ->
-        case IngredientsApi.find_or_create_stub(name) do
-          {:ok, ingredient} -> %{ingredient: ingredient, confidence: nil, reason: :created}
-          {:error, _changeset} -> %{ingredient: nil, confidence: nil, reason: :unresolved}
-        end
+        true ->
+          stub(parsed, name, defaults, :created)
+      end
+
+    enrich_import_defaults(resolved, defaults)
+  end
+
+  defp stub(_parsed, name, defaults, reason) do
+    case IngredientsApi.find_or_create_stub(name, defaults) do
+      {:ok, ingredient} -> %{ingredient: ingredient, confidence: nil, reason: reason}
+      {:error, _changeset} -> %{ingredient: nil, confidence: nil, reason: :unresolved}
+    end
+  end
+
+  defp enrich_import_defaults(%{ingredient: nil} = resolved, _defaults), do: resolved
+
+  defp enrich_import_defaults(resolved, []) do
+    resolved
+  end
+
+  defp enrich_import_defaults(%{ingredient: ingredient} = resolved, defaults) do
+    case IngredientsApi.enrich_stub_defaults(ingredient, defaults) do
+      {:ok, updated} -> %{resolved | ingredient: updated}
+      _ -> resolved
     end
   end
 
@@ -982,7 +1324,7 @@ defmodule Mise.Recipes do
     |> Kernel.||(row_raw_from_fields(row))
   end
 
-  defp row_raw_text(raw) when is_binary(raw), do: String.trim(raw)
+  defp row_raw_text(raw) when is_binary(raw), do: raw |> Text.decode_entities() |> String.trim()
   defp row_raw_text(_raw), do: ""
 
   defp row_raw_from_fields(row) do

@@ -37,7 +37,7 @@ defmodule Mise.Planner.Solver do
   alias Mise.Planning.InternalApi, as: PlanningApi
   alias Mise.Planning.TimeBudgets
   alias Mise.Recipes.InternalApi, as: RecipesApi
-  alias Mise.Recipes.Recipe
+  alias Mise.Recipes.{Recipe, Tagging}
   alias Mise.Week
   alias Mise.WeekPlans.Slot
 
@@ -130,6 +130,8 @@ defmodule Mise.Planner.Solver do
 
     state = %{
       slots: initial_slots(ctx.slots),
+      dishes: initial_dishes(ctx),
+      freezer_used: initial_freezer_used(ctx),
       prep_sessions: initial_prep_sessions(ctx.prep_sessions),
       ctx: ctx,
       candidates: sort_candidates(candidates)
@@ -167,7 +169,7 @@ defmodule Mise.Planner.Solver do
       )
 
     %Selection{
-      slot_updates: diff(ctx.slots, proposed),
+      slot_updates: diff(ctx.slots, proposed, ctx.dishes, state.dishes),
       prep_sessions: prep_sessions,
       prep_session_deletions: prep_session_deletions,
       proposed_slots: proposed,
@@ -184,6 +186,80 @@ defmodule Mise.Planner.Solver do
   # Context
   # ---------------------------------------------------------------------------
 
+  defp companion_links(candidates) do
+    candidate_ids = MapSet.new(candidates, & &1.recipe_id)
+    Map.new(candidates, &{&1.recipe_id, companion_ids_for(&1, candidate_ids)})
+  end
+
+  defp companion_ids_for(candidate, candidate_ids) do
+    candidate.recipe
+    |> safe_recommendations()
+    |> Enum.flat_map(&companion_id(&1, candidate_ids))
+    |> Enum.uniq()
+  end
+
+  defp safe_recommendations(%Recipe{} = recipe) do
+    RecipesApi.recommendations(recipe)
+  rescue
+    _ -> []
+  catch
+    _, _ -> []
+  end
+
+  defp safe_recommendations(_recipe), do: []
+
+  defp companion_id(
+         %{link: %{link_type: link_type}, target: %Recipe{id: id, role: role}},
+         candidate_ids
+       )
+       when link_type in [:pairing, :served_with] and role in [:side, :sauce] do
+    if MapSet.member?(candidate_ids, id), do: [id], else: []
+  end
+
+  defp companion_id(_link, _candidate_ids), do: []
+
+  defp normalize_dish_map(dishes) when is_map(dishes) do
+    Map.new(dishes, fn {slot_id, rows} ->
+      {slot_id, Enum.map(List.wrap(rows), &normalize_dish/1)}
+    end)
+  end
+
+  defp normalize_dish_map(_), do: %{}
+
+  defp normalize_dish(%{} = dish) do
+    %{
+      recipe_id: dish_field(dish, :recipe_id),
+      part: dish_field(dish, :part, :main),
+      batch_size: dish_field(dish, :batch_size, 1),
+      source: dish_field(dish, :source, :cooked),
+      freezer_batch_id: dish_field(dish, :freezer_batch_id),
+      display_order: dish_field(dish, :display_order, 0)
+    }
+  end
+
+  defp dish_field(dish, key, default \\ nil) do
+    Map.get(dish, key) || Map.get(dish, Atom.to_string(key)) || default
+  end
+
+  defp normalize_freezer_batches(batches) do
+    batches
+    |> List.wrap()
+    |> Enum.map(fn
+      %{} = batch ->
+        %{
+          id: Map.get(batch, :id) || Map.get(batch, "id"),
+          recipe_id: Map.get(batch, :recipe_id) || Map.get(batch, "recipe_id"),
+          cooked_on: Map.get(batch, :cooked_on) || Map.get(batch, "cooked_on"),
+          portions_remaining:
+            Map.get(batch, :portions_remaining) || Map.get(batch, "portions_remaining") || 0,
+          name: Map.get(batch, :name) || Map.get(batch, "name")
+        }
+    end)
+    |> Enum.filter(
+      &(is_integer(&1.id) and is_integer(&1.recipe_id) and &1.portions_remaining > 0)
+    )
+  end
+
   defp context(slots, candidates, opts) do
     profiles =
       Keyword.get_lazy(opts, :profiles, fn -> PlanningApi.list_profiles() end)
@@ -198,6 +274,8 @@ defmodule Mise.Planner.Solver do
     recipes = recipes_for(slots, candidates, opts)
     targets = targets_by_user(profiles)
     prep_sessions = List.wrap(Keyword.get(opts, :prep_sessions, []))
+    dishes = Keyword.get(opts, :dishes, %{})
+    companions = companion_links(candidates)
 
     rating_ids =
       (Enum.map(candidates, & &1.recipe_id) ++
@@ -224,6 +302,9 @@ defmodule Mise.Planner.Solver do
       fallbacks: fallbacks_by_user(profiles, targets),
       cook_user_ids: Keyword.get(opts, :cook_user_ids),
       prep_sessions: prep_sessions,
+      dishes: normalize_dish_map(dishes),
+      companions: companions,
+      freezer_batches: normalize_freezer_batches(Keyword.get(opts, :freezer_batches, [])),
       blocked_minutes: Keyword.get(opts, :blocked_minutes, %{}),
       batch_ok: Keyword.get(opts, :batch_ok),
       non_repeat_days: Keyword.get(opts, :non_repeat_days),
@@ -237,6 +318,7 @@ defmodule Mise.Planner.Solver do
   defp override_profile(profile, opts) do
     profile
     |> maybe_override(:leftover_preference, opts)
+    |> maybe_override(:strictness, opts)
     |> maybe_override_time_budget(opts)
   end
 
@@ -411,6 +493,44 @@ defmodule Mise.Planner.Solver do
   # Initial state and diff
   # ---------------------------------------------------------------------------
 
+  defp initial_freezer_used(ctx) do
+    leftovers =
+      ctx.slots
+      |> Enum.filter(&(&1.source == :leftover and not is_nil(&1.leftover_of_slot_id)))
+      |> Enum.frequencies_by(& &1.leftover_of_slot_id)
+
+    Enum.reduce(ctx.slots, %{}, &add_locked_freezer_usage(&1, &2, ctx, leftovers))
+  end
+
+  defp add_locked_freezer_usage(slot, acc, ctx, leftovers) do
+    if slot.source == :planned and Map.get(slot, :locked, false) do
+      ctx.dishes
+      |> Map.get(slot.id, [])
+      |> Enum.filter(&(&1.source == :freezer and is_integer(&1.freezer_batch_id)))
+      |> Enum.reduce(acc, &add_freezer_usage(&1, &2, leftovers, slot.id))
+    else
+      acc
+    end
+  end
+
+  defp add_freezer_usage(dish, acc, leftovers, slot_id) do
+    portions = 1 + Map.get(leftovers, slot_id, 0)
+    Map.update(acc, dish.freezer_batch_id, portions, &(&1 + portions))
+  end
+
+  defp initial_dishes(ctx) do
+    Enum.reduce(ctx.slots, %{}, fn slot, acc ->
+      dishes = Map.get(ctx.dishes, slot.id, [])
+
+      cond do
+        slot.source != :planned -> acc
+        slot.source == :planned and not Map.get(slot, :locked, false) -> acc
+        dishes == [] -> acc
+        true -> Map.put(acc, slot.id, dishes)
+      end
+    end)
+  end
+
   defp initial_slots(slots) do
     Map.new(slots, fn slot ->
       slot =
@@ -448,24 +568,36 @@ defmodule Mise.Planner.Solver do
     end)
   end
 
-  defp diff(original, proposed) do
+  defp diff(original, proposed, original_dishes, proposed_dishes) do
     originals = Map.new(original, &{&1.id, &1})
 
     proposed
     |> Enum.reduce(%{}, fn slot, acc ->
-      changes = changes_for(Map.fetch!(originals, slot.id), slot)
+      changes =
+        changes_for(Map.fetch!(originals, slot.id), slot, original_dishes, proposed_dishes)
+
       if changes == %{}, do: acc, else: Map.put(acc, slot.id, changes)
     end)
   end
 
-  defp changes_for(before, slot) do
-    Enum.reduce(@update_fields, %{}, fn field, changes ->
-      if Map.get(before, field) == Map.get(slot, field) do
-        changes
-      else
-        Map.put(changes, field, Map.get(slot, field))
-      end
-    end)
+  defp changes_for(before, slot, original_dishes, proposed_dishes) do
+    base =
+      Enum.reduce(@update_fields, %{}, fn field, changes ->
+        if Map.get(before, field) == Map.get(slot, field) do
+          changes
+        else
+          Map.put(changes, field, Map.get(slot, field))
+        end
+      end)
+
+    old_dishes = Map.get(original_dishes || %{}, slot.id, [])
+    new_dishes = Map.get(proposed_dishes || %{}, slot.id, [])
+
+    if new_dishes != old_dishes and (new_dishes != [] or old_dishes != []) do
+      Map.put(base, :dishes, if(slot.source == :planned, do: new_dishes, else: []))
+    else
+      base
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -533,7 +665,10 @@ defmodule Mise.Planner.Solver do
     if prep_fed_group?(state, group) do
       []
     else
-      cook_actions(state, group) ++ leftover_actions(state, group) ++ prep_actions(state, group)
+      cook_actions(state, group) ++
+        leftover_actions(state, group) ++
+        prep_actions(state, group) ++
+        freezer_actions(state, group)
     end
   end
 
@@ -550,17 +685,111 @@ defmodule Mise.Planner.Solver do
   end
 
   defp cook_actions(state, group) do
-    state.candidates
-    |> Enum.flat_map(fn candidate ->
-      with :ok <- role_ok(candidate, group),
-           {:ok, cook_user_id} <- pick_cook(state, group, candidate),
-           true <- eligible?(state, group, candidate),
-           true <- batch_allowed?(state, group, candidate) do
-        [%{type: :cook, group: group, candidate: candidate, cook_user_id: cook_user_id}]
-      else
-        _ -> []
-      end
-    end)
+    Enum.flat_map(state.candidates, &cook_actions_for_candidate(state, group, &1))
+  end
+
+  defp cook_actions_for_candidate(state, group, candidate) do
+    with :ok <- role_ok(candidate, group),
+         {:ok, cook_user_id} <- pick_cook(state, group, candidate),
+         true <- eligible?(state, group, candidate),
+         true <- batch_allowed?(state, group, candidate) do
+      state.ctx.companions
+      |> Map.get(candidate.recipe_id, [])
+      |> companion_sets(state, group)
+      |> Enum.map(&cook_action(group, candidate, cook_user_id, &1))
+    else
+      _ -> []
+    end
+  end
+
+  defp cook_action(group, candidate, cook_user_id, companions) do
+    %{
+      type: :cook,
+      group: group,
+      candidate: candidate,
+      companions: companions,
+      cook_user_id: cook_user_id
+    }
+  end
+
+  defp companion_sets([], _state, _group), do: [[]]
+
+  defp companion_sets(ids, state, group) do
+    eligible =
+      ids
+      |> Enum.map(&Map.get(state.ctx.candidate_by_recipe_id, &1))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.filter(fn candidate ->
+        candidate.recipe && RecipesApi.slot_compatible?(candidate.recipe, group.slot_type)
+      end)
+      |> Enum.uniq_by(& &1.recipe_id)
+
+    sides = Enum.filter(eligible, &(&1.role == :side))
+    sauces = Enum.filter(eligible, &(&1.role == :sauce))
+
+    combos =
+      [[]] ++
+        Enum.map(sides, &[&1]) ++
+        Enum.map(sauces, &[&1]) ++
+        Enum.flat_map(sides, fn side -> Enum.map(sauces, &[side, &1]) end)
+
+    combos
+    |> Enum.uniq_by(fn set -> Enum.map(set, & &1.recipe_id) end)
+    |> Enum.take(4)
+  end
+
+  defp freezer_actions(state, group) do
+    demand = length(group.members) + length(group.fixed_leftovers)
+    Enum.flat_map(state.ctx.freezer_batches, &freezer_actions_for_batch(state, group, &1, demand))
+  end
+
+  defp freezer_actions_for_batch(state, group, batch, demand) do
+    used = Map.get(state.freezer_used, batch.id, 0)
+    recipe = Map.get(state.ctx.recipes, batch.recipe_id)
+
+    if freezer_batch_available?(batch, used, demand) and freezer_recipe_ok?(recipe, group) do
+      candidate = Map.get(state.ctx.candidate_by_recipe_id, batch.recipe_id)
+      cook_user_id = freezer_cook(state, group, candidate)
+
+      state.ctx.companions
+      |> Map.get(batch.recipe_id, [])
+      |> companion_sets(state, group)
+      |> Enum.map(&freezer_action(group, batch, recipe, cook_user_id, &1))
+    else
+      []
+    end
+  end
+
+  defp freezer_batch_available?(batch, used, demand) do
+    batch.portions_remaining - used >= demand
+  end
+
+  defp freezer_action(group, batch, recipe, cook_user_id, companion_set) do
+    %{
+      type: :freezer,
+      group: group,
+      batch: batch,
+      recipe: recipe,
+      companions: companion_set,
+      cook_user_id: cook_user_id
+    }
+  end
+
+  defp freezer_recipe_ok?(%Recipe{} = recipe, group) do
+    if group.slot_type in [:lunch, :dinner] do
+      recipe.role == :entree
+    else
+      RecipesApi.slot_compatible?(recipe, group.slot_type)
+    end
+  end
+
+  defp freezer_recipe_ok?(_recipe, _group), do: false
+
+  defp freezer_cook(state, group, candidate) do
+    case candidate && pick_cook(state, group, candidate) do
+      {:ok, cook_id} -> cook_id
+      _ -> group.producer.user_id || group.producer.cook_user_id
+    end
   end
 
   defp leftover_actions(state, group) do
@@ -753,7 +982,16 @@ defmodule Mise.Planner.Solver do
   # ---------------------------------------------------------------------------
 
   defp role_ok(%Candidate{recipe: %Recipe{} = recipe}, group) do
-    if RecipesApi.slot_compatible?(recipe, group.slot_type), do: :ok, else: :error
+    compatible? = RecipesApi.slot_compatible?(recipe, group.slot_type)
+
+    main_ok? =
+      if group.slot_type in [:lunch, :dinner] do
+        recipe.role == :entree
+      else
+        true
+      end
+
+    if compatible? and main_ok?, do: :ok, else: :error
   end
 
   defp role_ok(_candidate, _group), do: :error
@@ -938,6 +1176,41 @@ defmodule Mise.Planner.Solver do
     |> Enum.filter(&(&1.user_id == user_id and &1.slot_type == slot_type))
   end
 
+  defp eaten_recipe_ids(state, slot) do
+    case eaten_recipe_id(state, slot) do
+      nil ->
+        case slot.source do
+          :planned -> dish_recipe_ids(state, slot.id)
+          :leftover -> leftover_recipe_ids(state, slot)
+          _ -> []
+        end
+
+      recipe_id ->
+        ids = dish_recipe_ids(state, slot.id)
+        if ids == [], do: [recipe_id], else: ids
+    end
+  end
+
+  defp dish_recipe_ids(state, slot_id) do
+    state.dishes
+    |> Map.get(slot_id, [])
+    |> Enum.map(& &1.recipe_id)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp leftover_recipe_ids(state, slot) do
+    case prep_slot_key(slot) do
+      nil ->
+        slot.leftover_of_slot_id && dish_recipe_ids(state, slot.leftover_of_slot_id)
+
+      key ->
+        case Map.get(state.prep_sessions, key) do
+          %{recipe_id: id} when not is_nil(id) -> [id]
+          _ -> []
+        end
+    end || []
+  end
+
   defp eaten_recipe_id(state, slot) do
     cond do
       slot.source == :planned ->
@@ -1032,9 +1305,87 @@ defmodule Mise.Planner.Solver do
   # Apply an action
   # ---------------------------------------------------------------------------
 
+  defp apply_action(state, %{type: :freezer, group: group, batch: batch, recipe: recipe} = action) do
+    previous = state
+    producer_id = group.producer.id
+    companions = Map.get(action, :companions, [])
+
+    state =
+      Enum.reduce(group.members, state, fn member, state ->
+        changes =
+          if member.id == producer_id do
+            %{
+              source: :planned,
+              recipe_id: recipe.id,
+              cook_user_id: action.cook_user_id,
+              leftover_of_slot_id: nil,
+              prep_session_id: nil,
+              prep_session_ref: nil,
+              batch_size: 1
+            }
+          else
+            %{
+              source: :leftover,
+              recipe_id: nil,
+              cook_user_id: nil,
+              leftover_of_slot_id: producer_id,
+              prep_session_id: nil,
+              prep_session_ref: nil,
+              batch_size: 1
+            }
+          end
+
+        put_slot(state, member.id, changes)
+      end)
+
+    state =
+      state.slots
+      |> Map.values()
+      |> Enum.filter(
+        &(&1.source == :leftover and MapSet.member?(group.member_ids, &1.leftover_of_slot_id))
+      )
+      |> Enum.reduce(state, fn slot, state ->
+        put_slot(state, slot.id, %{
+          leftover_of_slot_id: producer_id,
+          prep_session_id: nil,
+          prep_session_ref: nil
+        })
+      end)
+
+    main = %{
+      recipe_id: recipe.id,
+      part: :main,
+      batch_size: 1,
+      source: :freezer,
+      freezer_batch_id: batch.id,
+      display_order: 0
+    }
+
+    extras =
+      companions
+      |> Enum.with_index(1)
+      |> Enum.map(fn {companion, index} ->
+        %{
+          recipe_id: companion.recipe_id,
+          part: dish_part(companion.recipe),
+          batch_size: 1,
+          source: :cooked,
+          freezer_batch_id: nil,
+          display_order: index
+        }
+      end)
+
+    state = %{state | dishes: Map.put(state.dishes, producer_id, [main | extras])}
+    demand = length(group.members) + length(group.fixed_leftovers)
+    used = Map.update(state.freezer_used, batch.id, demand, &(&1 + demand))
+    state = %{state | freezer_used: used}
+    finalize_state(state, previous)
+  end
+
   defp apply_action(state, %{type: :cook, group: group, candidate: candidate} = action) do
     previous = state
     producer_id = group.producer.id
+    companions = Map.get(action, :companions, [])
 
     state =
       Enum.reduce(group.members, state, fn member, state ->
@@ -1063,6 +1414,27 @@ defmodule Mise.Planner.Solver do
 
         put_slot(state, member.id, changes)
       end)
+
+    state =
+      if companions == [] do
+        %{state | dishes: Map.delete(state.dishes, producer_id)}
+      else
+        dishes =
+          [candidate | companions]
+          |> Enum.with_index()
+          |> Enum.map(fn {dish_candidate, index} ->
+            %{
+              recipe_id: dish_candidate.recipe_id,
+              part: if(index == 0, do: :main, else: dish_part(dish_candidate.recipe)),
+              batch_size: 1,
+              source: :cooked,
+              freezer_batch_id: nil,
+              display_order: index
+            }
+          end)
+
+        %{state | dishes: Map.put(state.dishes, producer_id, dishes)}
+      end
 
     state =
       state.slots
@@ -1144,8 +1516,21 @@ defmodule Mise.Planner.Solver do
 
   defp put_slot(state, slot_id, changes) do
     slots = Map.update!(state.slots, slot_id, fn slot -> struct(slot, changes) end)
-    %{state | slots: slots}
+    dishes = Map.new(changes)
+
+    state = %{state | slots: slots}
+
+    if Map.get(dishes, :source) in [:leftover, :skip] or
+         (Map.has_key?(dishes, :recipe_id) and is_nil(Map.get(dishes, :recipe_id))) do
+      %{state | dishes: Map.delete(state.dishes, slot_id)}
+    else
+      state
+    end
   end
+
+  defp dish_part(%Recipe{role: :side}), do: :side
+  defp dish_part(%Recipe{role: :sauce}), do: :sauce
+  defp dish_part(_), do: :other
 
   defp finalize_state(state, previous) do
     state = prune_unused_prep_sessions(state)
@@ -1161,22 +1546,81 @@ defmodule Mise.Planner.Solver do
     |> Map.values()
     |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
     |> Enum.reduce_while({:ok, state}, fn producer, {:ok, state} ->
-      recipe = Map.get(state.ctx.recipes, producer.recipe_id)
-      servings = if recipe, do: recipe.servings || 1, else: 1
-      eaters = eaters_for(state.slots, producer.id)
-      batch = batch_for(eaters, servings)
-
-      cond do
-        batch > max_batch_size() ->
-          {:halt, :error}
-
-        not batch_ok_for_eaters?(state, producer, batch) ->
-          {:halt, :error}
-
-        true ->
-          {:cont, {:ok, put_slot(state, producer.id, %{batch_size: batch})}}
+      case normalize_producer_batches(state, producer) do
+        {:ok, state} -> {:cont, {:ok, state}}
+        :error -> {:halt, :error}
       end
     end)
+  end
+
+  defp normalize_producer_batches(state, producer) do
+    eaters = eaters_for(state.slots, producer.id)
+    dishes = Map.get(state.dishes, producer.id, [])
+
+    if dishes == [] do
+      normalize_legacy_batch(state, producer, eaters)
+    else
+      normalize_dish_batches(state, producer, dishes, eaters)
+    end
+  end
+
+  defp normalize_legacy_batch(state, producer, eaters) do
+    recipe = Map.get(state.ctx.recipes, producer.recipe_id)
+    servings = if recipe, do: recipe.servings || 1, else: 1
+    batch = batch_for(eaters, servings)
+
+    if valid_batch?(state, producer, batch) do
+      {:ok, put_slot(state, producer.id, %{batch_size: batch})}
+    else
+      :error
+    end
+  end
+
+  defp valid_batch?(state, producer, batch) do
+    batch <= max_batch_size() and batch_ok_for_eaters?(state, producer, batch)
+  end
+
+  defp normalize_dish_batches(state, producer, dishes, eaters) do
+    case normalize_dish_list(state, producer, dishes, eaters) do
+      {:ok, list} -> {:ok, put_normalized_dishes(state, producer.id, list)}
+      :error -> :error
+    end
+  end
+
+  defp normalize_dish_list(state, producer, dishes, eaters) do
+    dishes
+    |> Enum.reduce_while({:ok, []}, fn dish, {:ok, acc} ->
+      case normalize_one_dish(state, producer, dish, eaters) do
+        {:ok, dish} -> {:cont, {:ok, [dish | acc]}}
+        :error -> {:halt, :error}
+      end
+    end)
+    |> case do
+      {:ok, list} -> {:ok, Enum.reverse(list)}
+      :error -> :error
+    end
+  end
+
+  defp normalize_one_dish(_state, _producer, %{source: :freezer} = dish, _eaters) do
+    {:ok, Map.put(dish, :batch_size, 1)}
+  end
+
+  defp normalize_one_dish(state, producer, dish, eaters) do
+    recipe = Map.get(state.ctx.recipes, dish.recipe_id)
+    servings = if recipe, do: recipe.servings || 1, else: 1
+    batch = batch_for(eaters, servings)
+
+    if valid_batch?(state, producer, batch) do
+      {:ok, Map.put(dish, :batch_size, batch)}
+    else
+      :error
+    end
+  end
+
+  defp put_normalized_dishes(state, producer_id, list) do
+    main = Enum.find(list, &(&1.part == :main)) || List.first(list)
+    slots = Map.update!(state.slots, producer_id, &struct(&1, batch_size: main.batch_size))
+    %{state | slots: slots, dishes: Map.put(state.dishes, producer_id, list)}
   end
 
   defp normalize_prep_batches(state) do
@@ -1279,9 +1723,34 @@ defmodule Mise.Planner.Solver do
   end
 
   defp slot_active_minutes(state, slot) do
+    dishes = Map.get(state.dishes, slot.id, [])
+
+    if dishes == [] do
+      legacy_candidate_minutes(state, slot, &Candidate.active_minutes/1)
+    else
+      Enum.reduce(dishes, 0, &dish_active_minutes(state, &1, &2))
+    end
+  end
+
+  defp legacy_candidate_minutes(state, slot, fun) do
     case Map.get(state.ctx.candidate_by_recipe_id, slot.recipe_id) do
       nil -> 0
-      candidate -> Candidate.active_minutes(candidate) * (slot.batch_size || 1)
+      candidate -> fun.(candidate) * (slot.batch_size || 1)
+    end
+  end
+
+  defp dish_active_minutes(state, dish, acc) do
+    if dish.source == :freezer do
+      acc
+    else
+      add_dish_minutes(acc, state, dish, &Candidate.active_minutes/1)
+    end
+  end
+
+  defp add_dish_minutes(acc, state, dish, fun) do
+    case Map.get(state.ctx.candidate_by_recipe_id, dish.recipe_id) do
+      nil -> acc
+      candidate -> acc + fun.(candidate) * (dish.batch_size || 1)
     end
   end
 
@@ -1317,22 +1786,39 @@ defmodule Mise.Planner.Solver do
       state.slots
       |> Map.values()
       |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
-      |> Enum.reduce(0, fn slot, acc ->
-        case Map.get(state.ctx.candidate_by_recipe_id, slot.recipe_id) do
-          nil -> acc
-          candidate -> acc + Candidate.elapsed_minutes(candidate) * (slot.batch_size || 1)
-        end
-      end)
+      |> Enum.reduce(0, &(slot_elapsed_minutes(state, &1) + &2))
 
     prep =
       Enum.reduce(state.prep_sessions, 0, fn {_key, prep}, acc ->
-        case Map.get(state.ctx.recipes, prep.recipe_id) do
-          nil -> acc
-          recipe -> acc + Recipe.elapsed_minutes(recipe) * (Map.get(prep, :batch_size) || 1)
-        end
+        acc + prep_elapsed_minutes(state, prep)
       end)
 
     producers + prep
+  end
+
+  defp slot_elapsed_minutes(state, slot) do
+    dishes = Map.get(state.dishes, slot.id, [])
+
+    if dishes == [] do
+      legacy_candidate_minutes(state, slot, &Candidate.elapsed_minutes/1)
+    else
+      Enum.reduce(dishes, 0, &dish_elapsed_minutes(state, &1, &2))
+    end
+  end
+
+  defp dish_elapsed_minutes(state, dish, acc) do
+    if dish.source == :freezer do
+      acc
+    else
+      add_dish_minutes(acc, state, dish, &Candidate.elapsed_minutes/1)
+    end
+  end
+
+  defp prep_elapsed_minutes(state, prep) do
+    case Map.get(state.ctx.recipes, prep.recipe_id) do
+      nil -> 0
+      recipe -> Recipe.elapsed_minutes(recipe) * (Map.get(prep, :batch_size) || 1)
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -1344,20 +1830,90 @@ defmodule Mise.Planner.Solver do
       Waste.audit(Map.values(state.slots),
         recipes: ctx.recipes,
         ingredients: ctx.ingredients,
-        prep_sessions: Map.values(state.prep_sessions)
+        prep_sessions: Map.values(state.prep_sessions),
+        dishes: state.dishes
       )
 
+    tie = config(:waste_tie_grams, 50)
+
     {
-      audit.waste_g,
+      div(audit.waste_g, max(tie, 1)),
+      count_waste_bucket(audit.count_waste),
       audit.surplus_portions,
       macro_penalty(state, ctx),
       -overlap(state, ctx),
       protein_variety_shortfall(state, ctx),
       -protein_variety(state, ctx),
+      -fiber_vegetable_bonus(state, ctx),
       prep_preference(state),
       -rating_preference(state, ctx),
-      total_minutes(state, ctx)
+      total_minutes(state, ctx),
+      audit.waste_g
     }
+  end
+
+  defp count_waste_bucket(%Decimal{} = value) do
+    value
+    |> Decimal.mult(Decimal.new(4))
+    |> Decimal.round(0, :floor)
+    |> Decimal.to_integer()
+  end
+
+  defp count_waste_bucket(_value), do: 0
+
+  # Fiber and vegetables are bonuses only: missing nutrition contributes zero
+  # and a low-fiber or low-vegetable plan is never penalized.
+  defp fiber_vegetable_bonus(state, ctx) do
+    state.slots
+    |> Map.values()
+    |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
+    |> Enum.reduce({0.0, 0.0}, &slot_fiber_vegetables(&1, &2, state, ctx))
+    |> then(fn {fiber, veg} -> round(max(fiber, 0.0) * 2 + max(veg, 0.0) / 100) end)
+  end
+
+  defp slot_fiber_vegetables(slot, {fiber, veg}, state, ctx) do
+    Enum.reduce(eaten_recipe_ids(state, slot), {fiber, veg}, fn recipe_id, acc ->
+      add_recipe_fiber_veg(acc, recipe_id, ctx)
+    end)
+  end
+
+  defp add_recipe_fiber_veg({fiber, veg}, recipe_id, ctx) do
+    macros = Map.get(ctx.macros, recipe_id)
+    fiber_value = if is_number(macros && Map.get(macros, :fiber_g)), do: macros.fiber_g, else: 0.0
+    recipe = Map.get(ctx.recipes, recipe_id)
+    servings = max((recipe && recipe.servings) || 1, 1)
+    veg_grams = recipe_veg_grams(ctx.ingredients, recipe_id, servings)
+    {fiber + fiber_value, veg + veg_grams}
+  end
+
+  defp recipe_veg_grams(ingredients, recipe_id, servings) do
+    ingredients
+    |> Map.get(recipe_id, [])
+    |> Enum.reduce(0.0, fn line, acc -> acc + veg_line_grams(line, servings) end)
+  end
+
+  defp veg_line_grams(
+         %{ingredient: %Ingredient{canonical_name: name} = ingredient} = line,
+         servings
+       ) do
+    if vegetable_ingredient?(ingredient, name) do
+      grams =
+        case line.grams do
+          %Decimal{} = g -> Decimal.to_float(g)
+          _ -> 0.0
+        end
+
+      grams / servings
+    else
+      0.0
+    end
+  end
+
+  defp veg_line_grams(_line, _servings), do: 0.0
+
+  defp vegetable_ingredient?(ingredient, name) do
+    (ingredient.category == :produce or Tagging.vegetable_text?(name)) and
+      not String.contains?(String.downcase(name), "oil")
   end
 
   # Recommendation signal: higher-rated and commented recipes win ties after
@@ -1412,37 +1968,67 @@ defmodule Mise.Planner.Solver do
   # lunch and dinner are judged per meal; snacks are replaced by a real snack.
   defp day_penalty(state, ctx, slots, target, user_id) do
     {actual, consumed} =
-      Enum.reduce(slots, {%{kcal: 0.0, protein_g: 0.0}, MapSet.new()}, fn slot, {acc, eaten} ->
-        case eaten_recipe_id(state, slot) do
-          nil ->
-            {acc, eaten}
+      Enum.reduce(
+        slots,
+        {%{kcal: 0.0, protein_g: 0.0, carbs_g: 0.0, fat_g: 0.0}, MapSet.new()},
+        &accumulate_slot_macros(&1, &2, state, ctx)
+      )
 
-          recipe_id ->
-            {add_slot_macros(acc, Map.get(ctx.macros, recipe_id)),
-             MapSet.put(eaten, slot.slot_type)}
-        end
-      end)
+    assumed = AssumedIntake.for_day(consumed, Map.get(ctx.fallbacks, user_id, %{}))
+    total_kcal = add_known(actual.kcal, assumed.macros.kcal)
+    total_protein = add_known(actual.protein_g, assumed.macros.protein_g)
 
-    assumed =
-      AssumedIntake.for_day(consumed, Map.get(ctx.fallbacks, user_id, %{}))
-
-    total_kcal = actual.kcal + assumed.macros.kcal
-    total_protein = actual.protein_g + assumed.macros.protein_g
-
-    target_kcal = Decimal.to_float(target.kcal)
-    target_protein = Decimal.to_float(target.protein_g)
-    protein_shortfall = max(target_protein - total_protein, 0.0)
-
-    kcal_deviation =
-      if target_kcal > 0, do: abs(total_kcal - target_kcal) / target_kcal, else: 0.0
-
-    round(protein_shortfall) * 100 + round(kcal_deviation * 100)
+    range_penalty(total_protein, target, :protein_g, :protein_min_g, :protein_max_g) +
+      range_penalty(total_kcal, target, :kcal, :kcal_min, :kcal_max)
   end
+
+  defp accumulate_slot_macros(slot, {acc, eaten}, state, ctx) do
+    case eaten_recipe_ids(state, slot) do
+      [] ->
+        {acc, eaten}
+
+      recipe_ids ->
+        acc =
+          Enum.reduce(recipe_ids, acc, fn recipe_id, acc ->
+            add_slot_macros(acc, Map.get(ctx.macros, recipe_id))
+          end)
+
+        {acc, MapSet.put(eaten, slot.slot_type)}
+    end
+  end
+
+  defp range_penalty(:unknown, _target, _key, _min_key, _max_key), do: 0
+
+  defp range_penalty(total, target, key, min_key, max_key) when is_number(total) do
+    min = target |> Map.get(min_key, Map.get(target, key)) |> decimal_float()
+    max = target |> Map.get(max_key, Map.get(target, key)) |> decimal_float()
+
+    cond do
+      is_nil(min) or is_nil(max) -> 0
+      total < min -> round((min - total) / max(min, 1.0) * 100)
+      total > max -> round((total - max) / max(max, 1.0) * 100)
+      true -> 0
+    end
+  end
+
+  defp decimal_float(%Decimal{} = value), do: Decimal.to_float(value)
+  defp decimal_float(value) when is_number(value), do: value * 1.0
+  defp decimal_float(_), do: nil
+
+  defp add_known(:unknown, _right), do: :unknown
+  defp add_known(_left, :unknown), do: :unknown
+  defp add_known(left, right) when is_number(left) and is_number(right), do: left + right
+  defp add_known(_left, _right), do: :unknown
 
   defp add_slot_macros(acc, nil), do: acc
 
   defp add_slot_macros(acc, macros) do
-    %{kcal: acc.kcal + macros.kcal, protein_g: acc.protein_g + macros.protein_g}
+    %{
+      kcal: add_known(acc.kcal, Map.get(macros, :kcal)),
+      protein_g: add_known(acc.protein_g, Map.get(macros, :protein_g)),
+      carbs_g: add_known(Map.get(acc, :carbs_g, 0.0), Map.get(macros, :carbs_g)),
+      fat_g: add_known(Map.get(acc, :fat_g, 0.0), Map.get(macros, :fat_g))
+    }
   end
 
   defp overlap(state, ctx) do
@@ -1450,7 +2036,10 @@ defmodule Mise.Planner.Solver do
       state.slots
       |> Map.values()
       |> Enum.filter(&(&1.source == :planned and not is_nil(&1.recipe_id)))
-      |> Enum.map(& &1.recipe_id)
+      |> Enum.flat_map(fn slot ->
+        ids = dish_recipe_ids(state, slot.id)
+        if ids == [], do: [slot.recipe_id], else: ids
+      end)
       |> Enum.uniq()
 
     recipe_ids
@@ -1477,7 +2066,10 @@ defmodule Mise.Planner.Solver do
 
       distinct =
         slots
-        |> Enum.flat_map(fn slot -> proteins_for(state, ctx, eaten_recipe_id(state, slot)) end)
+        |> Enum.flat_map(fn slot ->
+          eaten_recipe_ids(state, slot)
+          |> Enum.flat_map(&proteins_for(state, ctx, &1))
+        end)
         |> Enum.uniq()
         |> length()
 
@@ -1501,7 +2093,10 @@ defmodule Mise.Planner.Solver do
     |> Enum.reduce(0, fn {{_user_id, _slot_type}, slots}, acc ->
       proteins =
         slots
-        |> Enum.flat_map(fn slot -> proteins_for(state, ctx, eaten_recipe_id(state, slot)) end)
+        |> Enum.flat_map(fn slot ->
+          eaten_recipe_ids(state, slot)
+          |> Enum.flat_map(&proteins_for(state, ctx, &1))
+        end)
         |> Enum.uniq()
 
       acc + length(proteins)

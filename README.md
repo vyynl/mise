@@ -224,3 +224,29 @@ smart scales, CRDT sync, multi-household sharing, an MIP solver) is recorded in
 - [`docs/ADRs/`](docs/ADRs/): design decisions and trade-offs.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md): development setup, release checks and security policy.
 - [`mise-spec.md`](mise-spec.md): the full product specification.
+
+## Food-first upgrades
+
+- Imports decode HTML entities, accept decimal quantities (`.5c sugar`), and
+  assign import purchase defaults (count first, spice volume, grams otherwise).
+- Recipes carry editable cuisine, main protein, dish type, meal, skill and time
+  tags; manual edits win over model suggestions. Existing lunch defaults are
+  reviewed in bulk at `/recipes/meal-tags`.
+- Pending imported ingredients can prefill nutrition from USDA FoodData Central
+  by name while staying marked needs review; missing nutrition displays as
+  unknown, never zero.
+- The planner uses goal ranges with strictness, multi-dish slots (main, sides,
+  sauces), reusable `pairing`/`served_with` links (with `substitute` as swaps),
+  component sub-recipes in the shopping list, frying-oil absorption, non-penalizing
+  fiber/vegetable bonuses, and waste tie bands. Freezer portions live at
+  `/freezer` and are deducted on approval and returned on revocation.
+- Chat can draft recipes from a description, handle open-ended requests,
+  Discover Weekly is on the dashboard, and cookbooks can be generated from tags.
+- The decision-model connection uses Perplexity Decider through OpenRouter's
+  Decisions API-compatible endpoint configured through `DECISION_MODEL_*`
+  variables (`DECISION_MODEL_API_KEY`, `DECISION_MODEL_BASE_URL`,
+  `DECISION_MODEL_MODEL`, `DECISION_MODEL_TIMEOUT_MS`); defaults are OpenRouter
+  + stable Perplexity Decider v1.2, with deterministic rule/tag fallbacks. Use
+  `DECISION_MODEL_MODEL=~perplexity/pplx-decider-flash-latest` for Flash. Run
+  `mix mise.decider.eval` (optionally with `--model <slug>`) before switching
+  models.

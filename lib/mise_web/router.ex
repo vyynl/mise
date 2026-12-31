@@ -100,11 +100,13 @@ defmodule MiseWeb.Router do
     pipe_through [:browser, :require_authenticated]
 
     live "/settings/security", SecurityLive, :show
+    live "/freezer", FreezerLive, :index
     live "/pantry", IngredientsLive, :index
     live "/pantry/scan", BarcodeLive, :scan
     live "/ingredients", IngredientsLive, :index
     live "/ingredients/scan", BarcodeLive, :scan
     live "/recipes/import", RecipeImportLive, :import
+    live "/recipes/meal-tags", MealTagReviewLive, :index
     live "/recipes/new", RecipeLive, :new
     live "/recipes/:id/cook", RecipeCookLive, :show
     live "/recipes/:id/edit", RecipeLive, :edit

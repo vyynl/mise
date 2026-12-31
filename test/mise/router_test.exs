@@ -1,6 +1,7 @@
 defmodule Mise.RouterTest do
   use Mise.DataCase, async: false
 
+  alias Mise.Llm
   alias Mise.Llm.Fixture
   alias Mise.Router
   alias Mise.Router.{Action, Intent, TurnLog, Validator}
@@ -357,6 +358,41 @@ defmodule Mise.RouterTest do
   end
 
   describe "pipeline" do
+    test "returns pending state after a clarification so follow-ups carry context" do
+      configure(%{
+        "router.classify" => %{
+          "intent" => "shopping.add",
+          "confidence" => 0.9,
+          "entities" => %{}
+        }
+      })
+
+      assert {{:clarify, {:invalid_action, _errors}}, state} =
+               Router.handle_with_state("add that thing", %{show_nutrition: false})
+
+      assert state.last_intent == "shopping.add"
+      assert state.pending == "shopping.add"
+    end
+
+    test "decider classification state includes conversation history and pending context" do
+      assert {:ok, request} =
+               Llm.build_request("router.classify", %{
+                 show_nutrition: false,
+                 input: "yep, that works",
+                 state: %{last_intent: "plan.propose", pending: "plan.propose"},
+                 history: [
+                   %{role: :user, text: "plan next week"},
+                   %{role: :assistant, text: "Should I apply the proposed plan?"}
+                 ]
+               })
+
+      assert request.connection == :decider
+      assert request.decider.state =~ "yep, that works"
+      assert request.decider.state =~ "Should I apply the proposed plan?"
+      assert request.decider.state =~ "plan.propose"
+      assert request.decider.questions["intent"]["instructions"] =~ "Short follow-ups"
+    end
+
     test "clarifies when no typed handler is registered" do
       assert {:clarify, :handler_unavailable} =
                Router.handle("add milk", %{show_nutrition: false})
@@ -493,15 +529,68 @@ defmodule Mise.RouterTest do
       assert entry.outcome == :clarify
     end
 
-    test "refuses goals for a hidden-nutrition user before any model call" do
+    test "refuses goals for a hidden-nutrition user without running a goals flow" do
       assert {:clarify, :nutrition_hidden} =
                Router.handle("my goal is to lose fat", %{show_nutrition: false})
 
-      assert Fixture.calls("router.classify") == 0
+      # The configured decider classifies first; when it is unavailable the
+      # rule classifier handles the turn, but no goal/profile model call runs.
+      assert Fixture.calls("router.classify") == 1
+      assert Fixture.calls("qa.general") == 0
 
       entry = Repo.one(TurnLog.Entry)
       assert entry.intent == "profile.goals_set"
       assert entry.path == :rule
+    end
+
+    test "uses the decider first even when a rule also matches" do
+      configure(%{
+        "router.classify" => %{
+          "intent" => "qa.general",
+          "confidence" => 0.9,
+          "entities" => %{}
+        },
+        "qa.general" => %{"answer" => "Answer from the decider path.", "confidence" => 0.9}
+      })
+
+      assert {:reply, "Answer from the decider path."} =
+               Router.handle("add 2 kg onions", %{show_nutrition: false})
+
+      assert Fixture.calls("router.classify") == 1
+      assert Repo.one(TurnLog.Entry).path == :llm
+    end
+
+    test "falls back to the rule classifier when the decider errors or times out" do
+      configure(%{"router.classify" => {:error, :timeout}})
+
+      assert {:clarify, :handler_unavailable} =
+               Router.handle("add 2 kg onions", %{show_nutrition: false})
+
+      assert Fixture.calls("router.classify") == 1
+      entry = Repo.one(TurnLog.Entry)
+      assert entry.intent == "shopping.add"
+      assert entry.path == :rule
+    end
+
+    test "uses rules directly when no decider is configured" do
+      previous = Application.get_env(:mise, :decider, [])
+      on_exit(fn -> Application.put_env(:mise, :decider, previous) end)
+
+      Application.put_env(
+        :mise,
+        :decider,
+        Keyword.merge(previous,
+          adapter: Mise.Llm.OpenAiCompatible,
+          api_key: nil,
+          base_url: nil
+        )
+      )
+
+      assert {:clarify, :handler_unavailable} =
+               Router.handle("add 2 kg onions", %{show_nutrition: false})
+
+      assert Fixture.calls("router.classify") == 0
+      assert Repo.one(TurnLog.Entry).path == :rule
     end
 
     test "allows a valid goals action when nutrition is displayed" do

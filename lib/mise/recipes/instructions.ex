@@ -12,7 +12,7 @@ defmodule Mise.Recipes.Instructions do
   untitled section with numbered steps.
   """
 
-  alias Mise.Recipes.RecipeIngredient
+  alias Mise.Recipes.{RecipeIngredient, Text}
 
   @title_stopwords ~w(a an and for in of on the to with)
 
@@ -62,6 +62,7 @@ defmodule Mise.Recipes.Instructions do
 
   def normalize_text(text) when is_binary(text) do
     text
+    |> Text.decode_entities()
     |> String.replace(~r/\r\n?/u, "\n")
     |> String.replace(~r/[\x00-\x08\x0B\x0C\x0E-\x1F]/u, "")
     |> String.replace(~r/[ \t]+\n/u, "\n")
