@@ -126,11 +126,19 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::DOCKERHUB_USERNAME/DOCKERHUB_TOKEN repository secrets are not configured; skipping Docker Hub publish."
+            exit 0
+          fi
+
+          status=$(curl -sS -o /dev/null -w '%{http_code}' --user "$DOCKERHUB_USERNAME:$DOCKERHUB_TOKEN" \
+            "https://auth.docker.io/token?service=registry.docker.io&scope=repository:vyynl/mise:pull,push")
+          if [ "$status" = "200" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::DOCKERHUB_USERNAME/DOCKERHUB_TOKEN repository secrets are not configured; skipping Docker Hub publish."
+            echo "::warning::DOCKERHUB_TOKEN does not have push permission for vyynl/mise; skipping Docker Hub publish."
           fi
 
       - name: Log in to Docker Hub

@@ -4,7 +4,7 @@
 [extend]
 useDefault = true
 
-[[allowlists]]
+[allowlist]
 description = "Throwaway Phoenix dev/test secrets"
 paths = [
   '''config/dev\.exs$''',
