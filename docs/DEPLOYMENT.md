@@ -162,6 +162,14 @@ docker compose pull && docker compose up -d
 
 Migrations run automatically when the container starts. Back up first; migrations are forward-only in normal use.
 
+On every push to `main`, GitHub Actions publishes `vyynl/mise:latest` and an
+immutable `vyynl/mise:sha-<commit>` tag after the quality checks and container
+smoke test pass. The publish step needs the repository secrets
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token with
+Read & Write permission). If the step was skipped because the secrets were not
+set yet, add them under GitHub → Settings → Secrets and variables → Actions and
+re-run the CI workflow (or start it with the Workflow dispatch button).
+
 ## Day to day
 
 - **Health check:** `GET /health` returns `{"status":"ok"}` when the database responds, or `503` otherwise.
