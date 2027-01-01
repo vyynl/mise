@@ -90,7 +90,7 @@ defmodule Mise.ShoppingList do
 
   alias Mise.Accounts
   alias Mise.Accounts.User
-  alias Mise.Ingredients.Categories
+  alias Mise.Categories
   alias Mise.Ingredients.Ingredient
   alias Mise.Ingredients.InternalApi, as: IngredientsApi
   alias Mise.Recipes.InternalApi, as: RecipesApi
@@ -169,9 +169,18 @@ defmodule Mise.ShoppingList do
   @doc "Master entries with whether each item is currently on the shopping list."
   def list_master_entries do
     items = list_items()
+    by_ingredient = Enum.group_by(Enum.filter(items, & &1.ingredient_id), & &1.ingredient_id)
+    by_name = Enum.group_by(items, &name_key(&1.name))
 
     Enum.map(list_master_items(), fn item ->
-      matching = Enum.filter(items, &item_matches_master?(&1, item))
+      by_id =
+        if is_nil(item.ingredient_id),
+          do: [],
+          else: Map.get(by_ingredient, item.ingredient_id, [])
+
+      matching =
+        (by_id ++ Map.get(by_name, item.name_key, []))
+        |> Enum.uniq_by(& &1.id)
 
       %{
         item: item,
@@ -1502,50 +1511,85 @@ defmodule Mise.ShoppingList do
   end
 
   defp ensure_master_catalog do
-    Enum.each(IngredientsApi.list_ingredients(), &ensure_master_from_ingredient/1)
-    Enum.each(list_items(), &ensure_master_from_item/1)
+    existing = Repo.all(MasterItem) |> Map.new(&{&1.name_key, &1})
+
+    desired =
+      ((IngredientsApi.list_ingredients() |> Enum.map(&master_attrs_from_ingredient/1)) ++
+         (list_items() |> Enum.map(&master_attrs_from_item/1)))
+      |> Enum.reduce(%{}, fn attrs, acc ->
+        Map.update(acc, attrs.name_key, attrs, &merge_master_attrs(&1, attrs))
+      end)
+
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    inserts =
+      desired
+      |> Enum.reject(fn {key, _attrs} -> Map.has_key?(existing, key) end)
+      |> Enum.map(fn {_key, attrs} ->
+        attrs
+        |> Map.put(:inserted_at, now)
+        |> Map.put(:updated_at, now)
+      end)
+
+    if inserts != [] do
+      Repo.insert_all(MasterItem, inserts, on_conflict: :nothing)
+    end
+
+    Enum.each(desired, fn {key, attrs} ->
+      case Map.get(existing, key) do
+        %MasterItem{} = master -> enrich_master_item(master, attrs)
+        nil -> :ok
+      end
+    end)
+
+    :ok
   end
 
-  defp ensure_master_from_ingredient(%Ingredient{} = ingredient) do
-    upsert_master_item(%{
+  defp master_attrs_from_ingredient(%Ingredient{} = ingredient) do
+    %{
       name: ingredient.canonical_name,
       name_key: name_key(ingredient.canonical_name),
       ingredient_id: ingredient.id,
       category: category_for(ingredient.category, ingredient.canonical_name),
       default_quantity: if(ingredient.default_unit, do: Decimal.new(1), else: nil),
       unit: ingredient.default_unit
-    })
+    }
   end
 
-  defp ensure_master_from_item(%Item{} = item) do
-    upsert_master_item(%{
+  defp master_attrs_from_item(%Item{} = item) do
+    %{
       name: item.name,
       name_key: name_key(item.name),
       ingredient_id: item.ingredient_id,
       category: item.category,
       default_quantity: item.quantity || if(item.unit, do: Decimal.new(1), else: nil),
       unit: item.unit
-    })
+    }
+  end
+
+  defp merge_master_attrs(first, second) do
+    %{
+      name: first.name,
+      name_key: first.name_key,
+      ingredient_id: first.ingredient_id || second.ingredient_id,
+      category: first.category || second.category,
+      default_quantity: first.default_quantity || second.default_quantity,
+      unit: first.unit || second.unit
+    }
+  end
+
+  defp ensure_master_from_ingredient(%Ingredient{} = ingredient) do
+    upsert_master_item(master_attrs_from_ingredient(ingredient))
+  end
+
+  defp ensure_master_from_item(%Item{} = item) do
+    upsert_master_item(master_attrs_from_item(item))
   end
 
   defp upsert_master_item(attrs) do
     case Repo.get_by(MasterItem, name_key: attrs.name_key) do
       %MasterItem{} = existing ->
-        updates =
-          %{}
-          |> maybe_put_master(:ingredient_id, existing.ingredient_id, attrs[:ingredient_id])
-          |> maybe_put_master(:unit, existing.unit, attrs[:unit])
-          |> maybe_put_master(
-            :default_quantity,
-            existing.default_quantity,
-            attrs[:default_quantity]
-          )
-
-        if updates != %{} do
-          existing |> MasterItem.changeset(updates) |> Repo.update()
-        end
-
-        :ok
+        enrich_master_item(existing, attrs)
 
       nil ->
         %MasterItem{}
@@ -1554,6 +1598,24 @@ defmodule Mise.ShoppingList do
 
         :ok
     end
+  end
+
+  defp enrich_master_item(%MasterItem{} = existing, attrs) do
+    updates =
+      %{}
+      |> maybe_put_master(:ingredient_id, existing.ingredient_id, attrs[:ingredient_id])
+      |> maybe_put_master(:unit, existing.unit, attrs[:unit])
+      |> maybe_put_master(
+        :default_quantity,
+        existing.default_quantity,
+        attrs[:default_quantity]
+      )
+
+    if updates != %{} do
+      existing |> MasterItem.changeset(updates) |> Repo.update()
+    end
+
+    :ok
   end
 
   defp maybe_put_master(acc, _field, existing, _new) when not is_nil(existing), do: acc

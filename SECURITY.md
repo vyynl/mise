@@ -94,5 +94,9 @@ does not attempt to isolate households from each other.
   client shares the proxy address; enforce per-client limits at that proxy if it
   matters. A forged `CF-Connecting-IP`/`X-Forwarded-For` header cannot bypass
   the app's bucket.
-- The dependency advisory feed is informational: CI builds and tests the pinned
-  versions, but does not currently run a separate CVE scanner.
+- CI runs `mix hex.audit`, `mix deps.audit`, `mix sobelow --skip --exit medium`
+  and `mix test --cover`. Sobelow's reviewed skips live in `.sobelow-skips`:
+  `Config.HTTPS` is deliberate (TLS is the operator's reverse proxy, ADR 0013),
+  `Misc.BinToTerm` is the `:erlang.binary_to_term(..., [:safe])` passkey decode,
+  and `XSS.SendResp` is the static public-recipe 404 document. Re-audit those
+  entries if the surrounding code changes.

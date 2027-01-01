@@ -28,11 +28,10 @@ defmodule Mise.Recipes do
     RecipeRating,
     Slug,
     Tagging,
-    TagWorker,
-    Text
+    TagWorker
   }
 
-  alias Mise.Repo
+  alias Mise.{Repo, Text}
 
   # ---------------------------------------------------------------------------
   # Reads
@@ -656,14 +655,34 @@ defmodule Mise.Recipes do
 
   @doc "Recommendation links out of this recipe (pairing / served_with / substitute)."
   def recommendations(%Recipe{id: id}) do
-    Repo.all(
-      from l in RecipeLink,
-        where:
-          l.from_recipe_id == ^id and
-            l.link_type in ^RecipeLink.recommendation_types(),
-        order_by: [asc: l.display_order]
-    )
-    |> Enum.map(&%{link: &1, target: fetch_target(&1)})
+    links =
+      Repo.all(
+        from l in RecipeLink,
+          where:
+            l.from_recipe_id == ^id and
+              l.link_type in ^RecipeLink.recommendation_types(),
+          order_by: [asc: l.display_order]
+      )
+
+    recipe_ids = for %RecipeLink{to_type: :recipe, to_id: rid} <- links, do: rid
+
+    ingredient_ids =
+      for %RecipeLink{to_type: :ingredient, to_id: iid} <- links, do: iid
+
+    recipes = list_recipes_by_ids(recipe_ids)
+    ingredients = IngredientsApi.get_ingredients(ingredient_ids)
+
+    links
+    |> Enum.map(fn link ->
+      target =
+        case link.to_type do
+          :recipe -> Map.get(recipes, link.to_id)
+          :ingredient -> Map.get(ingredients, link.to_id)
+          _other -> nil
+        end
+
+      %{link: link, target: target}
+    end)
     |> Enum.reject(&is_nil(&1.target))
   end
 
@@ -686,14 +705,19 @@ defmodule Mise.Recipes do
 
   @doc "Component recipes that are genuine parts of this recipe."
   def components(%Recipe{id: id}) do
-    Repo.all(
-      from l in RecipeLink,
-        where:
-          l.to_type == :recipe and l.to_id == ^id and
-            l.link_type == :component_of,
-        order_by: [asc: l.display_order]
-    )
-    |> Enum.map(&%{link: &1, recipe: get_recipe(&1.from_recipe_id)})
+    links =
+      Repo.all(
+        from l in RecipeLink,
+          where:
+            l.to_type == :recipe and l.to_id == ^id and
+              l.link_type == :component_of,
+          order_by: [asc: l.display_order]
+      )
+
+    recipes = list_recipes_by_ids(Enum.map(links, & &1.from_recipe_id))
+
+    links
+    |> Enum.map(&%{link: &1, recipe: Map.get(recipes, &1.from_recipe_id)})
     |> Enum.reject(&is_nil(&1.recipe))
   end
 
@@ -1432,11 +1456,6 @@ defmodule Mise.Recipes do
       end
     end)
   end
-
-  defp fetch_target(%RecipeLink{to_type: :recipe, to_id: id}), do: get_recipe(id)
-
-  defp fetch_target(%RecipeLink{to_type: :ingredient, to_id: id}),
-    do: IngredientsApi.get_ingredient(id)
 
   defp filter_query(query, nil), do: query
   defp filter_query(query, ""), do: query

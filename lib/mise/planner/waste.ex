@@ -42,8 +42,8 @@ defmodule Mise.Planner.Waste do
   exact plan it was given for. Editing the plan reopens the panel.
   """
 
+  alias Mise.Measurement
   alias Mise.Nutrition
-  alias Mise.Recipes.Measurement
 
   defmodule Entry do
     @moduledoc """

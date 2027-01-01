@@ -71,6 +71,15 @@ defmodule MiseWeb.MarkdownTest do
     refute result =~ "<a href=\"javascript"
   end
 
+  test "rejects protocol-relative and backslash link targets" do
+    source = "[bad](//evil.example/x) [bad2](/\\evil.example) [ok](/recipes)"
+    result = html(source)
+
+    refute result =~ "href=\"//evil.example"
+    refute result =~ "href=\"/\\evil.example"
+    assert result =~ ~s(<a href="/recipes">ok</a>)
+  end
+
   test "renders inline markdown for instruction steps" do
     result = Phoenix.HTML.safe_to_string(Markdown.inline_to_html("Simmer **gently** `now`"))
 
@@ -82,5 +91,37 @@ defmodule MiseWeb.MarkdownTest do
              "Intro Weeknight recipes."
 
     assert Markdown.plain_text("   ") == nil
+  end
+
+  test "handles nil, non-binary and empty inputs" do
+    assert Phoenix.HTML.safe_to_string(Markdown.to_html(nil)) == ""
+    assert Phoenix.HTML.safe_to_string(Markdown.to_html(123)) == ""
+    assert Phoenix.HTML.safe_to_string(Markdown.to_html("")) == ""
+    assert Phoenix.HTML.safe_to_string(Markdown.inline_to_html(nil)) == ""
+    assert Phoenix.HTML.safe_to_string(Markdown.inline_to_html(123)) == ""
+    assert Markdown.plain_text(nil) == nil
+    assert Markdown.plain_text(123) == nil
+  end
+
+  test "renders malformed block structures without crashing" do
+    assert html("```\nunterminated code") =~ "<pre><code>unterminated code</code></pre>"
+    assert html("> trailing quote") =~ "<blockquote>"
+    assert html("one\ntwo\n# heading") =~ "<p>one<br />two</p>"
+    assert html("one\n- item") =~ "<p>one</p>"
+  end
+
+  test "renders images and malformed emphasis tokens safely" do
+    assert html("![dish](https://example.com/dish.png)") =~
+             ~s(<img src="https://example.com/dish.png" alt="dish" loading="lazy" />)
+
+    unsafe = html("![dish](javascript:alert(1))")
+    refute unsafe =~ "<img"
+    assert unsafe =~ "dish"
+
+    assert html("**unclosed") =~ "**unclosed"
+    assert html("__unclosed") =~ "__unclosed"
+    assert html("__strong__") =~ "<strong>strong</strong>"
+    assert html("_em_") =~ "<em>em</em>"
+    assert html("unclosed _underline") =~ "unclosed _underline"
   end
 end

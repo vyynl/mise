@@ -7,8 +7,8 @@ container is exposed.
 
 ## Health: `GET /health`
 
-Unauthenticated probe for the container and orchestrator. It runs SQLite's
-`PRAGMA quick_check` and returns no household data:
+Unauthenticated probe for the container and orchestrator. It runs a cheap
+database read (`SELECT 1`) and returns no household data:
 
 ```json
 {"status": "ok"}

@@ -150,7 +150,7 @@ defmodule Mise.Llm.DeciderEval do
         }
         |> maybe_model(model)
 
-      case Llm.propose("recipe.tag", context) do
+      case Llm.propose_internal("recipe.tag", context) do
         {:ok, proposal} ->
           %{tags: Map.take(proposal.payload, [:cuisine, :main_protein, :skill_level])}
 

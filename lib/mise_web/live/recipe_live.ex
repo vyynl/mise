@@ -26,10 +26,11 @@ defmodule MiseWeb.RecipeLive do
     IngredientParser,
     IngredientSummary,
     Instructions,
-    Measurement,
     Recipe,
     RecipeIngredient
   }
+
+  alias Mise.Measurement
 
   alias Mise.{ShoppingList, Week, WeekPlans}
   alias MiseWeb.RatingState

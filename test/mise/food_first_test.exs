@@ -12,11 +12,12 @@ defmodule Mise.FoodFirstTest do
   alias Mise.Ingredients.Ingredient
   alias Mise.Llm
   alias Mise.Llm.{Decider, Decisions}
+  alias Mise.Measurement
   alias Mise.Planner
   alias Mise.Planner.Macros
   alias Mise.Planning
   alias Mise.Recipes
-  alias Mise.Recipes.{Importer, IngredientParser, Measurement, Recipe}
+  alias Mise.Recipes.{Importer, IngredientParser, Recipe}
   alias Mise.Router.Handlers
   alias Mise.ShoppingList
   alias Mise.WeekPlans

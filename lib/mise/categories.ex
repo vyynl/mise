@@ -1,4 +1,4 @@
-defmodule Mise.Ingredients.Categories do
+defmodule Mise.Categories do
   @moduledoc """
   Category inference for ingredients created by recipe imports.
 
@@ -97,7 +97,7 @@ defmodule Mise.Ingredients.Categories do
   @doc "True when a free-text ingredient name looks like a spice or herb."
   def spice?(name) when is_binary(name) do
     key = name |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_")
-    Enum.any?(@spice_words, fn word -> key == word or String.contains?(key, word) end)
+    Enum.any?(@spice_words, &matches_word?(key, &1))
   end
 
   def spice?(_), do: false
@@ -115,7 +115,7 @@ defmodule Mise.Ingredients.Categories do
 
   def infer(_), do: :misc
 
-  defp spice_key?(key), do: Enum.any?(@spice_words, &(key == &1 or String.contains?(key, &1)))
+  defp spice_key?(key), do: Enum.any?(@spice_words, &matches_word?(key, &1))
   defp group_match({category, words}, key), do: if(matches?(key, words), do: category)
 
   @doc "Whether a category is assumed perishable when unknown."
@@ -126,6 +126,26 @@ defmodule Mise.Ingredients.Categories do
   def perishable?(_), do: false
 
   defp matches?(key, words) do
-    Enum.any?(words, fn word -> key == word or String.contains?(key, word) end)
+    Enum.any?(words, fn word -> matches_word?(key, word) end)
+  end
+
+  # Match whole words/phrases so short tokens such as "ham" do not classify
+  # "shampoo"; allow the common English plural forms for ingredient names.
+  defp matches_word?(key, word) do
+    padded = "_" <> key <> "_"
+
+    word_variants(word)
+    |> Enum.any?(fn variant -> String.contains?(padded, "_" <> variant <> "_") end)
+  end
+
+  defp word_variants(word) do
+    plural =
+      if String.ends_with?(word, "y") do
+        [String.trim_trailing(word, "y") <> "ies", word <> "s"]
+      else
+        [word <> "s", word <> "es"]
+      end
+
+    [word | plural]
   end
 end

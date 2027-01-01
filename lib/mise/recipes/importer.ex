@@ -32,9 +32,10 @@ defmodule Mise.Recipes.Importer do
     IngredientParser,
     Instructions,
     Tagging,
-    Text,
     UrlGuard
   }
+
+  alias Mise.Text
 
   @doc "Fetches and parses a recipe URL into an annotated proposal list."
   def fetch_many(url, opts \\ []) do

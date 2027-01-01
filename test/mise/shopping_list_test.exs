@@ -5,7 +5,7 @@ defmodule Mise.ShoppingListTest do
   import Mise.PlannerFixtures
   import Mise.PlanningFixtures
 
-  alias Mise.Ingredients.Categories
+  alias Mise.Categories
   alias Mise.Planner
   alias Mise.Recipes
   alias Mise.Recipes.RecipeIngredient

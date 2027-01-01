@@ -25,7 +25,8 @@ defmodule Mise.Recipes.Recipe do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias Mise.Recipes.{Instructions, StringList, Text}
+  alias Mise.Recipes.{Instructions, StringList}
+  alias Mise.Text
 
   @roles [:entree, :side, :snack, :breakfast, :dessert, :sauce, :bread, :drink, :component]
   @meal_tags [:breakfast, :lunch, :dinner, :snacks]

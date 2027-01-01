@@ -1,4 +1,4 @@
-defmodule Mise.Recipes.Text do
+defmodule Mise.Text do
   @moduledoc """
   Text cleanup shared by imports, recipe writes and ingredient catalog rows.
 

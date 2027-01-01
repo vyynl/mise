@@ -11,7 +11,7 @@ defmodule Mise.ShoppingList.MasterItem do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @categories Mise.Ingredients.Categories.categories()
+  @categories Mise.Categories.categories()
 
   schema "shopping_master_items" do
     field :name, :string

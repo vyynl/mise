@@ -24,7 +24,7 @@ defmodule Mise.Ingredients.Ingredient do
   import Ecto.Changeset
 
   alias Mise.Ingredients.{AliasList, IngredientUnitConversion}
-  alias Mise.Recipes.Measurement
+  alias Mise.Measurement
 
   @count_units ~w(clove breast thigh head bunch slice can pack piece sprig stalk stick
                   fillet leaf leaves chop rib ear sheet skewer knob)

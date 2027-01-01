@@ -1,13 +1,21 @@
 defmodule MiseWeb.Router do
   use MiseWeb, :router
 
+  # Inline scripts/styles stay allowed because the root layout ships the
+  # theme-boot script and the UI uses inline style attributes. Remote recipe
+  # photos may load from http(s); LiveView needs same-origin ws/wss.
+  @security_headers %{
+    "content-security-policy" =>
+      "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; font-src 'self'; connect-src 'self' ws: wss:; worker-src 'self'; manifest-src 'self'"
+  }
+
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
     plug :fetch_live_flash
     plug :put_root_layout, html: {MiseWeb.Layouts, :root}
     plug :protect_from_forgery
-    plug :put_secure_browser_headers
+    plug :put_secure_browser_headers, @security_headers
     plug MiseWeb.Plugs.TransportSecurity
     # HTML is never stored by a browser or shared cache. The service worker also
     # refuses to cache navigations; see docs/ADRs/0010-offline-replay.md.

@@ -1,6 +1,7 @@
-defmodule Mise.Recipes.Measurement do
+defmodule Mise.Measurement do
   @moduledoc """
-  Unit vocabulary and numeric parsing shared by the importer and recipe editor.
+  Unit vocabulary and numeric parsing shared across contexts (recipes, pantry,
+  planner and the recipe editor).
 
   The canonical dimensions are **mass** (grams) and **count** (the ingredient's
   count unit). Volume is an input/display unit: it is never converted to grams

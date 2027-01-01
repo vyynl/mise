@@ -10,7 +10,7 @@ defmodule Mise.ShoppingList.Item do
   | `week_plan_id` | The plan an item was derived from; nil for rolling/manual/chat items. |
   | `checked`/`checked_by_id`/`checked_at` | Purchase state, recorded per member. |
 
-  Categories mirror `Mise.Ingredients.Categories` so the list groups the same way
+  Categories mirror `Mise.Categories` so the list groups the same way
   as the ingredient catalog. Quantities are decimals; a plan-generated quantity
   is either whole purchase units or grams, never a guessed weight.
   """
@@ -18,7 +18,7 @@ defmodule Mise.ShoppingList.Item do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @categories Mise.Ingredients.Categories.categories()
+  @categories Mise.Categories.categories()
   @sources [:plan_generated, :rolling, :manual, :chat]
 
   schema "shopping_items" do

@@ -19,7 +19,8 @@ defmodule Mise.Recipes.RecipeIngredient do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias Mise.Recipes.{MeasurementComponents, Text}
+  alias Mise.Recipes.MeasurementComponents
+  alias Mise.Text
 
   @dimensions [:mass, :count, :volume]
   @kinds [:additive, :equivalent, :range, :unknown]

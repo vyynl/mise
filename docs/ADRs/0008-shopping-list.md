@@ -99,7 +99,7 @@ queued operation while the socket is down without changing this live contract.
 ### 6. Grouping and presentation
 
 Items are grouped by the ingredient category vocabulary
-(`Mise.Ingredients.Categories`); every category is present, including empty
+(`Mise.Categories`); every category is present, including empty
 "Nothing yet." sections, and items are sorted alphabetically within each
 category. The view has **Shopping List** (all items, checked and unchecked) and
 **Master List** buttons; plan items carry a small "from plan" badge rather than

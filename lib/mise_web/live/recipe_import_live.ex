@@ -11,8 +11,9 @@ defmodule MiseWeb.RecipeImportLive do
   use MiseWeb, :live_view
 
   alias Mise.Ingredients.Matcher
+  alias Mise.Measurement
   alias Mise.Recipes
-  alias Mise.Recipes.{Importer, Instructions, Measurement, PhotoImport, Recipe}
+  alias Mise.Recipes.{Importer, Instructions, PhotoImport, Recipe}
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 

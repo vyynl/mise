@@ -34,7 +34,7 @@ defmodule MiseWeb.ShoppingLive do
 
   use MiseWeb, :live_view
 
-  alias Mise.Ingredients.Categories
+  alias Mise.Categories
   alias Mise.ShoppingList
   alias Mise.ShoppingList.Item
 

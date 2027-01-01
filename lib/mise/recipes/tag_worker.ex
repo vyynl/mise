@@ -33,7 +33,7 @@ defmodule Mise.Recipes.TagWorker do
           }
         }
 
-        case Llm.propose("recipe.tag", context) do
+        case Llm.propose_internal("recipe.tag", context) do
           {:ok, proposal} ->
             _ = Recipes.apply_auto_tags(recipe, Map.drop(proposal.payload, [:confidence]))
             :ok

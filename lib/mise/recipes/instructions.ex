@@ -12,7 +12,8 @@ defmodule Mise.Recipes.Instructions do
   untitled section with numbered steps.
   """
 
-  alias Mise.Recipes.{RecipeIngredient, Text}
+  alias Mise.Recipes.RecipeIngredient
+  alias Mise.Text
 
   @title_stopwords ~w(a an and for in of on the to with)
 

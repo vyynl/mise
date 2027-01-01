@@ -32,6 +32,8 @@ split into contexts that own their tables; cross-context writes go through
 | `Mise.Router` (+ `Mise.Router.TurnLog`) | `router_turns` | Deterministic classifier, changeset validators, injected commit handlers |
 | `Mise.Router.Handlers` | - | Production commit handlers for `recipe.*`, `plan.*`, `availability.*`, `profile.*` and `shopping.*` (including read-only recipe cards); no tables, no SQL |
 | `Mise.Nutrition` | - | Cross-cutting nutrition filter; no tables |
+| `Mise.Measurement` / `Mise.Text` / `Mise.Categories` | - | Shared value vocabularies: units/parsing, text cleanup, category inference; no tables |
+| `Mise.Health` | - | Cheap database liveness probe for `GET /health` |
 | `Mise.Backup` | - | WAL-safe snapshots, retention and offline restore (SQLite file) |
 | `Mise.PublicUrl` | - | Validates `PUBLIC_URL`; derives endpoint, WebAuthn, OAuth and cookie settings |
 | `Mise.Admin` | - | First-admin provisioning through `Accounts` |
@@ -83,7 +85,7 @@ operator traffic (proxy, tunnel, LAN, localhost)
         ▼
 single container ── /data/mise.db (SQLite WAL)
         │            /data/backups/mise-*.db (03:00 UTC, VACUUM INTO)
-        ├── GET /health ── PRAGMA quick_check
+        ├── GET /health ── SELECT 1 (liveness)
         └── PUBLIC_URL ── endpoint URLs, WebAuthn origin,
                           OAuth callbacks, Secure cookie flag
 ```
@@ -102,9 +104,10 @@ single container ── /data/mise.db (SQLite WAL)
 - **Runtime cookie security.** `MiseWeb.Plugs.Session` sets `Secure` from the
   `PUBLIC_URL` scheme per request, so `https://…` is secure and `http://…` works
   locally without a rebuild.
-- **Health and migrations.** `GET /health` checks the database and exposes no
-  data; the image and Portainer stack use it. Migrations run when a release
-  starts.
+- **Health and migrations.** `GET /health` runs a cheap liveness read against
+  the database and exposes no data; the image and Portainer stack use it.
+  Integrity checks stay with backups so a 30-second probe does not scan the
+  database. Migrations run when a release starts.
 - **Backups.** A nightly Oban job writes a verified `VACUUM INTO` snapshot with
   mode `0600`, prunes by `BACKUP_RETENTION_DAYS`, and leaves off-volume copies to
   the operator. Restore is offline and removes stale `-wal`/`-shm` (ADR 0013).

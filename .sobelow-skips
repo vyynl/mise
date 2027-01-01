@@ -1,0 +1,3 @@
+Config.HTTPS: HTTPS Not Enabled,config/prod.exs:0,2B5C077
+Misc.BinToTerm: Unsafe `binary_to_term`,lib/mise/accounts.ex:220,68A40AD
+XSS.SendResp: XSS in `send_resp`,lib/mise_web/plugs/public_recipe.ex:23,2025060

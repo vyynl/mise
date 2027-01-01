@@ -447,7 +447,17 @@ defmodule MiseWeb.Markdown do
 
   defp safe_url?(url) do
     trimmed = String.trim(url)
-    Regex.match?(~r/^(?:https?:\/\/|mailto:|\/|#)/i, trimmed)
+
+    cond do
+      Regex.match?(~r/^(?:https?:\/\/|mailto:|#)/i, trimmed) ->
+        true
+
+      String.starts_with?(trimmed, "/") ->
+        not String.starts_with?(trimmed, "//") and not String.contains?(trimmed, "\\")
+
+      true ->
+        false
+    end
   end
 
   defp escape_html(text) do

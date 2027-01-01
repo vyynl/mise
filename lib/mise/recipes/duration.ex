@@ -8,7 +8,7 @@ defmodule Mise.Recipes.Duration do
   note. A range uses its upper bound so capacity is never undercounted.
   """
 
-  alias Mise.Recipes.Measurement
+  alias Mise.Measurement
 
   @doc """
   Parses a duration into `%{minutes: integer | nil, note: String.t() | nil,

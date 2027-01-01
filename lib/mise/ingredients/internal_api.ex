@@ -12,6 +12,9 @@ defmodule Mise.Ingredients.InternalApi do
   @doc "Returns an ingredient by id, or nil."
   def get_ingredient(id), do: Ingredients.get_ingredient(id)
 
+  @doc "Batch ingredient lookup by id, keyed by id."
+  def get_ingredients(ids), do: Ingredients.get_ingredients(ids)
+
   @doc "All catalog ingredients, ordered by name. Read-only."
   def list_ingredients, do: Ingredients.list_ingredients()
 
@@ -52,6 +55,9 @@ defmodule Mise.Ingredients.InternalApi do
 
   @doc "Planner macros, with spices zeroed. Returns `{:ok, macros}` or `:unknown`."
   def planner_macros(%Ingredient{} = ingredient), do: Ingredient.planner_macros(ingredient)
+
+  @doc "True when `unit` is one of the catalog's count units (clove, breast, each, …)."
+  def count_unit?(unit), do: Ingredient.count_unit?(unit)
 
   @doc """
   Updates a catalog ingredient's category.

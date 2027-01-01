@@ -22,18 +22,18 @@ defmodule Mise.Ingredients do
 
   import Ecto.Query
 
+  alias Mise.{Categories, Measurement, Text}
+
   alias Mise.Ingredients.{
-    Categories,
     Ingredient,
     IngredientUnitConversion,
     Matcher,
     Merge,
     PurchaseUnits,
-    Usda
+    Usda,
+    UsdaPrefillWorker
   }
 
-  alias Mise.Ingredients.UsdaPrefillWorker
-  alias Mise.Recipes.{Measurement, Text}
   alias Mise.Repo
 
   @prefill_fields [
@@ -72,6 +72,27 @@ defmodule Mise.Ingredients do
 
   def get_ingredient(id) when is_integer(id), do: Repo.get(Ingredient, id)
   def get_ingredient(_), do: nil
+
+  @doc "Catalog ingredients by id as a `%{id => ingredient}` map (empty for no ids)."
+  def get_ingredients(ids) when is_list(ids) do
+    ids =
+      ids
+      |> Enum.filter(&is_integer/1)
+      |> Enum.uniq()
+
+    case ids do
+      [] ->
+        %{}
+
+      ids ->
+        Ingredient
+        |> where([i], i.id in ^ids)
+        |> Repo.all()
+        |> Map.new(&{&1.id, &1})
+    end
+  end
+
+  def get_ingredients(_ids), do: %{}
 
   def get_ingredient!(id), do: Repo.get!(Ingredient, id)
 

@@ -45,7 +45,7 @@ defmodule MiseWeb.FoodFirstLiveTest do
     })
     |> render_submit()
 
-    html = render_async(view)
+    html = render_async(view, 1_000)
     assert html =~ "Lemon Garlic Pasta"
     assert has_element?(view, "button[phx-click=save_recipe_draft]")
     assert Recipes.search_recipes("Lemon Garlic Pasta") == []

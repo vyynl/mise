@@ -9,8 +9,9 @@ defmodule MiseWeb.BarcodeLive do
 
   use MiseWeb, :live_view
 
+  alias Mise.Categories
   alias Mise.Ingredients
-  alias Mise.Ingredients.{Barcode, Categories, NutritionLabel}
+  alias Mise.Ingredients.{Barcode, NutritionLabel}
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 

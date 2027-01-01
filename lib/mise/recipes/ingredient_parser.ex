@@ -20,8 +20,8 @@ defmodule Mise.Recipes.IngredientParser do
   the group forward without inserting a phantom ingredient.
   """
 
-  alias Mise.Ingredients.Ingredient
-  alias Mise.Recipes.Measurement
+  alias Mise.Ingredients.InternalApi, as: IngredientsApi
+  alias Mise.Measurement
 
   @descriptors ~w(chopped minced grated sliced diced crushed beaten peeled trimmed
                   roughly finely thinly thick optional fresh dried ground large small
@@ -500,7 +500,7 @@ defmodule Mise.Recipes.IngredientParser do
 
   defp put_dimension(result, name) do
     if result.amount_dimension == :count and result.unit == "each" and
-         Ingredient.count_unit?(singularize(last_word(name))) do
+         IngredientsApi.count_unit?(singularize(last_word(name))) do
       %{result | unit: singularize(last_word(name))}
     else
       result

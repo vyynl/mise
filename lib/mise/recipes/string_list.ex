@@ -3,7 +3,7 @@ defmodule Mise.Recipes.StringList do
 
   use Ecto.Type
 
-  alias Mise.Recipes.Text
+  alias Mise.Text
 
   @impl true
   def type, do: :string

@@ -6,9 +6,12 @@ defmodule MiseWeb.AuthControllerTest do
   alias Mise.Accounts
 
   describe "anonymous access" do
-    test "the app root shows the public recipe home", %{conn: conn} do
+    test "the app root shows the public recipe home with a CSP header", %{conn: conn} do
       conn = get(conn, "/")
       assert html_response(conn, 200) =~ "Recipes from our kitchen"
+      assert [policy] = get_resp_header(conn, "content-security-policy")
+      assert policy =~ "default-src 'self'"
+      assert policy =~ "frame-ancestors 'none'"
     end
 
     test "the sign-in page offers passkeys and authenticator codes", %{conn: conn} do
@@ -18,6 +21,21 @@ defmodule MiseWeb.AuthControllerTest do
       assert html =~ "Sign in with a passkey"
       assert html =~ "Authenticator code"
       assert html =~ "data-webauthn=\"login\""
+    end
+
+    test "shows the demo entry only in demo mode", %{conn: conn} do
+      previous = Application.get_env(:mise, :demo_mode)
+
+      on_exit(fn ->
+        if is_nil(previous),
+          do: Application.delete_env(:mise, :demo_mode),
+          else: Application.put_env(:mise, :demo_mode, previous)
+      end)
+
+      Application.put_env(:mise, :demo_mode, true)
+
+      conn = get(conn, ~p"/login")
+      assert html_response(conn, 200) =~ "Explore demo"
     end
   end
 
@@ -78,6 +96,60 @@ defmodule MiseWeb.AuthControllerTest do
       conn = post(conn, ~p"/login", %{email: user.email, code: "123456"})
       assert redirected_to(conn) == "/login"
     end
+
+    test "requires an email and code", %{conn: conn} do
+      conn = post(conn, ~p"/login", %{})
+      assert redirected_to(conn) == "/login"
+
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) =~
+               "Enter your email and authenticator code"
+    end
+
+    test "completes an OAuth second-factor challenge", %{conn: _conn} do
+      {user, secret} = totp_fixture(user_fixture())
+
+      conn =
+        build_conn()
+        |> Phoenix.ConnTest.init_test_session(%{pending_2fa_user_id: user.id})
+        |> post(~p"/login/two-factor", %{"code" => totp_code(secret)})
+
+      assert redirected_to(conn) == "/"
+
+      conn = get(recycle(conn), "/")
+      assert html_response(conn, 200) =~ user.display_name
+    end
+
+    test "rejects a second-factor challenge without a user or with a bad code", %{conn: conn} do
+      conn = post(conn, ~p"/login/two-factor", %{"code" => "000000"})
+      assert redirected_to(conn) == "/login"
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "Invalid authenticator code"
+
+      conn = post(conn, ~p"/login/two-factor", %{})
+      assert redirected_to(conn) == "/login"
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "Enter your authenticator code."
+
+      {user, _secret} = totp_fixture(user_fixture())
+
+      conn =
+        build_conn()
+        |> Phoenix.ConnTest.init_test_session(%{pending_2fa_user_id: user.id})
+        |> post(~p"/login/two-factor", %{"code" => "000000"})
+
+      assert redirected_to(conn) == "/login"
+    end
+
+    test "shows the two-factor screen for a pending OAuth sign-in", %{conn: _conn} do
+      {user, _secret} = totp_fixture(user_fixture())
+
+      conn =
+        build_conn()
+        |> Phoenix.ConnTest.init_test_session(%{pending_2fa_user_id: user.id})
+        |> get(~p"/login")
+
+      html = html_response(conn, 200)
+      assert html =~ "Two-factor verification"
+      assert html =~ user.email
+    end
   end
 
   describe "sessions" do
@@ -125,6 +197,36 @@ defmodule MiseWeb.AuthControllerTest do
       assert %{"publicKey" => public_key} = json_response(conn, 200)
       assert public_key["allowCredentials"] == []
     end
+
+    test "passkey sign-in with a challenge and malformed payload is rejected", %{conn: conn} do
+      conn = post(conn, ~p"/auth/passkey/options", %{})
+      assert %{"publicKey" => _public_key} = json_response(conn, 200)
+
+      conn = post(recycle(conn), ~p"/auth/passkey/login", %{"userHandle" => "not-base64!"})
+      assert json_response(conn, 401)["error"] =~ "Passkey sign-in failed"
+    end
+
+    test "malformed passkey registration is rejected", %{conn: conn} do
+      conn =
+        conn
+        |> log_in(user_fixture())
+        |> post(~p"/settings/passkeys", %{})
+
+      assert json_response(conn, 422)["error"] =~ "Passkey registration failed"
+    end
+
+    test "invalid attestation after a challenge is rejected", %{conn: conn} do
+      conn = log_in(conn, user_fixture())
+      conn = post(conn, ~p"/settings/passkeys/options", %{})
+      assert %{"publicKey" => _public_key} = json_response(conn, 200)
+
+      conn =
+        post(recycle(conn), ~p"/settings/passkeys", %{
+          "response" => %{"attestationObject" => "bad", "clientDataJSON" => "bad"}
+        })
+
+      assert json_response(conn, 422)["error"] =~ "Passkey registration failed"
+    end
   end
 
   describe "admin surface" do
@@ -167,6 +269,36 @@ defmodule MiseWeb.AuthControllerTest do
       conn = get(conn, "/auth/gitlab")
       assert redirected_to(conn) == "/login"
       refute Accounts.get_user_by_email("gitlab@example.com")
+    end
+
+    test "a configured provider redirects to the provider", %{conn: conn} do
+      previous = Application.get_env(:mise, :oauth)
+
+      on_exit(fn ->
+        if is_nil(previous),
+          do: Application.delete_env(:mise, :oauth),
+          else: Application.put_env(:mise, :oauth, previous)
+      end)
+
+      Application.put_env(:mise, :oauth,
+        github: [
+          client_id: "test-client",
+          client_secret: "test-secret",
+          redirect_uri: "http://localhost:4000/auth/github/callback"
+        ]
+      )
+
+      conn = get(conn, "/auth/github")
+      location = redirected_to(conn)
+      assert location =~ "github.com/login/oauth/authorize"
+      assert location =~ "client_id=test-client"
+      assert get_session(conn, :oauth_session_params)
+    end
+
+    test "an unconfigured provider callback is refused", %{conn: conn} do
+      conn = get(conn, "/auth/github/callback?code=abc&state=def")
+      assert redirected_to(conn) == "/login"
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "Sign-in with that provider failed"
     end
   end
 

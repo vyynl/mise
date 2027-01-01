@@ -10,8 +10,9 @@ defmodule MiseWeb.IngredientsLive do
 
   use MiseWeb, :live_view
 
+  alias Mise.Categories
   alias Mise.Ingredients
-  alias Mise.Ingredients.{Categories, Ingredient, NutritionLabel}
+  alias Mise.Ingredients.{Ingredient, NutritionLabel}
 
   on_mount {MiseWeb.Auth, :require_authenticated}
 
